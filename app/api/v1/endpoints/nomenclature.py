@@ -27,6 +27,10 @@ from app.schemas.guid_explain import (
     GuidSearchResponse,
 )
 from app.schemas.nomenclature import (
+    CatalogPriceDemandItem,
+    CatalogPriceDemandListResponse,
+    CatalogPriceDemandPriceRequest,
+    CatalogPriceDemandRefuseRequest,
     DuplicateResolveRequest,
     DuplicateResolveResponse,
     GuidTasksResponse,
@@ -296,6 +300,91 @@ def resolve_guid_duplicate(
         )
     except Exception as exc:
         raise_unexpected_server_error(exc, where="nomenclature.resolve_guid_duplicate")
+
+
+def _demand_item(cell: object) -> CatalogPriceDemandItem:
+    return CatalogPriceDemandItem(
+        product_kind=str(getattr(cell, "product_kind")),
+        cell_key=str(getattr(cell, "cell_key")),
+        label=str(getattr(cell, "label")),
+        kp_ids=[int(item) for item in getattr(cell, "kp_ids")],
+        state=str(getattr(cell, "state")),
+    )
+
+
+@router.get("/catalog-price-demand", response_model=CatalogPriceDemandListResponse)
+def list_catalog_price_demand(
+    _user: dict = Depends(REQUIRE_PRICES),
+) -> CatalogPriceDemandListResponse:
+    from app.core.settings import get_settings
+    from app.services.catalog_price_demand_service import list_open_demands
+
+    try:
+        items = list_open_demands(str(get_settings().pb_db_path))
+    except Exception as exc:
+        raise_unexpected_server_error(exc, where="nomenclature.list_catalog_price_demand")
+    return CatalogPriceDemandListResponse(items=[_demand_item(item) for item in items])
+
+
+@router.post("/catalog-price-demand/price", response_model=CatalogPriceDemandItem)
+def price_catalog_demand(
+    payload: CatalogPriceDemandPriceRequest,
+    _user: dict = Depends(REQUIRE_PRICES),
+) -> CatalogPriceDemandItem:
+    from app.core.settings import get_settings
+    from app.services.catalog_price_demand_service import (
+        CatalogPriceDemandError,
+        apply_catalog_price,
+    )
+
+    settings = get_settings()
+    try:
+        cell = apply_catalog_price(
+            product_kind=payload.product_kind,
+            cell_key=payload.cell_key,
+            price=payload.price,
+            pb_db_path=str(settings.pb_db_path),
+            plita_db_path=str(settings.plita_db_path),
+        )
+    except CatalogPriceDemandError as exc:
+        raise_client_error(
+            exc,
+            status_code=exc.status_code,
+            detail=str(exc),
+            where="nomenclature.price_catalog_demand",
+        )
+    except Exception as exc:
+        raise_unexpected_server_error(exc, where="nomenclature.price_catalog_demand")
+    return _demand_item(cell)
+
+
+@router.post("/catalog-price-demand/refuse", response_model=CatalogPriceDemandItem)
+def refuse_catalog_demand(
+    payload: CatalogPriceDemandRefuseRequest,
+    _user: dict = Depends(REQUIRE_PRICES),
+) -> CatalogPriceDemandItem:
+    from app.core.settings import get_settings
+    from app.services.catalog_price_demand_service import (
+        CatalogPriceDemandError,
+        refuse_catalog_cell,
+    )
+
+    try:
+        cell = refuse_catalog_cell(
+            product_kind=payload.product_kind,
+            cell_key=payload.cell_key,
+            pb_db_path=str(get_settings().pb_db_path),
+        )
+    except CatalogPriceDemandError as exc:
+        raise_client_error(
+            exc,
+            status_code=exc.status_code,
+            detail=str(exc),
+            where="nomenclature.refuse_catalog_demand",
+        )
+    except Exception as exc:
+        raise_unexpected_server_error(exc, where="nomenclature.refuse_catalog_demand")
+    return _demand_item(cell)
 
 
 def _first_nonempty(*values: str | None) -> str | None:

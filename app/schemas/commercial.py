@@ -487,6 +487,7 @@ class CommercialSaveOfferResponse(BaseModel):
     totals: dict[str, Any]
     offer_identity: CommercialOfferIdentity
     result_card: CommercialSaveResultCard
+    file_notice: str | None = None
 
 
 class GuidCheckMissingItem(BaseModel):

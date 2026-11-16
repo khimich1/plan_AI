@@ -385,6 +385,7 @@ export type CommercialSaveResult = {
     status: string;
     execution_terms: string;
   };
+  file_notice?: string | null;
 };
 
 export type WizardStoreState = {

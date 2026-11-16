@@ -118,6 +118,9 @@ class CommercialService:
             normalized_lines=list(current_parse_result.normalized_lines),
             skip_wide_lines=skip_wide,
         )
+        from app.services.catalog_price_demand_service import annotate_refused_notices
+
+        annotate_refused_notices(order_data, str(DB_PATH))
         return CommercialPreviewResult(
             parse_result=current_parse_result,
             optimization_context=optimization_context,

@@ -76,8 +76,8 @@ import {
 
 const DELIVERY_SCHEDULE_EDITABLE_STATUSES = new Set(["в работе", "На СГП"]);
 /** График поставки недоступен в секции «В архиве» — только после перевода в производство. */
-const DELIVERY_SCHEDULE_HIDDEN_STATUSES = new Set(["в архиве", "на согласовании"]);
-const CONSTRUCTOR_STATUSES = new Set(["в архиве", "на согласовании"]);
+const DELIVERY_SCHEDULE_HIDDEN_STATUSES = new Set(["в архиве", "на согласовании", "ждёт цену"]);
+const CONSTRUCTOR_STATUSES = new Set(["в архиве", "на согласовании", "ждёт цену"]);
 const DISABLED_ACTION_STYLE = {
   background: "#98a2b3",
   border: "1px solid #98a2b3",

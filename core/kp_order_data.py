@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from core.domain.enums import KpStatus
+
 
 def _concrete_spec_fields(row: dict[str, Any]) -> dict[str, Any]:
     return {
@@ -215,6 +217,20 @@ def _order_data_from_kp_mixed(kp_info: dict[str, Any]) -> list[dict[str, Any]]:
     return [item for _, item in tagged]
 
 
+def _mask_awaiting_zero_prices(
+    kp_info: dict[str, Any],
+    rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Для «ждёт цену» ноль в строке — это отсутствие цены, не сумма."""
+    if str(kp_info.get("status") or "").strip() != KpStatus.AWAITING_PRICE.value:
+        return rows
+    for item in rows:
+        price = item.get("unit_price")
+        if isinstance(price, bool) or not isinstance(price, (int, float)) or price <= 0:
+            item["unit_price"] = None
+    return rows
+
+
 def order_data_from_kp_info(kp_info: dict[str, Any]) -> list[dict[str, Any]]:
     """
     Собирает order_data для генераторов КП из kp_info.
@@ -231,17 +247,21 @@ def order_data_from_kp_info(kp_info: dict[str, Any]) -> list[dict[str, Any]]:
     ):
         mixed = _order_data_from_kp_mixed(kp_info)
         if mixed:
-            return mixed
+            return _mask_awaiting_zero_prices(kp_info, mixed)
     if product_type == "piles" or kp_info.get("piles"):
-        return order_data_from_kp_piles(kp_info)
+        return _mask_awaiting_zero_prices(kp_info, order_data_from_kp_piles(kp_info))
     if product_type == "bridge_piles" or kp_info.get("bridge_piles"):
-        return order_data_from_kp_bridge_piles(kp_info)
+        return _mask_awaiting_zero_prices(
+            kp_info, order_data_from_kp_bridge_piles(kp_info)
+        )
     if product_type == "composite_piles" or kp_info.get("composite_piles"):
-        return order_data_from_kp_composite_piles(kp_info)
+        return _mask_awaiting_zero_prices(
+            kp_info, order_data_from_kp_composite_piles(kp_info)
+        )
     if product_type == "fbs" or kp_info.get("fbs"):
-        return order_data_from_kp_fbs(kp_info)
+        return _mask_awaiting_zero_prices(kp_info, order_data_from_kp_fbs(kp_info))
     if product_type == "marches" or kp_info.get("marches"):
-        return order_data_from_kp_marches(kp_info)
+        return _mask_awaiting_zero_prices(kp_info, order_data_from_kp_marches(kp_info))
     if product_type == "steps" or kp_info.get("steps"):
-        return order_data_from_kp_steps(kp_info)
-    return order_data_from_kp_plates(kp_info)
+        return _mask_awaiting_zero_prices(kp_info, order_data_from_kp_steps(kp_info))
+    return _mask_awaiting_zero_prices(kp_info, order_data_from_kp_plates(kp_info))

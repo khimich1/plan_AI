@@ -18,9 +18,11 @@ import {
 } from "@/shared/lib/pricesScreen";
 import { Import1cDialog } from "@/features/nomenclature/components/Import1cDialog";
 import {
+  useCatalogPriceDemandQuery,
   useGuidDuplicatesQuery,
   useGuidTasksQuery,
 } from "@/features/nomenclature/hooks/useNomenclatureQueries";
+import { CatalogPriceDemandSection } from "@/features/price-desk/components/CatalogPriceDemandSection";
 import { DuplicatesSection } from "@/features/price-desk/components/DuplicatesSection";
 import { PileCostPanel } from "@/features/price-desk/components/PileCostPanel";
 import { TasksSection } from "@/features/price-desk/components/TasksSection";
@@ -58,6 +60,7 @@ export const PricesView = () => {
   const applyMutation = usePriceDeskApplyMutation();
   const tasksQuery = useGuidTasksQuery();
   const duplicatesQuery = useGuidDuplicatesQuery();
+  const catalogQuery = useCatalogPriceDemandQuery();
   const [dragOver, setDragOver] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -72,12 +75,15 @@ export const PricesView = () => {
 
   const tasksReady = !tasksQuery.isLoading && !tasksQuery.isError;
   const duplicatesReady = !duplicatesQuery.isLoading && !duplicatesQuery.isError;
+  const catalogReady = !catalogQuery.isLoading && !catalogQuery.isError;
   const queueEmpty =
     tasksReady &&
     duplicatesReady &&
+    catalogReady &&
     (tasksQuery.data?.to_create_1c.length ?? 0) === 0 &&
     (tasksQuery.data?.to_price.length ?? 0) === 0 &&
-    (duplicatesQuery.data?.duplicates.length ?? 0) === 0;
+    (duplicatesQuery.data?.duplicates.length ?? 0) === 0 &&
+    (catalogQuery.data?.items.length ?? 0) === 0;
 
   const openImport = () => setImport1cOpen(true);
 
@@ -165,6 +171,7 @@ export const PricesView = () => {
                 задач нет
               </p>
             ) : null}
+            <CatalogPriceDemandSection />
             <TasksSection onOpenImport={openImport} />
             <DuplicatesSection />
             <section aria-label="Выгрузка из 1С" style={{ display: "grid", gap: "0.75rem" }}>

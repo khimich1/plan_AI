@@ -778,7 +778,7 @@ def test_pile_draft_with_unknown_mark_has_null_unit_price(
     assert any("С120.35-99" in err for err in body["wizard_state"]["validation_errors"])
 
 
-def test_pile_draft_calculate_rejects_unknown_mark(
+def test_pile_draft_calculate_allows_unknown_mark_without_price(
     client: TestClient,
     auth_cookie: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
@@ -801,10 +801,12 @@ def test_pile_draft_calculate_rejects_unknown_mark(
     assert meta.status_code == 200, meta.text
 
     calc = client.post(f"/api/v1/commercial/drafts/{draft_id}/calculate")
-    assert calc.status_code == 422, calc.text
+    assert calc.status_code == 200, calc.text
     body = calc.json()
-    assert body["detail"]["code"] == "unpriced_plates"
-    assert "С120.35-99" in body["detail"]["details"]["positions"][0]
+    assert body["wizard_state"]["current_step"] == "result"
+    row = body["order_data"][0]
+    assert row["mark"] == "С120.35-99"
+    assert row["unit_price"] is None
 
 
 def test_pile_draft_rejects_plates_endpoint(

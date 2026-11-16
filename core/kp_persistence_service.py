@@ -62,7 +62,10 @@ def _mark_text(item: dict[str, Any], line_type: str) -> str:
 _STATUS_IN_WORK = KpStatus.IN_WORK.value
 _STATUS_ARCHIVED = KpStatus.ARCHIVED.value
 _STATUS_ON_APPROVAL = "на согласовании"
-_CONSTRUCTOR_STATUSES = frozenset({_STATUS_ARCHIVED, _STATUS_ON_APPROVAL})
+_STATUS_AWAITING_PRICE = KpStatus.AWAITING_PRICE.value
+_CONSTRUCTOR_STATUSES = frozenset(
+    {_STATUS_ARCHIVED, _STATUS_ON_APPROVAL, _STATUS_AWAITING_PRICE}
+)
 _PLATE_IN_PLAN = PlateStatus.IN_PLAN.value
 _PLATE_IN_PRODUCTION = PlateStatus.IN_PRODUCTION.value
 _PROTECTED_PLATE_STATUSES = frozenset({_PLATE_IN_PLAN, _PLATE_IN_PRODUCTION})
@@ -367,7 +370,7 @@ class KpPersistenceService:
     ) -> int:
         """Sync existing KP lines by ``line_id`` (append/update; same ``kp_id``).
 
-        Allowed when ``kp_meta.status`` is «в архиве» or «на согласовании». Every incoming line
+        Allowed when ``kp_meta.status`` is «в архиве», «на согласовании» or «ждёт цену». Every incoming line
         must carry a non-empty ``line_id``. Matching ``line_id`` updates in place
         (preserves ``kp_plates.id`` and production fields); new ids INSERT;
         missing ids DELETE (plates «в плане» / «в производстве» or with
@@ -395,7 +398,8 @@ class KpPersistenceService:
             )
             if current_status not in _CONSTRUCTOR_STATUSES:
                 raise ValueError(
-                    "Обновление КП разрешено только в статусе «в архиве» или «на согласовании»."
+                    "Обновление КП разрешено только в статусе «в архиве», "
+                    "«на согласовании» или «ждёт цену»."
                 )
 
             cur.execute(

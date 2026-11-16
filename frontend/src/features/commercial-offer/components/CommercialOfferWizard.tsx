@@ -1087,9 +1087,6 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
 
   const hasUnresolvedWidePlates =
     Boolean(currentDraft?.metadata.wide_plate_lines?.length) && !currentDraft?.metadata.wide_plates_resolved;
-  const hasUnresolvedUnpricedPlates =
-    Boolean(currentDraft?.metadata.unpriced_plate_lines?.length) &&
-    !currentDraft?.metadata.unpriced_plates_resolved;
   const hasUnresolvedInvalidWidths =
     Boolean(currentDraft?.metadata.invalid_width_lines?.length) &&
     !currentDraft?.metadata.invalid_widths_resolved;
@@ -1134,7 +1131,6 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
         !isSimpleProductFlow &&
         (hasUnresolvedWidePlates ||
           hasUnresolvedInvalidWidths ||
-          hasUnresolvedUnpricedPlates ||
           state.pendingBatchReview)
       ) {
         setStepError(
@@ -1142,9 +1138,7 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
             ? "Сначала подтвердите список текущего источника — «Список верен»."
             : hasUnresolvedWidePlates
               ? "Сначала примите решение по позициям шире стандартной."
-              : hasUnresolvedInvalidWidths
-                ? "Нестандартная ширина: замените на заводской рез или исключите позицию."
-                : "Сначала примите решение по позициям без цены в прайсе.",
+              : "Нестандартная ширина: замените на заводской рез или исключите позицию.",
         );
         return;
       }

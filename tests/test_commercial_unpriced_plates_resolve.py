@@ -28,7 +28,7 @@ def wizard_service() -> CommercialWizardStepService:
     )
 
 
-def test_wizard_state_unpriced_plates_blocks_forward(
+def test_wizard_state_unpriced_plates_do_not_block_forward(
     wizard_service: CommercialWizardStepService,
 ) -> None:
     payload = {
@@ -63,9 +63,9 @@ def test_wizard_state_unpriced_plates_blocks_forward(
     }
     state = wizard_service.build_wizard_state(payload)
     assert state["current_step"] == WizardStepId.plates
-    assert state["can_proceed_to"] == []
-    assert state["next_required_action"] == WizardNextRequiredAction.resolve_unpriced_plates
-    assert ERR_UNPRICED_PLATES in state["validation_errors"]
+    assert state["can_proceed_to"] == [WizardStepId.client]
+    assert state["next_required_action"] == WizardNextRequiredAction.select_manager
+    assert ERR_UNPRICED_PLATES not in state["validation_errors"]
 
 
 def test_wizard_state_wide_plates_have_priority_over_unpriced(

@@ -104,7 +104,9 @@ def test_wizard_unpriced_only_unchanged() -> None:
         "order_data": [{"name": "n", "qty": 1, "length_m": 1, "width_m": 1, "unit_price": None}],
     }
     state = _wizard().build_wizard_state(payload)
-    assert state["next_required_action"] == WizardNextRequiredAction.resolve_unpriced_plates
+    assert state["next_required_action"] == WizardNextRequiredAction.select_manager
+    assert state["can_proceed_to"] == [WizardStepId.client]
+    assert ERR_UNPRICED_PLATES not in state["validation_errors"]
 
 
 def test_calculate_blocked_while_invalid_widths_open() -> None:

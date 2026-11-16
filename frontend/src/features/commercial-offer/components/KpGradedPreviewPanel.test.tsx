@@ -398,23 +398,18 @@ describe("KpGradedPreviewPanel price catalog and oneoff", () => {
     expect(screen.getByText("С110.30-9")).toBeInTheDocument();
   });
 
-  it("calls onSetOneoffPrice when the red cell is saved", () => {
-    const onSetOneoffPrice = vi.fn();
+  it("does not offer a contractual price for a line missing from the catalog", () => {
     render(
       <KpGradedPreviewPanel
         productType="piles"
         draft={unpricedDraft()}
         normalizedText=""
-        onSetOneoffPrice={onSetOneoffPrice}
+        onSetOneoffPrice={vi.fn()}
       />,
     );
 
     expect(screen.getByText("нет в прайсе")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Договорная цена C110.30-6"), {
-      target: { value: "27585.43" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "OK" }));
-    expect(onSetOneoffPrice).toHaveBeenCalledWith("ln_gap", 27585.43);
+    expect(screen.queryByLabelText("Договорная цена C110.30-6")).not.toBeInTheDocument();
   });
 
   it("shows договорная and hides the unpriced alert after oneoff", () => {

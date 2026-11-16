@@ -68,6 +68,11 @@ export const SaveOfferSection = ({
             {lastSaveResult?.result_card.status ?? draft.saved_offer?.status}:{" "}
             {lastSaveResult?.result_card.offer_number ?? draft.offer_identity.offer_number}
           </Alert>
+          {lastSaveResult?.file_notice ? (
+            <div style={{ marginTop: "0.75rem" }}>
+              <Alert tone="info">{lastSaveResult.file_notice}</Alert>
+            </div>
+          ) : null}
         </div>
       )}
     </Card>

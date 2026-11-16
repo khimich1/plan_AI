@@ -14,6 +14,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Optional
 
+from core.domain.enums import KpStatus
 from core.guid_demand import (
     GuidDemandRow,
     ensure_schema,
@@ -79,7 +80,10 @@ def _collect_kp_index(
     for kind, table, column in _KP_SOURCES:
         cur = plita_conn.execute(
             f"SELECT t.kp_id, t.{column} FROM {table} t "
-            "JOIN KP_offers o ON o.kp_id = t.kp_id"
+            "JOIN KP_offers o ON o.kp_id = t.kp_id "
+            "LEFT JOIN kp_meta m ON m.kp_id = t.kp_id "
+            "WHERE COALESCE(m.status, '') != ?",
+            (KpStatus.AWAITING_PRICE.value,),
         )
         for kp_id, raw_mark in cur:
             mark = str(raw_mark or "").strip()

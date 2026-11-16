@@ -1668,12 +1668,16 @@ def _save_archived_kp_update(
     )
 
 
-@pytest.mark.parametrize("saved_status", ["в архиве", "на согласовании"])
+@pytest.mark.parametrize(
+    ("saved_status", "expect_sync"),
+    [("в архиве", True), ("на согласовании", False)],
+)
 def test_save_offer_update_syncs_guid_queue_after_kp_is_written(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     _no_live_guid_queue_sync: list[tuple],
     saved_status: str,
+    expect_sync: bool,
 ) -> None:
     events: list[str] = []
     from app.services import commercial_draft_lifecycle as lifecycle
@@ -1687,7 +1691,10 @@ def test_save_offer_update_syncs_guid_queue_after_kp_is_written(
     )
 
     assert result["saved_offer"]["kp_id"] == 55
-    assert events == ["update", "sync"]
+    if expect_sync:
+        assert events == ["update", "sync"]
+    else:
+        assert events == ["update"]
 
 
 def test_save_offer_succeeds_when_queue_sync_fails_and_pb_missing(

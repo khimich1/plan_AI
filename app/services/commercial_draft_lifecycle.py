@@ -11,6 +11,7 @@ import math
 from datetime import datetime
 from typing import Any, Iterable
 
+from app.core.settings import get_settings
 from app.domain.models.optimization_context import OptimizationContext
 from app.domain.models.plate_order import PlateOrder
 from app.schemas.commercial import WizardStepId
@@ -21,7 +22,11 @@ from app.services.product_draft_config import SPECS
 from core.commercial_pricing import (
     coerce_fbs_lm_delivery_enabled,
     coerce_long_pile_delivery_enabled,
+    has_unpriced_lines,
+    lines_without_positive_price,
 )
+from core.exceptions import UnpricedPlatesError
+from core.domain.enums import KpStatus
 from core.kp import offers_write
 from core.kp_order_data import order_data_from_kp_info
 from core.pile_trip_pricing import (
@@ -33,9 +38,72 @@ from core.plate_order_context import PlateOrderContext
 _PRODUCT_TYPE_TO_WIZARD_STEP = {key: spec.wizard_step for key, spec in SPECS.items()}
 logger = logging.getLogger(__name__)
 
+_CONSTRUCTOR_EDIT_STATUSES = frozenset(
+    {
+        KpStatus.ARCHIVED.value,
+        "на согласовании",
+        KpStatus.AWAITING_PRICE.value,
+    }
+)
+_MSG_CONSTRUCTOR_STATUS = (
+    "Дополнить КП можно только в статусе «в архиве», «на согласовании» или «ждёт цену»."
+)
+_MSG_PRICE_FIRST = "сначала цена завода"
+_MSG_STALE_CATALOG_PRICE = (
+    "В прайсе уже есть цена. Пересчитайте позицию и сохраните снова."
+)
+_FILE_NOTICE_AWAITING = "файл появится после цены"
+_STATUS_ON_APPROVAL = "на согласовании"
+
+
+def persist_status_for_save(
+    *,
+    requested: str,
+    existing_status: str | None,
+    save_mode: str,
+    has_unpriced: bool,
+) -> str:
+    """Статус записи: пустая цена в архиве — «ждёт цену», в работу и согласование — ошибка."""
+    if existing_status is not None:
+        if has_unpriced and (
+            save_mode == "database" or existing_status == _STATUS_ON_APPROVAL
+        ):
+            raise ValueError(_MSG_PRICE_FIRST)
+        if existing_status == _STATUS_ON_APPROVAL or save_mode != "archive":
+            return existing_status
+        if has_unpriced:
+            return KpStatus.AWAITING_PRICE.value
+        return KpStatus.ARCHIVED.value
+    if has_unpriced and save_mode == "database":
+        raise ValueError(_MSG_PRICE_FIRST)
+    if has_unpriced and save_mode == "archive":
+        return KpStatus.AWAITING_PRICE.value
+    return requested
 _ONEOFF_PRICE_MAX = 10_000_000.0
 _PRICE_SOURCE_ONEOFF = "oneoff"
 _MSG_CATALOG_PRICE_LOCKED = "Цена из прайса. Для изменения используйте скидку."
+_MSG_ONEOFF_NEEDS_CATALOG = "Договорная цена не закрывает пустой прайс."
+
+
+def _catalog_can_price(line: dict[str, Any]) -> bool:
+    from core.commercial_pricing import has_unpriced_lines
+
+    probe = dict(line)
+    probe["unit_price"] = None
+    probe.pop("price_source", None)
+    return not has_unpriced_lines([probe], db_path=str(get_settings().pb_db_path))
+
+
+def _reject_stale_catalog_lines(lines: list[dict[str, Any]]) -> None:
+    """Не писать ноль в архив, если прайс ячейку уже закрыл, а строка пустая."""
+    if not lines:
+        return
+    db_path = str(get_settings().pb_db_path)
+    for line in lines:
+        if not has_unpriced_lines([line], db_path=db_path):
+            raise ValueError(_MSG_STALE_CATALOG_PRICE)
+
+
 _MSG_ONEOFF_WITH_SOURCE = "Нельзя задать договорную цену вместе со сменой марки."
 _MSG_ONEOFF_SEALED = "Нельзя изменить цену у добавленной ранее позиции."
 _MSG_ONEOFF_INVALID = "Цена должна быть больше нуля."
@@ -714,8 +782,15 @@ class CommercialDraftLifecycle:
             line["line_total"] = None
             line.pop("price_source", None)
             return
-        if current is not None and not is_oneoff:
+        if (
+            isinstance(current, (int, float))
+            and not isinstance(current, bool)
+            and float(current) > 0
+            and not is_oneoff
+        ):
             raise ValueError(_MSG_CATALOG_PRICE_LOCKED)
+        if not is_oneoff and not _catalog_can_price(line):
+            raise ValueError(_MSG_ONEOFF_NEEDS_CATALOG)
         try:
             price = float(unit_price)
         except (TypeError, ValueError) as exc:
@@ -984,10 +1059,8 @@ class CommercialDraftLifecycle:
             raise ValueError(f"КП №{kp_id} не найдено")
 
         status = str(kp_raw.get("status") or "").strip()
-        if status not in {"в архиве", "на согласовании"}:
-            raise ValueError(
-                "Дополнить КП можно только в статусе «в архиве» или «на согласовании»."
-            )
+        if status not in _CONSTRUCTOR_EDIT_STATUSES:
+            raise ValueError(_MSG_CONSTRUCTOR_STATUS)
 
         order_data = [
             dict(line)
@@ -1154,12 +1227,22 @@ class CommercialDraftLifecycle:
                     "kp_id": resume_kp_id,
                     "status": existing_saved.get("status") or "в архиве",
                 }
+        existing_status: str | None = None
         if existing_kp_id is not None:
             existing_status = str(existing_saved.get("status", "") or "").strip()
-            if existing_status not in {"в архиве", "на согласовании"}:
-                raise ValueError(
-                    "Дополнить КП можно только в статусе «в архиве» или «на согласовании»."
-                )
+            if existing_status not in _CONSTRUCTOR_EDIT_STATUSES:
+                raise ValueError(_MSG_CONSTRUCTOR_STATUS)
+        missing_price = lines_without_positive_price(
+            [line for line in order_data if isinstance(line, dict)]
+        )
+        persist_status = persist_status_for_save(
+            requested=status,
+            existing_status=existing_status,
+            save_mode=save_mode,
+            has_unpriced=bool(missing_price),
+        )
+        _reject_stale_catalog_lines(missing_price)
+        if existing_kp_id is not None:
             kp_id = self._wf.kp_repository.update_offer_from_order_data(
                 int(existing_kp_id),
                 order_data=order_data,
@@ -1180,8 +1263,8 @@ class CommercialDraftLifecycle:
                 changed_by=changed_by,
             )
             recalc_promise_after_edit(str(self._wf.kp_repository.db_path), int(kp_id))
-            # Keep archived status on update; do not flip to default «в работе».
-            persist_status = existing_status
+            if persist_status != existing_status:
+                self._wf.kp_repository.update_offer_status(int(kp_id), persist_status)
         else:
             counterparties = CounterpartiesService(db_path=self._wf.kp_repository.db_path)
             counterparty_id = _optional_counterparty_id(metadata.get("counterparty_id"))
@@ -1217,7 +1300,7 @@ class CommercialDraftLifecycle:
                 delivery_conditions=delivery_conditions,
                 payment_conditions=payment_conditions,
                 execution_terms=execution_terms,
-                status=status,
+                status=persist_status,
                 order_data=order_data,
                 xlsx_path=None,
                 owner_user_id=owner_user_id,
@@ -1226,10 +1309,28 @@ class CommercialDraftLifecycle:
                 customer_inn=snap_inn,
                 customer_kpp=snap_kpp,
             )
-            persist_status = status
-        if persist_status == "в архиве":
+        from app.services.catalog_price_demand_service import sync_saved_offer_demand
+
+        opened_demands = sync_saved_offer_demand(
+            int(kp_id),
+            [line for line in order_data if isinstance(line, dict)],
+            str(get_settings().pb_db_path),
+        )
+        if persist_status == KpStatus.AWAITING_PRICE.value and opened_demands:
             try:
-                from app.core.settings import get_settings
+                from app.services.kp_guid_notify import notify_kp_catalog_price_demand
+
+                notify_kp_catalog_price_demand(
+                    kp_id=int(kp_id),
+                    cells=opened_demands,
+                    plita_db_path=self._wf.kp_repository.db_path,
+                )
+            except Exception:
+                logger.exception(
+                    "Не удалось уведомить экономистов о цене для КП №%s", kp_id
+                )
+        if persist_status == KpStatus.ARCHIVED.value:
+            try:
                 from app.services.kp_guid_notify import notify_kp_guid_missing
 
                 notify_kp_guid_missing(
@@ -1243,7 +1344,7 @@ class CommercialDraftLifecycle:
                 logger.exception(
                     "Не удалось уведомить экономистов о GUID для КП №%s", kp_id
                 )
-        self._sync_guid_queue()
+            self._sync_guid_queue()
         saved_offer = {
             "kp_id": kp_id,
             "status": persist_status,
@@ -1262,12 +1363,16 @@ class CommercialDraftLifecycle:
         kinds = list(self._file_kinds_for_post_save_regen(metadata))
         if "schema" in kinds and plate_order_ctx is None:
             kinds = [kind for kind in kinds if kind != "schema"]
-        self._wf.generate_files(
-            draft_id,
-            tuple(kinds),
-            plate_order_ctx=plate_order_ctx,
-            replace_existing=True,
-        )
+        file_notice: str | None = None
+        try:
+            self._wf.generate_files(
+                draft_id,
+                tuple(kinds),
+                plate_order_ctx=plate_order_ctx,
+                replace_existing=True,
+            )
+        except UnpricedPlatesError:
+            file_notice = _FILE_NOTICE_AWAITING
         self._attach_xlsx_path_after_generate(draft_id, int(kp_id))
 
         totals = self._wf.calculation_service.compute_totals_from_metadata(
@@ -1281,6 +1386,7 @@ class CommercialDraftLifecycle:
             "saved_offer": saved_offer,
             "totals": totals,
             "offer_identity": offer_identity,
+            "file_notice": file_notice,
             "result_card": self.build_result_card(
                 offer_identity=offer_identity,
                 metadata=metadata,

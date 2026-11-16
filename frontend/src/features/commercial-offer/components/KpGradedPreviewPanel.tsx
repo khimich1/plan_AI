@@ -31,6 +31,18 @@ const readLinePriceSource = (
   return typeof raw === "string" && raw.trim() ? raw.trim() : null;
 };
 
+const readLinePriceNotice = (
+  draft: CommercialDraftDetails,
+  lineId: string | null | undefined,
+): string | null => {
+  if (!lineId) {
+    return null;
+  }
+  const line = draft.order_data.find((item) => String(item.line_id ?? "") === lineId);
+  const raw = line?.price_notice;
+  return typeof raw === "string" && raw.trim() ? raw.trim() : null;
+};
+
 type KpGradedPreviewPanelProps = {
   productType: SimpleKpProductType;
   draft: CommercialDraftDetails;
@@ -230,8 +242,9 @@ export const KpGradedPreviewPanel = ({
                 {rows.map((row, index) => {
                   const isUnpriced = row.unit_price === null;
                   const isOneoff = readLinePriceSource(draft, row.lineId) === "oneoff";
+                  const priceNotice = readLinePriceNotice(draft, row.lineId);
                   const lineId = row.lineId ?? "";
-                  const canEditOneoff = Boolean(onSetOneoffPrice && lineId && !row.sealed && (isUnpriced || isOneoff));
+                  const canEditOneoff = Boolean(onSetOneoffPrice && lineId && !row.sealed && isOneoff);
                   return (
                     <tr
                       key={
@@ -298,7 +311,7 @@ export const KpGradedPreviewPanel = ({
                             <span style={{ color: "#667085", fontSize: "0.8rem" }}>договорная</span>
                           </div>
                         ) : isUnpriced ? (
-                          "нет в прайсе"
+                          priceNotice || "нет в прайсе"
                         ) : (
                           formatOfferNumber(row.unit_price)
                         )}

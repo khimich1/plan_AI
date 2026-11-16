@@ -1,5 +1,6 @@
 import { httpClient } from "@/shared/api/httpClient";
 import type {
+  CatalogPriceDemandItem,
   DuplicateResolveResponse,
   GuidExplainResponse,
   GuidReplaceBody,
@@ -53,6 +54,23 @@ export const nomenclatureApi = {
     httpClient.post<PriceQueueResolveResponse>(
       `${BASE}/price-queue/resolve`,
       JSON.stringify({ guid, price }),
+      JSON_HEADERS,
+    ),
+
+  listCatalogPriceDemand: () =>
+    httpClient.get<{ items: CatalogPriceDemandItem[] }>(`${BASE}/catalog-price-demand`),
+
+  priceCatalogDemand: (payload: { product_kind: string; cell_key: string; price: number }) =>
+    httpClient.post<CatalogPriceDemandItem>(
+      `${BASE}/catalog-price-demand/price`,
+      JSON.stringify(payload),
+      JSON_HEADERS,
+    ),
+
+  refuseCatalogDemand: (payload: { product_kind: string; cell_key: string }) =>
+    httpClient.post<CatalogPriceDemandItem>(
+      `${BASE}/catalog-price-demand/refuse`,
+      JSON.stringify(payload),
       JSON_HEADERS,
     ),
 

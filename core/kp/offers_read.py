@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Dict, List, Optional
 
+from core.domain.enums import KpStatus
 from core.kp.plates_resolve import resolve_plates_for_kp_documents
 from core.kp_db_common import DEFAULT_DB, _connect
 
@@ -426,7 +427,7 @@ def get_all_kp_list(
         for kp in all_kp:
             status = kp.get("status", "в работе")
 
-            if status == "в архиве":
+            if status in (KpStatus.ARCHIVED.value, KpStatus.AWAITING_PRICE.value):
                 result["archived"].append(kp)
             elif status == "на согласовании":
                 result["on_approval"].append(kp)

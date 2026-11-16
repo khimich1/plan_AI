@@ -201,7 +201,24 @@ export const productKindLabel = (kind: string): string => {
   if (kind === "plate" || kind === "plates") {
     return "Плиты";
   }
+  if (kind === "step") {
+    return "Лестничные ступени";
+  }
+  if (kind === "march") {
+    return "Лестничные марши";
+  }
+  if (kind === "composite_pile") {
+    return "Составные сваи";
+  }
   return kind;
+};
+
+export type CatalogPriceDemandItem = {
+  product_kind: string;
+  cell_key: string;
+  label: string;
+  kp_ids: number[];
+  state: string;
 };
 
 export const formatKpIdsLabel = (kpIds?: number[]): string => {

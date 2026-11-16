@@ -72,6 +72,9 @@ class CommercialMarchService:
                 }
             )
 
+        from app.services.catalog_price_demand_service import annotate_refused_notices
+
+        annotate_refused_notices(order_data, db_path)
         return CommercialMarchPreviewResult(
             normalized_text=normalized.normalized_text,
             normalized_lines=normalized.normalized_lines,

@@ -65,6 +65,11 @@ export function formatWeekStart(iso: string | undefined): string {
 
 export function formatNotificationTitle(item: NotificationItem): string {
   const kpId = item.payload.kp_id;
+  if (item.kind === "kp_catalog_price_demand") {
+    const label = String(item.payload.label ?? "").trim() || "позиция";
+    const head = typeof kpId === "number" ? `КП №${kpId}` : "КП";
+    return `${head}: нет цены — ${label}`;
+  }
   if (item.kind === "kp_guid_missing") {
     const marks = Array.isArray(item.payload.marks)
       ? item.payload.marks.map((mark) => String(mark)).filter(Boolean)
@@ -90,7 +95,7 @@ export function formatNotificationTitle(item: NotificationItem): string {
 }
 
 export function hrefForNotification(item: NotificationItem): string | null {
-  if (item.kind === "kp_guid_missing") {
+  if (item.kind === "kp_guid_missing" || item.kind === "kp_catalog_price_demand") {
     return pricesQueueHref();
   }
   const kpId = item.payload.kp_id;

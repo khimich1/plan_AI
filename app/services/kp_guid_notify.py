@@ -12,14 +12,19 @@ from typing import Any
 from app.core.constants import DEFAULT_ECONOMIST_ROLE
 from app.repositories.auth_repository import AuthRepository
 from app.repositories.promise_repository import PromiseRepository
-from app.schemas.notifications import KIND_KP_GUID_MISSING
+from app.schemas.notifications import (
+    KIND_KP_CATALOG_PRICE_DEMAND,
+    KIND_KP_GUID_MISSING,
+)
 from core.guid_demand import record_guid_demand
 from core.guid_gate import check_invoice_guids, order_lines_from_order_data
 
 logger = logging.getLogger(__name__)
 
 NOTIFICATION_KIND = KIND_KP_GUID_MISSING
+CATALOG_PRICE_KIND = KIND_KP_CATALOG_PRICE_DEMAND
 _LINK = "/prices"
+_CATALOG_LINK = "/prices?view=queue"
 
 
 def _prepare_items(order_data: Sequence[object]) -> list[dict[str, Any]]:
@@ -120,6 +125,83 @@ def notify_kp_guid_missing(
                     "seq": seq_value,
                     "marks": [mark],
                     "link": _LINK,
+                },
+                created_at=now,
+            )
+            created += 1
+    return created
+
+
+def _already_notified_cells(
+    repo: PromiseRepository, *, user_id: int, kp_id: int
+) -> set[tuple[str, str]]:
+    seen: set[tuple[str, str]] = set()
+    for row in repo.list_notifications(user_id=user_id, kind=CATALOG_PRICE_KIND):
+        try:
+            payload = json.loads(row.get("payload_json") or "{}")
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(payload, dict):
+            continue
+        if int(payload.get("kp_id") or 0) != int(kp_id):
+            continue
+        kind = str(payload.get("product_kind") or "").strip()
+        key = str(payload.get("cell_key") or "").strip()
+        if kind and key:
+            seen.add((kind, key))
+    return seen
+
+
+def notify_kp_catalog_price_demand(
+    *,
+    kp_id: int,
+    cells: Sequence[object],
+    plita_db_path: str,
+) -> int:
+    """Фан-аут экономистам. Дедуп по (kp_id, product_kind, cell_key), включая прочитанные."""
+    pending: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for raw in cells:
+        kind = str(getattr(raw, "product_kind", "") or "").strip()
+        key = str(getattr(raw, "cell_key", "") or "").strip()
+        label = str(getattr(raw, "label", "") or "").strip()
+        if isinstance(raw, dict):
+            kind = str(raw.get("product_kind") or kind).strip()
+            key = str(raw.get("cell_key") or key).strip()
+            label = str(raw.get("label") or label).strip()
+        if not kind or not key or (kind, key) in seen:
+            continue
+        seen.add((kind, key))
+        pending.append((kind, key, label or key))
+    if not pending:
+        return 0
+    economists = AuthRepository(db_path=plita_db_path).list_active_users_by_role(
+        DEFAULT_ECONOMIST_ROLE
+    )
+    if not economists:
+        logger.warning(
+            "Нет активных экономистов — уведомление kp_catalog_price_demand не отправлено (КП №%s)",
+            kp_id,
+        )
+        return 0
+    repo = PromiseRepository(db_path=plita_db_path)
+    created = 0
+    now = datetime.now()
+    for user in economists:
+        user_id = int(user["id"])
+        already = _already_notified_cells(repo, user_id=user_id, kp_id=int(kp_id))
+        for kind, key, label in pending:
+            if (kind, key) in already:
+                continue
+            repo.create_notification(
+                user_id=user_id,
+                kind=CATALOG_PRICE_KIND,
+                payload={
+                    "kp_id": int(kp_id),
+                    "product_kind": kind,
+                    "cell_key": key,
+                    "label": label,
+                    "link": _CATALOG_LINK,
                 },
                 created_at=now,
             )

@@ -384,6 +384,78 @@ def position_label(item: dict[str, Any]) -> str:
     return f"ПБ {length_m}-{width_m}-{load_class // 100}п"
 
 
+def _stored_unit_price_is_positive(item: Mapping[str, Any]) -> bool:
+    price = item.get("unit_price")
+    if isinstance(price, bool) or not isinstance(price, (int, float)):
+        return False
+    return float(price) > 0
+
+
+def lines_without_positive_price(
+    order_data: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Строки без положительной unit_price. Число в прайсе строку не оценивает."""
+    return [
+        item
+        for item in order_data
+        if isinstance(item, dict) and not _stored_unit_price_is_positive(item)
+    ]
+
+
+def _lookup_catalog_price(item: Mapping[str, Any], *, db_path: str) -> float:
+    if _is_pile_item(item):
+        mark = str(item.get("mark") or item.get("name") or "").strip()
+        grade = str(item.get("concrete_grade") or "B25").strip()
+        return lookup_pile_price(mark, grade, db_path=db_path)
+    if _is_bridge_pile_item(item):
+        mark = str(item.get("mark") or item.get("name") or "").strip()
+        grade = str(item.get("concrete_grade") or "B25").strip()
+        return lookup_bridge_pile_price(mark, grade, db_path=db_path)
+    if _is_composite_pile_item(item):
+        mark = str(item.get("mark") or item.get("name") or "").strip()
+        grade = str(item.get("concrete_grade") or "B25").strip()
+        return lookup_composite_pile_price(mark, grade, db_path=db_path)
+    if _is_fbs_item(item):
+        mark = str(item.get("mark") or item.get("name") or "").strip()
+        grade = str(item.get("concrete_grade") or "B25").strip()
+        return lookup_fbs_price(mark, grade, db_path=db_path)
+    if _is_march_item(item):
+        mark = str(item.get("mark") or item.get("name") or "").strip()
+        grade = str(item.get("concrete_grade") or "B25").strip()
+        return lookup_march_price(mark, grade, db_path=db_path)
+    if _is_step_item(item):
+        mark = str(item.get("mark") or item.get("name") or "").strip()
+        return lookup_step_price(mark, db_path=db_path)
+    length_m = float(item.get("length_m", 0) or 0)
+    width_m = float(item.get("width_m", 0) or 0)
+    load_class = int(item.get("load_class", 800) or 800)
+    return lookup_plate_price(length_m, width_m, load_class, db_path=db_path)
+
+
+def has_unpriced_lines(
+    order_data: list[dict[str, Any]],
+    *,
+    db_path: str,
+) -> bool:
+    """True, если строка без положительной своей цены и прайс её не закрывает.
+
+    Уже записанная положительная ``unit_price`` (в том числе договорная) считается
+    ценой и в спрос не попадает. ``0.0`` ценой не является.
+    """
+    for item in order_data:
+        if not isinstance(item, dict):
+            continue
+        if _stored_unit_price_is_positive(item):
+            continue
+        try:
+            catalog_price = _lookup_catalog_price(item, db_path=db_path)
+        except PriceNotFoundError:
+            return True
+        if catalog_price <= 0:
+            return True
+    return False
+
+
 def collect_unpriced_positions(
     order_data: list[dict[str, Any]],
     *,

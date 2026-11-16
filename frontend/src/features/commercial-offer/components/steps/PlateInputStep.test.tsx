@@ -772,7 +772,7 @@ describe("PlateInputStep two-screen width gates", () => {
     );
 
     expect(screen.getByText("Нет в прайсе / не производится")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Готово, далее" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Готово, далее" })).toBeEnabled();
   });
 
   it("enables Готово, далее when width gates are resolved", () => {

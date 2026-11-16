@@ -166,14 +166,18 @@ def _build_price_rows(
             qty=qty,
         )
 
-        unit_price = (
-            base_price
-            + long_cut_cost
-            + trans_cut_cost
-            + rest_cost
-            + waste_cost
-            + transverse_remainder_cost
-        )
+        # Нет положительной цены плиты — рез и отход не становятся ценой изделия.
+        if base_price_1_2m <= 0:
+            unit_price = 0.0
+        else:
+            unit_price = (
+                base_price
+                + long_cut_cost
+                + trans_cut_cost
+                + rest_cost
+                + waste_cost
+                + transverse_remainder_cost
+            )
         weight = approximate_weight_kg(L, W)
         row_sum = unit_price * qty
         total += row_sum

@@ -116,7 +116,7 @@ def test_wizard_state_piles_no_wide_plates_gate(wizard_service: CommercialWizard
     assert state["next_required_action"] == WizardNextRequiredAction.select_manager
 
 
-def test_wizard_state_piles_unpriced_blocks_proceed(wizard_service: CommercialWizardStepService) -> None:
+def test_wizard_state_piles_unpriced_stays_a_warning(wizard_service: CommercialWizardStepService) -> None:
     payload = {
         "metadata": {
             "current_step": WizardStepId.piles.value,
@@ -135,8 +135,11 @@ def test_wizard_state_piles_unpriced_blocks_proceed(wizard_service: CommercialWi
         ],
     }
     state = wizard_service.build_wizard_state(payload)
-    assert state["can_proceed_to"] == []
-    assert any("С120.35-99" in err for err in state["validation_errors"])
+    assert state["can_proceed_to"] == [WizardStepId.client]
+    assert any(
+        err.startswith("Нет цен для позиций") and "С120.35-99" in err
+        for err in state["validation_errors"]
+    )
 
 
 def test_wizard_state_plates_can_proceed_to_client_when_ready(wizard_service: CommercialWizardStepService) -> None:

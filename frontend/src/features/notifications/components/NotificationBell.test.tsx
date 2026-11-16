@@ -117,4 +117,28 @@ describe("NotificationBell", () => {
     expect(mockMutate).toHaveBeenCalledWith(21);
     expect(mockNavigate).toHaveBeenCalledWith("/prices?view=queue");
   });
+
+  it("renders a missing catalog price and opens the price queue", () => {
+    const missing: NotificationItem = {
+      id: 22,
+      kind: "kp_catalog_price_demand",
+      payload: {
+        kp_id: 7,
+        label: "13 дм, 8п",
+        product_kind: "plate",
+        cell_key: "13",
+      },
+      read_at: null,
+      created_at: "2026-09-17T12:00:00",
+    };
+    listState.data = { items: [missing], unread_count: 1 };
+    renderBell();
+
+    fireEvent.click(screen.getByTestId("notification-bell"));
+    expect(screen.getByTestId("notification-popover")).toHaveTextContent(
+      "КП №7: нет цены — 13 дм, 8п",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /КП №7/ }));
+    expect(mockNavigate).toHaveBeenCalledWith("/prices?view=queue");
+  });
 });

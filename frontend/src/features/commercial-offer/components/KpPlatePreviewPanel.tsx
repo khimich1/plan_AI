@@ -231,7 +231,7 @@ export const KpPlatePreviewPanel = ({
                           color: isUnpriced ? "#b42318" : "inherit",
                         }}
                       >
-                        {isUnpriced ? "нет в прайсе" : formatOfferNumber(row.unitPrice)}
+                        {isUnpriced ? row.priceNotice || "нет в прайсе" : formatOfferNumber(row.unitPrice)}
                       </td>
                       <LineActionsCell
                         handlers={lineRowHandlers}

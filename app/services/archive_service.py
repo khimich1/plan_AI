@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from app.core.settings import get_settings
+from core.domain.enums import KpStatus
 from app.domain.models.plate_order import PlateOrder as AppPlateOrder
 from app.repositories.kp_archive_repository import ArchiveSection, KpArchiveRepository
 from app.schemas.archive import (
@@ -1021,6 +1022,8 @@ class ArchiveService:
         if not raw:
             raise ArchiveNotFoundError(f"КП №{kp_id} не найдено")
         assert_offer_read_access(user, raw)
+        if str(raw.get("status") or "").strip() == KpStatus.AWAITING_PRICE.value:
+            raise ArchiveValidationError("Файл появится после цены")
 
         order_data = order_data_from_kp_info(raw)
         if not order_data:

@@ -18,6 +18,8 @@ export const statusEmoji = (status: string | null | undefined): string => {
   switch (status) {
     case "в архиве":
       return "📦";
+    case "ждёт цену":
+      return "⏳";
     case "в работе":
       return "🏭";
     case "На СГП":

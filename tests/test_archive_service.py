@@ -662,6 +662,34 @@ def test_generate_document_rejects_empty_plates(tmp_path: Path) -> None:
         asyncio.run(service.generate_document(42, "xlsx", user=ADMIN))
 
 
+def test_generate_document_rejects_awaiting_price(tmp_path: Path) -> None:
+    repository = MagicMock()
+    repository.get_by_id.return_value = _make_raw(status="ждёт цену")
+    service = _make_service(repository, tmp_path)
+
+    with pytest.raises(ArchiveValidationError, match="Файл появится после цены"):
+        asyncio.run(service.generate_document(42, "pdf", user=ADMIN))
+
+
+def test_move_to_production_rejects_awaiting_price(tmp_path: Path) -> None:
+    repository = MagicMock()
+    repository.get_by_id.return_value = _make_raw(status="ждёт цену", paid_at="2026-03-01")
+    service = _make_service(repository, tmp_path)
+
+    with pytest.raises(ArchiveValidationError, match="на согласовании"):
+        service.move_to_production(42, "01.04.2026", user=ADMIN)
+
+
+def test_export_invoice_rejects_awaiting_price(tmp_path: Path) -> None:
+    repository = MagicMock()
+    repository.get_by_id.return_value = _make_raw(status="ждёт цену")
+    service = _make_service(repository, tmp_path)
+
+    with pytest.raises(ArchiveValidationError, match="в архиве"):
+        service.export_invoice(42, user=ADMIN)
+    repository.commit_invoice_snapshot.assert_not_called()
+
+
 def test_search_by_number_found(tmp_path: Path) -> None:
     repository = MagicMock()
     repository.get_by_id.return_value = _make_raw(kp_id=42)

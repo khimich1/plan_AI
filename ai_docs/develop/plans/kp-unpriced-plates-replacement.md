@@ -15,7 +15,7 @@
 3. **Релиз 2 — зеркало wide-plates, не новый wizard-шаг.** Metadata-пара `unpriced_plate_lines` + `unpriced_plates_resolved`; блокировка через `WizardNextRequiredAction.resolve_unpriced_plates`; resolve переписывает `input_text` / `normalized_lines` и вызывает `generate_preview` заново.
 4. **Детекция в MVP — после preview, по `order_data` с `unit_price is None`.** Так же, как wide-plates не отменяют оптимизацию до разрешения. Ранний skip оптимизации — follow-up, не блокер.
 5. **Предложения считает backend.** Меньшие `load_code` той же `length_dm` с `price > 0`, по убыванию класса. Фронт только рисует и шлёт выбранный `load_code`.
-6. **Смета закупок (`build_price_rows`) не трогаем** (open question из спеки → зафиксировано для плана).
+6. **Клиентская смета (`build_price_rows`) — поправка спеки 16.11.2026.** При `base_price_1_2m <= 0` колонка цены — `0,00`, рез/остаток/отход в неё не входят. `build_price_rows_production` не трогаем. Прежняя формулировка «смету не трогаем» относилась к открытому вопросу и для клиентской функции больше не действует.
 7. **Текст подсказки UI:** «Замена нагрузки требует согласования с заказчиком.»
 8. **Telegram-бот вне скоупа** (ботом не пользуемся).
 
@@ -261,7 +261,7 @@ R1 полностью независим от R2 и должен мержить�
 
 ## Not in this plan
 
-- Правка `build_price_rows` / производственной сметы
+- Правка `build_price_rows_production` и производственной сметы (клиентская `build_price_rows` при нулевой базе — в поправке спеки 16.11.2026)
 - Чистка нулей в `pb.db` / смена `PRICE_XLSX_PATH`
 - Журнал спроса, Telegram-бот, skip оптимизации до resolve
 - Ручной ввод договорной цены

@@ -14,6 +14,7 @@ export type KpPreviewRow = {
   name: string;
   qty: number;
   unitPrice: number | null;
+  priceNotice: string | null;
   flag: KpPreviewFlag | null;
   sourceLine?: string;
   sourceText: string;
@@ -153,6 +154,10 @@ export const buildKpPreviewRows = (draft: CommercialDraftDetails): KpPreviewRow[
       name: String(item.name ?? ""),
       qty: toNumber(item.qty) ?? 0,
       unitPrice: toNumber(item.unit_price),
+      priceNotice:
+        typeof item.price_notice === "string" && item.price_notice.trim()
+          ? item.price_notice.trim()
+          : null,
       flag,
       sourceLine,
       sourceText: formatLineSourceText(item),

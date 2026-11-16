@@ -122,7 +122,6 @@ class CommercialWizardStepService:
                 order_data
                 and not self.wide_lines_blocking(metadata)
                 and not self.invalid_width_lines_blocking(metadata)
-                and not self.unpriced_lines_blocking(metadata)
                 and self.meta_ready_for_calculate(metadata)
             ):
                 return WizardStepId.result
@@ -131,7 +130,6 @@ class CommercialWizardStepService:
         if order_data and (
             self.wide_lines_blocking(metadata)
             or self.invalid_width_lines_blocking(metadata)
-            or self.unpriced_lines_blocking(metadata)
         ):
             product_step = self.product_step(metadata)
             if stored in (WizardStepId.client, WizardStepId.result):
@@ -210,10 +208,6 @@ class CommercialWizardStepService:
             if self.wide_lines_blocking(metadata):
                 return []
             if self.invalid_width_lines_blocking(metadata):
-                return []
-            if self.unpriced_lines_blocking(metadata):
-                return []
-            if self.calculation_service.unpriced_position_labels(order_data):
                 return []
             if self.should_skip_client_step(metadata):
                 return [WizardStepId.result]

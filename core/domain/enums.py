@@ -40,6 +40,8 @@ class KpStatus(str, Enum):
     ON_SGP = "На СГП"
     # DONE — отгрузка (OUT of MVP); не выставлять из send_to_sgp.
     DONE = "выполнено"
+    # КП сохранено, но в прайсе нет цены хотя бы одной строки.
+    AWAITING_PRICE = "ждёт цену"
 
 
 class PlateTransitionReason(str, Enum):

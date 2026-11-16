@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -61,7 +62,20 @@ def _create_unpriced_pile_draft(client: TestClient) -> tuple[str, dict[str, Any]
     return str(body["draft_id"]), line
 
 
-def test_oneoff_on_unpriced_pile_sets_flag_and_clears_gate(
+def _seed_oneoff(tmp_path: Path, draft_id: str, line_id: str, price: float) -> None:
+    path = tmp_path / "drafts" / f"{draft_id}.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    for line in payload["order_data"]:
+        if str(line.get("line_id") or "") != line_id:
+            continue
+        qty = float(line.get("qty") or 0)
+        line["unit_price"] = price
+        line["line_total"] = price * qty
+        line["price_source"] = "oneoff"
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+
+def test_oneoff_on_unpriced_pile_does_not_fill_the_catalog_hole(
     piles_client_db: tuple[TestClient, Path],
 ) -> None:
     client, pb_db = piles_client_db
@@ -73,32 +87,24 @@ def test_oneoff_on_unpriced_pile_sets_flag_and_clears_gate(
         f"/api/v1/commercial/drafts/{draft_id}/lines/{line_id}",
         json={"unit_price": 27585.43},
     )
-    assert response.status_code == 200, response.text
-    updated = _line_by_id(list(response.json()["order_data"] or []), line_id)
-    assert float(updated["unit_price"]) == pytest.approx(27585.43)
-    assert updated.get("price_source") == "oneoff"
-    assert float(updated["line_total"]) == pytest.approx(27585.43 * 2)
-    labels = CommercialCalculationService().unpriced_position_labels(
-        list(response.json()["order_data"] or [])
-    )
-    assert labels == []
-    errors = list(response.json().get("wizard_state", {}).get("validation_errors") or [])
-    assert not any("Нет цен" in str(item) for item in errors)
+    assert response.status_code == 400, response.text
+    assert "Договорная цена не закрывает пустой прайс." in response.text
+    after = client.get(f"/api/v1/commercial/drafts/{draft_id}").json()
+    unchanged = _line_by_id(list(after["order_data"] or []), line_id)
+    assert unchanged.get("unit_price") is None
+    assert unchanged.get("price_source") != "oneoff"
     assert _pile_prices_count(pb_db) == count_before
 
 
 def test_oneoff_edit_then_clear_null(
     piles_client_db: tuple[TestClient, Path],
+    tmp_path: Path,
 ) -> None:
     client, _pb_db = piles_client_db
     draft_id, line = _create_unpriced_pile_draft(client)
     line_id = str(line["line_id"])
+    _seed_oneoff(tmp_path, draft_id, line_id, 1000)
 
-    first = client.patch(
-        f"/api/v1/commercial/drafts/{draft_id}/lines/{line_id}",
-        json={"unit_price": 1000},
-    )
-    assert first.status_code == 200, first.text
     second = client.patch(
         f"/api/v1/commercial/drafts/{draft_id}/lines/{line_id}",
         json={"unit_price": 2000},
@@ -124,14 +130,12 @@ def test_oneoff_edit_then_clear_null(
 
 def test_qty_omit_does_not_clear_oneoff(
     piles_client_db: tuple[TestClient, Path],
+    tmp_path: Path,
 ) -> None:
     client, _pb_db = piles_client_db
     draft_id, line = _create_unpriced_pile_draft(client)
     line_id = str(line["line_id"])
-    client.patch(
-        f"/api/v1/commercial/drafts/{draft_id}/lines/{line_id}",
-        json={"unit_price": 1500},
-    )
+    _seed_oneoff(tmp_path, draft_id, line_id, 1500)
     qty_only = client.patch(
         f"/api/v1/commercial/drafts/{draft_id}/lines/{line_id}",
         json={"qty": 4},
@@ -146,10 +150,12 @@ def test_qty_omit_does_not_clear_oneoff(
 
 def test_qty_and_oneoff_together(
     piles_client_db: tuple[TestClient, Path],
+    tmp_path: Path,
 ) -> None:
     client, _pb_db = piles_client_db
     draft_id, line = _create_unpriced_pile_draft(client)
     line_id = str(line["line_id"])
+    _seed_oneoff(tmp_path, draft_id, line_id, 900)
     response = client.patch(
         f"/api/v1/commercial/drafts/{draft_id}/lines/{line_id}",
         json={"qty": 3, "unit_price": 1100},
@@ -275,17 +281,17 @@ def test_clear_null_on_catalog_line_rejected(
 
 def test_guid_replace_does_not_change_oneoff_price(
     piles_client_db: tuple[TestClient, Path],
+    tmp_path: Path,
 ) -> None:
     """NG-304: договорную цену менеджер заменой марки не переписывает."""
     client, _pb_db = piles_client_db
     draft_id, line = _create_unpriced_pile_draft(client)
     line_id = str(line["line_id"])
-    priced = client.patch(
-        f"/api/v1/commercial/drafts/{draft_id}/lines/{line_id}",
-        json={"unit_price": 1000},
+    _seed_oneoff(tmp_path, draft_id, line_id, 1000)
+    updated = _line_by_id(
+        list(client.get(f"/api/v1/commercial/drafts/{draft_id}").json()["order_data"] or []),
+        line_id,
     )
-    assert priced.status_code == 200, priced.text
-    updated = _line_by_id(list(priced.json()["order_data"] or []), line_id)
     mark = str(updated.get("mark") or updated.get("name") or "")
     response = client.post(
         f"/api/v1/commercial/drafts/{draft_id}/guid-replace",
@@ -297,3 +303,20 @@ def test_guid_replace_does_not_change_oneoff_price(
     kept = _line_by_id(list(again.json()["order_data"] or []), line_id)
     assert float(kept["unit_price"]) == pytest.approx(1000)
     assert kept.get("price_source") == "oneoff"
+
+
+def test_existing_oneoff_still_builds_a_file(
+    piles_client_db: tuple[TestClient, Path],
+    tmp_path: Path,
+) -> None:
+    from app.services.commercial_workflow_service import CommercialWorkflowService
+    from core.commercial_pricing import ensure_order_priced
+
+    client, pb_db = piles_client_db
+    draft_id, line = _create_unpriced_pile_draft(client)
+    line_id = str(line["line_id"])
+    _seed_oneoff(tmp_path, draft_id, line_id, 1500)
+    stored = client.get(f"/api/v1/commercial/drafts/{draft_id}").json()
+    ensure_order_priced(list(stored["order_data"] or []), db_path=str(pb_db))
+    files = CommercialWorkflowService().generate_files(draft_id)
+    assert files

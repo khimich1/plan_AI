@@ -3,13 +3,19 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router";
 import { PricesView } from "@/features/price-desk/components/PricesView";
 import type { PriceDeskPreview, PriceDeskStatus } from "@/features/price-desk/types/priceDesk";
-import type { DuplicateTask, GuidTasksResponse } from "@/features/nomenclature/types/nomenclature";
+import type {
+  CatalogPriceDemandItem,
+  DuplicateTask,
+  GuidTasksResponse,
+} from "@/features/nomenclature/types/nomenclature";
 import { ApiError } from "@/shared/lib/apiError";
 
 const mockPreview = vi.fn();
 const mockApply = vi.fn();
 const mockResolvePrice = vi.fn();
 const mockResolveDuplicate = vi.fn();
+const mockPriceCatalog = vi.fn();
+const mockRefuseCatalog = vi.fn();
 
 const tasksState: GuidTasksResponse = {
   to_create_1c: [],
@@ -18,12 +24,15 @@ const tasksState: GuidTasksResponse = {
 };
 
 const duplicateItems: DuplicateTask[] = [];
+const catalogItems: CatalogPriceDemandItem[] = [];
 
 const listFlags = {
   tasksLoading: false,
   tasksError: false,
   duplicatesLoading: false,
   duplicatesError: false,
+  catalogLoading: false,
+  catalogError: false,
 };
 
 vi.mock("@/features/price-desk/hooks/usePileCostQueries", () => ({
@@ -99,6 +108,24 @@ vi.mock("@/features/nomenclature/hooks/useNomenclatureQueries", () => ({
     isLoading: listFlags.duplicatesLoading,
     error: listFlags.duplicatesError ? new Error("не удалось загрузить дубли") : null,
   }),
+  useCatalogPriceDemandQuery: () => ({
+    data: { items: catalogItems },
+    isError: listFlags.catalogError,
+    isLoading: listFlags.catalogLoading,
+    error: listFlags.catalogError ? new Error("не удалось загрузить прайс") : null,
+  }),
+  useCatalogPriceMutation: () => ({
+    mutateAsync: mockPriceCatalog,
+    isPending: false,
+    isError: false,
+    error: null,
+  }),
+  useRefuseCatalogPriceMutation: () => ({
+    mutateAsync: mockRefuseCatalog,
+    isPending: false,
+    isError: false,
+    error: null,
+  }),
   useResolvePriceMutation: () => ({
     mutateAsync: mockResolvePrice,
     isPending: false,
@@ -147,10 +174,13 @@ const resetTasks = () => {
   tasksState.to_price = [];
   tasksState.duplicates = [];
   duplicateItems.splice(0, duplicateItems.length);
+  catalogItems.splice(0, catalogItems.length);
   listFlags.tasksLoading = false;
   listFlags.tasksError = false;
   listFlags.duplicatesLoading = false;
   listFlags.duplicatesError = false;
+  listFlags.catalogLoading = false;
+  listFlags.catalogError = false;
 };
 
 const pricesTree = (path = "/prices") => (
@@ -252,6 +282,46 @@ describe("PricesView", () => {
     renderPrices();
     expect(screen.getByText(/КП №12, №18/)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Завести в 1С" })).toBeInTheDocument();
+    expect(screen.queryByText("задач нет")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Себестоимость" })).toBeInTheDocument();
+  });
+
+  it("shows the catalog price list and hides the empty phrase", async () => {
+    catalogItems.push({
+      product_kind: "plate",
+      cell_key: '{"length_dm":13,"load_code":8}',
+      label: "13 дм, 8п",
+      kp_ids: [7],
+      state: "open",
+    });
+    mockPriceCatalog.mockImplementation(async () => {
+      catalogItems.splice(0, catalogItems.length);
+      return { product_kind: "plate", cell_key: "x", label: "13 дм, 8п", kp_ids: [7], state: "priced" };
+    });
+    const { rerender } = renderPrices();
+    expect(screen.getByRole("heading", { name: "Нет в прайсе" })).toBeInTheDocument();
+    expect(screen.getByText(/КП №7/)).toBeInTheDocument();
+    expect(screen.getByText(/Плиты/)).toBeInTheDocument();
+    expect(screen.queryByText("задач нет")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Обновить цены" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Выгрузка из 1С" })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/цена плиты 1,2 м/), { target: { value: "1200" } });
+    fireEvent.click(screen.getByRole("button", { name: "Записать" }));
+    await waitFor(() => {
+      expect(mockPriceCatalog).toHaveBeenCalledWith({
+        product_kind: "plate",
+        cell_key: '{"length_dm":13,"load_code":8}',
+        price: 1200,
+      });
+    });
+    rerender(pricesTree());
+    expect(screen.queryByRole("heading", { name: "Нет в прайсе" })).not.toBeInTheDocument();
+    expect(screen.getByText("задач нет")).toBeInTheDocument();
+  });
+
+  it("does not say the queue is empty while the catalog list is loading", () => {
+    listFlags.catalogLoading = true;
+    renderPrices();
     expect(screen.queryByText("задач нет")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Себестоимость" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Обновить цены" })).toBeInTheDocument();

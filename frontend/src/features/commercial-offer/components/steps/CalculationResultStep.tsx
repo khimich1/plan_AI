@@ -130,6 +130,18 @@ type CalculationResultStepProps = {
   lineRowError?: LineRowErrorState | null;
 };
 
+const lineHasPositiveUnitPrice = (item: Record<string, unknown>): boolean => {
+  const price = item.unit_price;
+  if (typeof price === "number") {
+    return Number.isFinite(price) && price > 0;
+  }
+  if (typeof price === "string" && price.trim() !== "") {
+    const numeric = Number(price.replace(/\s/g, "").replace(",", "."));
+    return Number.isFinite(numeric) && numeric > 0;
+  }
+  return false;
+};
+
 export const CalculationResultStep = ({
   draft,
   draftProductType,
@@ -179,6 +191,8 @@ export const CalculationResultStep = ({
   const draftConfig = getProductTypeConfig(draftProductType ?? draft.metadata.product_type);
   const isGradeSimpleDraft = draftConfig.supportsGrades;
   const isStepsProduct = draftConfig.productType === "steps";
+  const totalExcludesUnpriced = draft.order_data.some((item) => !lineHasPositiveUnitPrice(item));
+  const unpricedSumNote = totalExcludesUnpriced ? " (сумма без позиций без цены)" : "";
   // Prefer live query rows: after line mutate draft.metadata.breakdown_tables_count is 0 until
   // draft refetch catches up, while GET /breakdown may already have regenerated tables.
   const breakdownAvailable =
@@ -504,7 +518,7 @@ export const CalculationResultStep = ({
         <li>✓ {draft.order_data.length} позиций в заказе</li>
         <li>✓ {draft.totals.total_qty ?? 0} {getProductTypeConfig(draft.metadata.product_type).labels.nounGenitivePlural} в заказе</li>
         <li>✓ Клиент: {draft.metadata.client_name || "не указан"}</li>
-        <li>✓ Сумма с НДС: {totalWithVat}</li>
+        <li>✓ Сумма с НДС: {totalWithVat}{unpricedSumNote}</li>
         {readinessWarnings.length > 0 && (
           <li style={{ color: "#b54708" }}>
             ⚠ {readinessWarnings.length} предупреждени{readinessWarnings.length === 1 ? "е" : readinessWarnings.length < 5 ? "я" : "й"}:
@@ -533,7 +547,10 @@ export const CalculationResultStep = ({
         <SummaryCell label="Количество" value={String(draft.totals.total_qty ?? 0)} />
         <SummaryCell label="Сумма без НДС" value={formatTotalsMoney(serverSubtotal)} />
         <SummaryCell label="НДС" value={formatTotalsMoney(serverVat)} />
-        <SummaryCell label="Сумма с НДС" value={formatTotalsMoney(serverTotalWithVat)} />
+        <SummaryCell
+          label="Сумма с НДС"
+          value={`${formatTotalsMoney(serverTotalWithVat)}${unpricedSumNote}`}
+        />
       </div>
     </Card>
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from core.commercial_offer_xlsx import DB_PATH
-from core.commercial_pricing import calculate_total_cost, ensure_order_priced
+from core.commercial_pricing import calculate_total_cost
 
 # Wizard / calculate prerequisite messages (single source of truth).
 ERR_EMPTY_PLATES = "Список плит пустой."
@@ -188,7 +188,6 @@ class CommercialCalculationService:
             errors.append(ERR_UNPARSED_LINES)
         errors.extend(self._wide_plate_errors(metadata, order_data=order_data))
         errors.extend(self._invalid_width_errors(metadata, order_data=order_data))
-        errors.extend(self._unpriced_plate_errors(metadata, order_data=order_data))
         errors.extend(self._metadata_errors(metadata))
         return errors
 
@@ -231,7 +230,6 @@ class CommercialCalculationService:
         )
         if errors:
             raise ValueError(errors[0])
-        ensure_order_priced(list(order_data), db_path=str(DB_PATH))
 
     def unpriced_position_labels(self, order_data: list[Any]) -> list[str]:
         from core.commercial_pricing import collect_unpriced_positions

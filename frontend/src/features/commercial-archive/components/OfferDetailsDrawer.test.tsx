@@ -613,6 +613,24 @@ describe("OfferDetailsDrawer archive constructor CTAs", () => {
     expect(screen.queryByPlaceholderText("Например, 5")).not.toBeInTheDocument();
   });
 
+  it("renders constructor CTAs for a KP waiting on a price", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("ждёт цену"),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    expect(screen.getByText(/⏳/)).toBeInTheDocument();
+    expect(screen.getByText(/ждёт цену/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "(+ Добавить)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Редактировать" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /В производство/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "График поставки" })).not.toBeInTheDocument();
+  });
+
   it("renders dual constructor CTAs when status is в архиве", () => {
     mockUseArchiveOfferQuery.mockReturnValue({
       data: makeOffer("в архиве"),

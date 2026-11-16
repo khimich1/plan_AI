@@ -71,6 +71,29 @@ class GuidTasksResponse(BaseModel):
     duplicates: list[DuplicateTaskOut] = Field(default_factory=list)
 
 
+class CatalogPriceDemandItem(BaseModel):
+    product_kind: str
+    cell_key: str
+    label: str
+    kp_ids: list[int]
+    state: str
+
+
+class CatalogPriceDemandListResponse(BaseModel):
+    items: list[CatalogPriceDemandItem]
+
+
+class CatalogPriceDemandPriceRequest(BaseModel):
+    product_kind: str
+    cell_key: str
+    price: float
+
+
+class CatalogPriceDemandRefuseRequest(BaseModel):
+    product_kind: str
+    cell_key: str
+
+
 class PriceQueueResolveRequest(BaseModel):
     guid: str
     price: float
