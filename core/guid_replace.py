@@ -129,6 +129,12 @@ def preview_replacement(
     totals_db_path: str,
     kp_id: int | None = None,
     logistics_cost: float = 0,
+    pile_logistics_cost: float = 0,
+    pile_trip_overrides: dict[str, int] | None = None,
+    fbs_lm_delivery_enabled: bool = False,
+    long_pile_delivery_enabled: bool = False,
+    long_pile_delivery: Any = None,
+    bind_catalogs: bool = True,
 ) -> ReplacementPreview:
     """Деньги одного КП до и после замены всех строк этой марки.
 
@@ -165,8 +171,32 @@ def preview_replacement(
         )
         new_order[index] = row
         built.append(row)
-    before = _totals(order_data, discount_percent, totals_db_path, kp_id, logistics_cost)
-    after = _totals(new_order, discount_percent, totals_db_path, kp_id, logistics_cost)
+    before = _totals(
+        order_data,
+        discount_percent,
+        totals_db_path,
+        kp_id,
+        logistics_cost,
+        pile_logistics_cost=pile_logistics_cost,
+        pile_trip_overrides=pile_trip_overrides,
+        fbs_lm_delivery_enabled=fbs_lm_delivery_enabled,
+        long_pile_delivery_enabled=long_pile_delivery_enabled,
+        long_pile_delivery=long_pile_delivery,
+        bind_catalogs=bind_catalogs,
+    )
+    after = _totals(
+        new_order,
+        discount_percent,
+        totals_db_path,
+        kp_id,
+        logistics_cost,
+        pile_logistics_cost=pile_logistics_cost,
+        pile_trip_overrides=pile_trip_overrides,
+        fbs_lm_delivery_enabled=fbs_lm_delivery_enabled,
+        long_pile_delivery_enabled=long_pile_delivery_enabled,
+        long_pile_delivery=long_pile_delivery,
+        bind_catalogs=bind_catalogs,
+    )
     delivery_before = _delivery_sum(before)
     delivery_after = _delivery_sum(after)
     show_delivery = abs(delivery_before - delivery_after) >= 0.01
@@ -294,16 +324,31 @@ def _totals(
     totals_db_path: str,
     kp_id: int | None,
     logistics_cost: float,
+    *,
+    pile_logistics_cost: float = 0,
+    pile_trip_overrides: dict[str, int] | None = None,
+    fbs_lm_delivery_enabled: bool = False,
+    long_pile_delivery_enabled: bool = False,
+    long_pile_delivery: Any = None,
+    bind_catalogs: bool = True,
 ) -> dict[str, Any]:
+    catalogs: dict[str, str] = {}
+    if bind_catalogs:
+        catalogs["pile_catalog_db_path"] = totals_db_path
+        catalogs["weight_catalog_db_path"] = totals_db_path
     return calculate_total_cost(
         copy.deepcopy(order_data),
         discount_percent,
         logistics_cost=logistics_cost,
         db_path=totals_db_path,
         require_all_priced=False,
-        pile_catalog_db_path=totals_db_path,
-        weight_catalog_db_path=totals_db_path,
+        pile_logistics_cost=pile_logistics_cost,
+        pile_trip_overrides=pile_trip_overrides,
+        fbs_lm_delivery_enabled=fbs_lm_delivery_enabled,
+        long_pile_delivery_enabled=long_pile_delivery_enabled,
+        long_pile_delivery=long_pile_delivery,
         kp_id=kp_id,
+        **catalogs,
     )
 
 

@@ -76,15 +76,24 @@ def get_specification_json(kp_id: int, db_path: str = DEFAULT_DB) -> Optional[st
     return text or None
 
 
-def get_kp_by_id(kp_id: int, db_path: str = DEFAULT_DB) -> Optional[Dict]:
+def get_kp_by_id(
+    kp_id: int,
+    db_path: str = DEFAULT_DB,
+    conn: Optional[sqlite3.Connection] = None,
+) -> Optional[Dict]:
     """
     Получает информацию о КП по порядковому номеру.
 
     Возвращает словарь с информацией о КП или None, если не найдено.
     Для product_type=mixed загружает все kp_* таблицы и проставляет product_type
     на каждой строке (сквозной порядок — по position_number).
+
+    ``conn`` — чужое соединение той же базы: его не закрывать и не коммитить.
+    Без него поведение прежнее: своё соединение открывается и закрывается здесь.
     """
-    conn = _connect(db_path)
+    own_conn = conn is None
+    if conn is None:
+        conn = _connect(db_path)
     try:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.row_factory = sqlite3.Row
@@ -161,7 +170,8 @@ def get_kp_by_id(kp_id: int, db_path: str = DEFAULT_DB) -> Optional[Dict]:
         return kp_data
 
     finally:
-        conn.close()
+        if own_conn:
+            conn.close()
 
 
 def get_all_kp_by_status(status: str, db_path: str = DEFAULT_DB) -> List[Dict]:

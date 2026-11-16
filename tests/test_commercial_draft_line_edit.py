@@ -614,3 +614,76 @@ def test_draft_guid_replace_api_previews_without_writing_and_hides_foreign_draft
     )
     assert foreign.status_code == 403
 
+
+def test_draft_guid_preview_matches_metadata_totals(
+    mixed_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GR-201: окно черновика с ФБС/ЛМ равно compute_totals_from_metadata."""
+    import sqlite3
+
+    from app.core.settings import get_settings
+    from app.services.commercial_calculation_service import CommercialCalculationService
+    from app.services.commercial_workflow_service import CommercialWorkflowService
+    from core.guid_replace import ReplaceTarget, build_replacement
+    from core.product_weight_catalog import ensure_product_weight_schema, normalize_product_mark
+
+    draft_id, _plates = _create_plates_result_draft(mixed_client, monkeypatch)
+    _retarget_plates(draft_id, _OLD_2280)
+    _seed_one_plate_card(_NEW_228, "guid-228")
+    fbs_mark = "ФБС 24.4.6-Т"
+    path = _draft_file(draft_id)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["order_data"].append(
+        {
+            "line_id": "ln-fbs",
+            "product_type": "fbs",
+            "product_kind": "fbs",
+            "mark": fbs_mark,
+            "name": fbs_mark,
+            "qty": 1,
+            "unit_price": 0.0,
+            "discounted_price": 0.0,
+            "concrete_grade": "B25",
+        }
+    )
+    data["metadata"]["fbs_lm_delivery_enabled"] = True
+    data["metadata"]["logistics_cost"] = 10000
+    data["metadata"]["resume_kp_id"] = 1
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    pb = str(get_settings().pb_db_path)
+    plita = str(get_settings().plita_db_path)
+    ensure_product_weight_schema(plita)
+    with sqlite3.connect(plita) as conn:
+        conn.execute(
+            "INSERT INTO product_weight_catalog (mark_norm, product_type, weight_kg) "
+            "VALUES (?, 'fbs', 20000)",
+            (normalize_product_mark(fbs_mark),),
+        )
+
+    preview = CommercialWorkflowService().preview_guid_mark(
+        draft_id,
+        product_kind="plate",
+        mark=_OLD_2280,
+        target_mark=_NEW_228,
+    )
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    metadata = dict(stored["metadata"])
+    order = [dict(line) for line in stored["order_data"]]
+    discount = float(metadata.get("discount_percent") or 0.0)
+    for index, line in enumerate(order):
+        if str(line.get("name") or "") != _OLD_2280:
+            continue
+        order[index] = build_replacement(
+            line,
+            ReplaceTarget(_NEW_228, "guid-228"),
+            discount,
+            "plate",
+            actor="manager",
+            pb_db_path=pb,
+        )
+    expected = CommercialCalculationService().compute_totals_from_metadata(order, metadata)
+    will = preview["items"][0]["will"]
+    assert float(will["total"]) == pytest.approx(float(expected["total_with_vat"]))
+    assert float(will["subtotal"]) == pytest.approx(float(expected["subtotal"]))
+

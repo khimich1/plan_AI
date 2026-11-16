@@ -1,7 +1,8 @@
 """Замена марки экономистом во всех КП открытой строки очереди.
 
-Сначала все подходящие КП одним соединением и одним commit, затем выбор
-дубля (если карточек две), затем сверка очереди. Сверка наружу не бросает.
+Сначала проверка номера, затем выбор в справочнике, затем цены одним
+commit. Запись цен заново читает КП и меняет только строки марки.
+Сверка очереди идёт после цен и наружу не бросает.
 """
 
 from __future__ import annotations
@@ -12,12 +13,6 @@ from dataclasses import dataclass
 
 from core.domain.enums import PlateStatus
 from core.guid_demand import list_open
-from core.guid_gate import (
-    REASON_AMBIGUOUS,
-    REASON_DUP,
-    OrderLine,
-    check_invoice_guids,
-)
 from core.guid_replace import (
     GuidReplaceError,
     ReplacementPreview,
@@ -34,11 +29,89 @@ from core.kp_order_data import order_data_from_kp_info
 logger = logging.getLogger(__name__)
 
 QUEUE_NOTICE = "Очередь обновится при открытии страницы."
+_PICK_ONE = "Выберите одну из двух карточек."
+_GUID_MISMATCH = "Номер не совпадает с карточкой этой марки."
+_NO_NUMBER = "У марки нет номера, записать выбор нельзя."
+_MANAGER_SINGLE = "Заменить можно только карточку с одним номером."
 _ARCHIVED = "в архиве"
 _PROTECTED_PLATE_STATUSES = frozenset(
     {PlateStatus.IN_PLAN.value, PlateStatus.IN_PRODUCTION.value}
 )
 _PLATE_LOCK_TEXT = "Плита уже в плане или в производстве, замените вручную."
+
+
+@dataclass(frozen=True)
+class _DeliveryFields:
+    pile_logistics: float
+    pile_trip_overrides: dict | None
+    fbs_lm_delivery: bool
+    long_pile_delivery_enabled: bool
+    long_pile_delivery: object
+
+
+def _delivery_fields(info: dict) -> _DeliveryFields:
+    """Тарифы и флаги доставки, которые сохранение читает из этого же КП."""
+    from core.commercial_pricing import (
+        coerce_fbs_lm_delivery_enabled,
+        coerce_long_pile_delivery_enabled,
+    )
+    from core.pile_trip_pricing import coerce_pile_trip_overrides
+
+    return _DeliveryFields(
+        pile_logistics=max(0.0, float(info.get("pile_logistics_cost") or 0.0)),
+        pile_trip_overrides=coerce_pile_trip_overrides(info.get("pile_trip_overrides_json")),
+        fbs_lm_delivery=coerce_fbs_lm_delivery_enabled(info.get("fbs_lm_delivery_enabled")),
+        long_pile_delivery_enabled=coerce_long_pile_delivery_enabled(
+            info.get("long_pile_delivery_enabled")
+        ),
+        long_pile_delivery=info.get("long_pile_delivery_json"),
+    )
+
+
+def _canonical_guid(given: str, allowed: list[str]) -> str | None:
+    folded = given.casefold()
+    for item in allowed:
+        if item.casefold() == folded:
+            return item
+    return None
+
+
+def _choice_note(changed_by: str | None) -> str | None:
+    parts = [part for part in ((changed_by or "").strip(), "замена марки") if part]
+    return "; ".join(parts) if parts else None
+
+
+def _reinforced_pile(kind: str, mark: str) -> bool:
+    from core.pile_line_parser import is_reinforced_pile_mark
+
+    return kind == "pile" and is_reinforced_pile_mark(mark)
+
+
+def _non_plate_guids(conn: sqlite3.Connection, kind: str, mark: str) -> list[str]:
+    """Две карточки — из duplicate_candidates, одна — из номера для счёта."""
+    from core.duplicate_candidates import list_candidates
+    from core.nomenclature_guid import ensure_schema, get_guid_for_invoice
+    from core.pile_price_db import strip_trailing_u_suffix
+
+    ensure_schema(conn)
+    lookup = mark
+    reinforced = _reinforced_pile(kind, mark)
+    if reinforced:
+        lookup = strip_trailing_u_suffix(mark) or mark
+    cards = list_candidates(conn, kind=kind, mark=lookup)
+    if len(cards) >= 2:
+        return [card.guid for card in cards]
+    guid = get_guid_for_invoice(conn, kind, lookup, reinforced=reinforced)
+    if reinforced and not guid:
+        guid = get_guid_for_invoice(conn, kind, mark)
+    return [guid] if guid else []
+
+
+def _begin_immediate(conn: sqlite3.Connection) -> None:
+    """Начать запись до чтения. Пустую отложенную транзакцию ``_connect`` закрыть."""
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
 
 
 @dataclass(frozen=True)
@@ -78,6 +151,11 @@ class _ReadyKp:
     order: list[dict]
     discount: float
     logistics: float
+    pile_logistics: float = 0.0
+    pile_trip_overrides: dict | None = None
+    fbs_lm_delivery: bool = False
+    long_pile_delivery_enabled: bool = False
+    long_pile_delivery: object = None
 
 
 class GuidReplaceService:
@@ -94,7 +172,7 @@ class GuidReplaceService:
         nomenclature_id: str | None = None,
         replace_oneoff: bool = False,
     ) -> PreviewQueueResult:
-        ready, skipped, _chosen_guid = self._prepare(
+        ready, skipped, _chosen_guid, _persist = self._prepare(
             product_kind=product_kind,
             mark=mark,
             target_mark=target_mark,
@@ -116,6 +194,11 @@ class GuidReplaceService:
                     totals_db_path=self.plita_db_path,
                     kp_id=item.kp_id,
                     logistics_cost=item.logistics,
+                    pile_logistics_cost=item.pile_logistics,
+                    pile_trip_overrides=item.pile_trip_overrides,
+                    fbs_lm_delivery_enabled=item.fbs_lm_delivery,
+                    long_pile_delivery_enabled=item.long_pile_delivery_enabled,
+                    long_pile_delivery=item.long_pile_delivery,
                 ),
             )
             for item in ready
@@ -134,7 +217,7 @@ class GuidReplaceService:
         changed_by: str | None = None,
         replace_oneoff: bool = False,
     ) -> ReplaceQueueResult:
-        ready, skipped, chosen_guid = self._prepare(
+        ready, skipped, chosen_guid, persist_choice = self._prepare(
             product_kind=product_kind,
             mark=mark,
             target_mark=target_mark,
@@ -143,23 +226,26 @@ class GuidReplaceService:
         )
         if not ready:
             return ReplaceQueueResult((), tuple(skipped), None)
-        new_orders = self._replaced_orders(
+        if persist_choice and chosen_guid:
+            self._save_choice(
+                product_kind, target_mark, chosen_guid, changed_by
+            )
+        late = self._write_all(
             ready,
             product_kind=product_kind,
             mark=mark,
             target_mark=target_mark,
             nomenclature_id=chosen_guid,
             replace_oneoff=replace_oneoff,
-        )
-        self._write_all(new_orders, changed_by=changed_by)
-        notice = self._finish_queue(
-            product_kind=product_kind,
-            target_mark=target_mark,
-            nomenclature_id=nomenclature_id,
             changed_by=changed_by,
         )
+        notice = self._finish_queue()
+        skipped.extend(late)
+        late_ids = {item.kp_id for item in late}
         written = tuple(
-            WrittenKp(kp_id=item.kp_id, total=self._total(item.kp_id)) for item in ready
+            WrittenKp(kp_id=item.kp_id, total=self._total(item.kp_id))
+            for item in ready
+            if item.kp_id not in late_ids
         )
         return ReplaceQueueResult(written, tuple(skipped), notice)
 
@@ -171,7 +257,7 @@ class GuidReplaceService:
         target_mark: str,
         nomenclature_id: str | None,
         replace_oneoff: bool,
-    ) -> tuple[list[_ReadyKp], list[SkippedKp], str | None]:
+    ) -> tuple[list[_ReadyKp], list[SkippedKp], str | None, bool]:
         kind = str(product_kind or "").strip()
         source = str(mark or "").strip()
         chosen = str(target_mark or "").strip()
@@ -180,8 +266,7 @@ class GuidReplaceService:
         kp_ids = self._open_kp_ids(kind, source)
         if not kp_ids:
             raise GuidReplaceError(f"В очереди нет открытой строки «{source}».")
-        self._require_choice_when_two(kind, chosen, nomenclature_id)
-        chosen_guid = self._fill_single_guid(kind, chosen, nomenclature_id)
+        chosen_guid, persist_choice = self._checked_guid(kind, chosen, nomenclature_id)
         ready: list[_ReadyKp] = []
         skipped: list[SkippedKp] = []
         target = ReplaceTarget(chosen, chosen_guid)
@@ -197,7 +282,7 @@ class GuidReplaceService:
                 skipped.append(decision)
             else:
                 ready.append(decision)
-        return ready, skipped, chosen_guid
+        return ready, skipped, chosen_guid, persist_choice
 
     def _one_kp(
         self,
@@ -240,14 +325,20 @@ class GuidReplaceService:
                 )
         except GuidReplaceError as exc:
             return SkippedKp(kp_id, f"КП №{kp_id}: {exc.detail}")
+        delivery = _delivery_fields(info)
         return _ReadyKp(
             kp_id=kp_id,
             order=order,
             discount=float(info.get("discount_percent") or 0.0),
             logistics=float(info.get("logistics_cost") or 0.0),
+            pile_logistics=delivery.pile_logistics,
+            pile_trip_overrides=delivery.pile_trip_overrides,
+            fbs_lm_delivery=delivery.fbs_lm_delivery,
+            long_pile_delivery_enabled=delivery.long_pile_delivery_enabled,
+            long_pile_delivery=delivery.long_pile_delivery,
         )
 
-    def _replaced_orders(
+    def _write_all(
         self,
         ready: list[_ReadyKp],
         *,
@@ -256,44 +347,38 @@ class GuidReplaceService:
         target_mark: str,
         nomenclature_id: str | None,
         replace_oneoff: bool,
-    ) -> list[tuple[_ReadyKp, list[dict]]]:
-        target = ReplaceTarget(target_mark, nomenclature_id)
-        built: list[tuple[_ReadyKp, list[dict]]] = []
-        for item in ready:
-            order = [dict(line) for line in item.order]
-            for index, line in enumerate(order):
-                if _line_mark(line, product_kind) != str(mark).strip():
-                    continue
-                order[index] = build_replacement(
-                    line,
-                    target,
-                    item.discount,
-                    product_kind,
-                    actor="economist",
-                    pb_db_path=self.pb_db_path,
+        changed_by: str | None,
+    ) -> list[SkippedKp]:
+        """Один commit: свежее чтение, замена только строк марки, битое КП пропуск."""
+        conn = _connect(self.plita_db_path)
+        skipped: list[SkippedKp] = []
+        written_ids: list[int] = []
+        try:
+            _begin_immediate(conn)
+            target = ReplaceTarget(target_mark, nomenclature_id)
+            source = str(mark).strip()
+            for item in ready:
+                decision = self._fresh_order(
+                    conn,
+                    item,
+                    kind=product_kind,
+                    source=source,
+                    target=target,
                     replace_oneoff=replace_oneoff,
                 )
-            built.append((item, order))
-        return built
-
-    def _write_all(
-        self,
-        orders: list[tuple[_ReadyKp, list[dict]]],
-        *,
-        changed_by: str | None,
-    ) -> None:
-        conn = _connect(self.plita_db_path)
-        try:
-            for item, order in orders:
+                if isinstance(decision, SkippedKp):
+                    skipped.append(decision)
+                    continue
                 update_kp_from_order_data(
                     item.kp_id,
-                    order,
+                    decision,
                     discount_percent=item.discount,
                     db_path=self.plita_db_path,
                     _external_conn=conn,
                     changed_by=changed_by,
                     history_source="replace_economist",
                 )
+                written_ids.append(item.kp_id)
             conn.commit()
         except Exception:
             conn.rollback()
@@ -302,26 +387,56 @@ class GuidReplaceService:
             conn.close()
         from app.services.commercial_draft_lifecycle import recalc_promise_after_edit
 
-        for item, _order in orders:
-            recalc_promise_after_edit(self.plita_db_path, item.kp_id)
+        for kp_id in written_ids:
+            recalc_promise_after_edit(self.plita_db_path, kp_id)
+        return skipped
 
-    def _finish_queue(
+    def _fresh_order(
         self,
+        conn: sqlite3.Connection,
+        item: _ReadyKp,
         *,
-        product_kind: str,
-        target_mark: str,
-        nomenclature_id: str | None,
-        changed_by: str | None,
-    ) -> str | None:
-        failed = False
-        if nomenclature_id and self._guid_count(product_kind, target_mark) >= 2:
-            try:
-                self._save_choice(
-                    product_kind, target_mark, nomenclature_id, changed_by
+        kind: str,
+        source: str,
+        target: ReplaceTarget,
+        replace_oneoff: bool,
+    ) -> list[dict] | SkippedKp:
+        """Состав КП на соединении записи. Чужие строки остаются как прочитаны."""
+        info = get_kp_by_id(item.kp_id, self.plita_db_path, conn)
+        if info is None:
+            return SkippedKp(item.kp_id, f"КП №{item.kp_id} не найдено.")
+        order = order_data_from_kp_info(info)
+        self._stamp_plate_grades(info, order)
+        if any(not str(line.get("line_id") or "").strip() for line in order):
+            return SkippedKp(
+                item.kp_id,
+                f"В КП №{item.kp_id} у строки нет line_id, замена невозможна",
+            )
+        matched = [line for line in order if _line_mark(line, kind) == source]
+        if not matched:
+            return SkippedKp(item.kp_id, f"В КП №{item.kp_id} нет марки «{source}».")
+        if kind == "plate" and self._plate_is_locked(info, matched):
+            return SkippedKp(item.kp_id, f"КП №{item.kp_id}: {_PLATE_LOCK_TEXT}")
+        built = [dict(line) for line in order]
+        try:
+            for index, line in enumerate(built):
+                if _line_mark(line, kind) != source:
+                    continue
+                built[index] = build_replacement(
+                    line,
+                    target,
+                    item.discount,
+                    kind,
+                    actor="economist",
+                    pb_db_path=self.pb_db_path,
+                    replace_oneoff=replace_oneoff,
                 )
-            except Exception:
-                logger.exception("Не удалось записать выбор карточки после замены")
-                failed = True
+        except GuidReplaceError as exc:
+            return SkippedKp(item.kp_id, f"КП №{item.kp_id}: {exc.detail}")
+        return built
+
+    def _finish_queue(self) -> str | None:
+        failed = False
         try:
             from app.services.guid_queue_sync import sync_guid_queue_with_kp
 
@@ -356,6 +471,19 @@ class GuidReplaceService:
                     decided_by=changed_by,
                     note="замена марки",
                 )
+            elif _reinforced_pile(product_kind, target_mark):
+                from core.nomenclature_guid import upsert
+                from core.pile_price_db import strip_trailing_u_suffix
+
+                base = strip_trailing_u_suffix(target_mark) or target_mark
+                upsert(
+                    conn,
+                    product_kind,
+                    base,
+                    guid_1c_u=nomenclature_id,
+                    match_status="manual",
+                    match_note=_choice_note(changed_by),
+                )
             else:
                 from core.nomenclature_guid import set_manual_choice
 
@@ -383,48 +511,49 @@ class GuidReplaceService:
             conn.close()
         return list(dict.fromkeys(ids))
 
-    def _fill_single_guid(
-        self, kind: str, mark: str, given: str | None
-    ) -> str | None:
+    def _checked_guid(
+        self,
+        kind: str,
+        mark: str,
+        given: str | None,
+        *,
+        only_single: bool = False,
+    ) -> tuple[str | None, bool]:
+        """Проверить номер и вернуть (guid строки, писать ли выбор в справочник).
+
+        Две карточки и больше — поле обязательно и из списка. Одна — пустое
+        или этот же номер. Ноль и пустое поле — замена без записи выбора.
+        ``only_single`` — черновик менеджера: не один номер, тот же отказ.
+        """
+        allowed = self._allowed_guids(kind, mark)
         text = str(given or "").strip()
+        if only_single and len(allowed) != 1:
+            raise GuidReplaceError(_MANAGER_SINGLE)
+        if len(allowed) >= 2:
+            if not text:
+                raise GuidReplaceError(_PICK_ONE)
+            match = _canonical_guid(text, allowed)
+            if match is None:
+                raise GuidReplaceError(_GUID_MISMATCH)
+            return match, True
+        if len(allowed) == 1:
+            if text and _canonical_guid(text, allowed) is None:
+                raise GuidReplaceError(_GUID_MISMATCH)
+            return _canonical_guid(text, allowed) or allowed[0], False
         if text:
-            return text
-        if self._guid_count(kind, mark) != 1:
-            return None
+            raise GuidReplaceError(_NO_NUMBER)
+        return None, False
+
+    def _allowed_guids(self, kind: str, mark: str) -> list[str]:
         conn = sqlite3.connect(self.pb_db_path)
         try:
             if kind == "plate":
-                from core.kp_db_nomenclature import find_plate_card
+                from core.kp_db_nomenclature import plate_card_guids
 
-                match = find_plate_card(conn.cursor(), mark)
-                return match.guid if match.guid_count == 1 else None
-            from core.nomenclature_guid import get_guid_for_invoice
-
-            if kind == "pile" and mark.endswith("у"):
-                return get_guid_for_invoice(
-                    conn, kind, mark[:-1], reinforced=True
-                ) or get_guid_for_invoice(conn, kind, mark)
-            return get_guid_for_invoice(conn, kind, mark)
+                return plate_card_guids(conn.cursor(), mark)
+            return _non_plate_guids(conn, kind, mark)
         finally:
             conn.close()
-
-    def _require_choice_when_two(
-        self, kind: str, target_mark: str, nomenclature_id: str | None
-    ) -> None:
-        if self._guid_count(kind, target_mark) >= 2 and not str(nomenclature_id or "").strip():
-            raise GuidReplaceError("Выберите одну из двух карточек.")
-
-    def _guid_count(self, kind: str, mark: str) -> int:
-        conn = sqlite3.connect(self.pb_db_path)
-        try:
-            report = check_invoice_guids([OrderLine(kind, mark)], conn)
-        finally:
-            conn.close()
-        if not report.missing:
-            return 1
-        if report.missing[0].reason in {REASON_DUP, REASON_AMBIGUOUS}:
-            return 2
-        return 0
 
     def _plate_is_locked(self, info: dict, matched: list[dict]) -> bool:
         wanted = {str(line.get("line_id") or "").strip() for line in matched}

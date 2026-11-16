@@ -587,6 +587,10 @@ def test_plate_in_plan_is_not_rewritten(tmp_path: Path) -> None:
             'CREATE TABLE IF NOT EXISTS prays_plity ('
             '"Уникальный идентификатор (Номенклатура)" TEXT, "Товар" TEXT)'
         )
+        conn.execute(
+            'INSERT INTO prays_plity ("Уникальный идентификатор (Номенклатура)", "Товар") '
+            "VALUES ('guid-plan', 'Плиты ПБ 51-12-12,5п')"
+        )
     kp_id = KpPersistenceService.save_kp_to_db(
         "12.11.2026",
         [_plate(name="Плиты ПБ 60-12-8п", qty=1)],
@@ -755,6 +759,17 @@ def test_choosing_one_of_two_cards_closes_the_task(tmp_path: Path) -> None:
     try:
         ensure_guid_schema(guid_conn)
         upsert(guid_conn, "bridge_pile", _CYR_C15, match_status="ambiguous")
+        from core.duplicate_candidates import upsert_candidates
+
+        upsert_candidates(
+            guid_conn,
+            "bridge_pile",
+            _CYR_C15,
+            [
+                (_CHOSEN_GUID, "Сваи мостовые завод", None),
+                ("bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee", "Сваи мостовые особая", None),
+            ],
+        )
         guid_conn.commit()
     finally:
         guid_conn.close()
@@ -824,4 +839,466 @@ def test_archive_card_returns_mark_history(tmp_path: Path) -> None:
     with sqlite3.connect(plita) as conn:
         conn.execute("DROP TABLE kp_mark_history")
     assert service._mark_changes(7) == []
+
+
+_BASE_U = "С60.30-8"
+_MARK_U = "С60.30-8у"
+_GUID_U = "11111111-1111-1111-1111-111111111111"
+_GUID_U_OTHER = "22222222-2222-2222-2222-222222222222"
+_GUID_PLAIN = "33333333-3333-3333-3333-333333333333"
+_FOREIGN_GUID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+
+
+def _prays(pb: str) -> None:
+    with sqlite3.connect(pb) as conn:
+        conn.execute(
+            'CREATE TABLE IF NOT EXISTS prays_plity ('
+            '"Уникальный идентификатор (Номенклатура)" TEXT, "Товар" TEXT)'
+        )
+
+
+def _pile_kp(plita: str, mark: str, *, line_id: str = "ln_p") -> int:
+    return KpPersistenceService.save_kp_to_db(
+        "12.11.2026",
+        [_pile(line_id=line_id, mark=mark, name=mark, qty=2, unit_price=100.0)],
+        customer_name="Свая",
+        product_type="piles",
+        status="в архиве",
+        db_path=plita,
+    )
+
+
+def _kp_mark(plita: str, kp_id: int) -> str:
+    with sqlite3.connect(plita) as conn:
+        row = conn.execute(
+            "SELECT mark FROM kp_piles WHERE kp_id = ?",
+            (kp_id,),
+        ).fetchone()
+    assert row is not None
+    return str(row[0])
+
+
+def test_plate_card_guids_returns_every_duplicate(tmp_path: Path) -> None:
+    """GR-102: дубль плиты — все GUID, не только первый по возрастанию."""
+    from core.kp_db_nomenclature import find_plate_card, plate_card_guids
+
+    pb = _pb(tmp_path)
+    _prays(pb)
+    name = "Плиты ПБ 51-12-12,5п"
+    with sqlite3.connect(pb) as conn:
+        conn.execute(
+            'INSERT INTO prays_plity ("Уникальный идентификатор (Номенклатура)", "Товар") '
+            "VALUES ('guid-b', ?), ('guid-a', ?)",
+            (name, name),
+        )
+        found = plate_card_guids(conn.cursor(), name)
+        first = find_plate_card(conn.cursor(), name)
+    assert first.guid == "guid-a"
+    assert found == ["guid-a", "guid-b"]
+
+
+def test_reinforced_pile_choice_writes_guid_u_before_prices(tmp_path: Path) -> None:
+    """GR-101/103: «у» пишет guid_1c_u базовой марки до цен; счёт берёт этот номер."""
+    from app.services.guid_replace_service import GuidReplaceService
+    from core.guid_gate import OrderLine, check_invoice_guids
+    from core.nomenclature_guid import ensure_schema, get_by_mark, upsert
+    from core.duplicate_candidates import upsert_candidates
+
+    pb = _pb(tmp_path)
+    plita = _plita(tmp_path)
+    _seed_pile_price(pb, _MARK_U, "B25", 8000.0)
+    conn = sqlite3.connect(pb)
+    try:
+        ensure_schema(conn)
+        upsert(
+            conn,
+            "pile",
+            _BASE_U,
+            guid_1c=_GUID_PLAIN,
+            match_status="ambiguous",
+        )
+        upsert_candidates(
+            conn,
+            "pile",
+            _BASE_U,
+            [(_GUID_U, "Свая у завод", None), (_GUID_U_OTHER, "Свая у особая", None)],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    kp_id = _pile_kp(plita, "C60.30-8")
+    _demand(pb, "pile", "C60.30-8", [kp_id])
+
+    GuidReplaceService(plita, pb).replace_in_queue(
+        product_kind="pile",
+        mark="C60.30-8",
+        target_mark=_MARK_U,
+        nomenclature_id=_GUID_U,
+        changed_by="экономист",
+    )
+
+    check = sqlite3.connect(pb)
+    try:
+        base = get_by_mark(check, "pile", _BASE_U)
+        reinforced = get_by_mark(check, "pile", _MARK_U)
+        report = check_invoice_guids([OrderLine("pile", _MARK_U)], check)
+    finally:
+        check.close()
+    assert base is not None
+    assert base.guid_1c_u == _GUID_U
+    assert base.match_status == "manual"
+    assert base.guid_1c == _GUID_PLAIN
+    assert reinforced is None
+    assert [item.guid for item in report.ready] == [_GUID_U]
+    assert report.missing == ()
+    assert _kp_mark(plita, kp_id) == _MARK_U
+
+
+def test_foreign_guid_refuses_without_writing_prices(tmp_path: Path) -> None:
+    """GR-101: чужой номер и ноль номеров с непустым полем — отказ, КП не тронуто."""
+    from app.services.guid_replace_service import GuidReplaceService
+    from core.guid_replace import GuidReplaceError
+    from core.nomenclature_guid import get_by_mark
+    from core.plate_guid_choice import get_choice, set_choice
+
+    pb = _pb(tmp_path)
+    plita = _plita(tmp_path)
+    _seed_plate_price(pb, 51, 12, 4000.0)
+    _prays(pb)
+    name = "Плиты ПБ 51-12-12,5п"
+    with sqlite3.connect(pb) as conn:
+        conn.execute(
+            'INSERT INTO prays_plity ("Уникальный идентификатор (Номенклатура)", "Товар") '
+            "VALUES ('guid-a', ?), ('guid-b', ?)",
+            (name, name),
+        )
+        set_choice(conn, name, chosen_guid="guid-a", chosen_name=name)
+        conn.commit()
+    plate_id = KpPersistenceService.save_kp_to_db(
+        "12.11.2026",
+        [_plate(name="Плиты ПБ 60-12-8п", qty=1, unit_price=100.0, plan_id=None)],
+        customer_name="Плита",
+        product_type="plates",
+        status="в архиве",
+        db_path=plita,
+    )
+    _demand(pb, "plate", "Плиты ПБ 60-12-8п", [plate_id])
+    service = GuidReplaceService(plita, pb)
+    with pytest.raises(GuidReplaceError, match="не совпадает"):
+        service.replace_in_queue(
+            product_kind="plate",
+            mark="Плиты ПБ 60-12-8п",
+            target_mark=name,
+            nomenclature_id=_FOREIGN_GUID,
+        )
+    with sqlite3.connect(plita) as conn:
+        plate_name = conn.execute(
+            "SELECT plate_name FROM kp_plates WHERE kp_id = ?",
+            (plate_id,),
+        ).fetchone()
+    assert plate_name is not None and plate_name[0] == "Плиты ПБ 60-12-8п"
+    choice = sqlite3.connect(pb)
+    try:
+        saved = get_choice(choice, name)
+    finally:
+        choice.close()
+    assert saved is not None and saved.chosen_guid == "guid-a"
+
+    _seed_pile_price(pb, _CYR_C14, "B25", 10000.0)
+    lone = _pile_kp(plita, _LAT_C14, line_id="ln_one")
+    _demand(pb, "pile", _LAT_C14, [lone])
+    with pytest.raises(GuidReplaceError, match="нет номера"):
+        service.replace_in_queue(
+            product_kind="pile",
+            mark=_LAT_C14,
+            target_mark=_CYR_C14,
+            nomenclature_id=_FOREIGN_GUID,
+        )
+    assert _kp_mark(plita, lone) == _LAT_C14
+
+    _seed_plate_price(pb, 51, 8, 3000.0)
+    with sqlite3.connect(pb) as conn:
+        conn.execute(
+            'INSERT INTO prays_plity ("Уникальный идентификатор (Номенклатура)", "Товар") '
+            "VALUES ('guid-only', 'Плиты ПБ 51-12-8п')"
+        )
+    one_source = "Плиты ПБ 36-12-8п"
+    one_plate = KpPersistenceService.save_kp_to_db(
+        "12.11.2026",
+        [_plate(line_id="ln_one_plate", name=one_source, qty=1, plan_id=None)],
+        customer_name="Один",
+        product_type="plates",
+        status="в архиве",
+        db_path=plita,
+    )
+    _demand(pb, "plate", one_source, [one_plate])
+    with pytest.raises(GuidReplaceError, match="не совпадает"):
+        service.replace_in_queue(
+            product_kind="plate",
+            mark=one_source,
+            target_mark="Плиты ПБ 51-12-8п",
+            nomenclature_id=_FOREIGN_GUID,
+        )
+    with sqlite3.connect(plita) as conn:
+        kept = conn.execute(
+            "SELECT plate_name FROM kp_plates WHERE kp_id = ?",
+            (one_plate,),
+        ).fetchone()
+    assert kept is not None and kept[0] == one_source
+    from core.nomenclature_guid import ensure_schema
+
+    empty = sqlite3.connect(pb)
+    try:
+        ensure_schema(empty)
+        assert get_by_mark(empty, "pile", _CYR_C14) is None
+    finally:
+        empty.close()
+
+
+def test_zero_guids_and_empty_field_replaces_without_choice(tmp_path: Path) -> None:
+    """GR-101: ноль номеров и пустое поле — замена без записи выбора."""
+    from app.services.guid_replace_service import GuidReplaceService
+    from core.nomenclature_guid import ensure_schema, get_by_mark
+
+    pb = _pb(tmp_path)
+    plita = _plita(tmp_path)
+    _seed_pile_price(pb, _CYR_C14, "B25", 10000.0)
+    kp_id = _pile_kp(plita, _LAT_C14)
+    _demand(pb, "pile", _LAT_C14, [kp_id])
+
+    result = GuidReplaceService(plita, pb).replace_in_queue(
+        product_kind="pile",
+        mark=_LAT_C14,
+        target_mark=_CYR_C14,
+    )
+
+    assert [item.kp_id for item in result.written] == [kp_id]
+    assert _kp_mark(plita, kp_id) == _CYR_C14
+    conn = sqlite3.connect(pb)
+    try:
+        ensure_schema(conn)
+        assert get_by_mark(conn, "pile", _CYR_C14) is None
+    finally:
+        conn.close()
+
+
+def test_guid_is_committed_before_price_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """GR-103: отказ цен не откатывает уже записанный номер, а отказ номера не пишет цены."""
+    from app.services.guid_replace_service import GuidReplaceService
+    from core.duplicate_candidates import upsert_candidates
+    from core.nomenclature_guid import ensure_schema, get_by_mark, upsert
+
+    pb = _pb(tmp_path)
+    plita = _plita(tmp_path)
+    _seed_pile_price(pb, _MARK_U, "B25", 8000.0)
+    conn = sqlite3.connect(pb)
+    try:
+        ensure_schema(conn)
+        upsert(conn, "pile", _BASE_U, guid_1c=_GUID_PLAIN, match_status="ambiguous")
+        upsert_candidates(
+            conn,
+            "pile",
+            _BASE_U,
+            [(_GUID_U, "Свая у завод", None), (_GUID_U_OTHER, "Свая у особая", None)],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    kp_id = _pile_kp(plita, "C60.30-8")
+    _demand(pb, "pile", "C60.30-8", [kp_id])
+
+    def boom(self: object, *args: object, **kwargs: object) -> None:
+        raise RuntimeError("цены")
+
+    monkeypatch.setattr(GuidReplaceService, "_write_all", boom)
+    with pytest.raises(RuntimeError, match="цены"):
+        GuidReplaceService(plita, pb).replace_in_queue(
+            product_kind="pile",
+            mark="C60.30-8",
+            target_mark=_MARK_U,
+            nomenclature_id=_GUID_U,
+        )
+    assert _kp_mark(plita, kp_id) == "C60.30-8"
+    check = sqlite3.connect(pb)
+    try:
+        row = get_by_mark(check, "pile", _BASE_U)
+    finally:
+        check.close()
+    assert row is not None
+    assert row.guid_1c_u == _GUID_U
+    assert row.match_status == "manual"
+    assert row.guid_1c == _GUID_PLAIN
+
+
+def test_preview_total_matches_saved_pile_and_fbs_delivery(tmp_path: Path) -> None:
+    """GR-201: тариф свай 10 000 и доставка ФБС — итог окна равен записи КП.
+
+    Изделия 100 000, два рейса свай — 20 000, один рейс ФБС — 5 000.
+    """
+    from app.services.guid_replace_service import GuidReplaceService
+    from core.product_weight_catalog import ensure_product_weight_schema, normalize_product_mark
+
+    pb = _pb(tmp_path)
+    plita = _plita(tmp_path)
+    _seed_pile_price(pb, _CYR_C14, "B25", 10000.0)
+    fbs_mark = "ФБС 24.4.6-Т"
+    ensure_product_weight_schema(plita)
+    with sqlite3.connect(plita) as conn:
+        conn.execute(
+            "INSERT INTO product_weight_catalog (mark_norm, product_type, weight_kg) "
+            "VALUES (?, 'fbs', 20000)",
+            (normalize_product_mark(fbs_mark),),
+        )
+    kp_id = KpPersistenceService.save_kp_to_db(
+        "12.11.2026",
+        [
+            _pile(mark=_LAT_C14, name=_LAT_C14, qty=10, unit_price=10000.0),
+            {
+                "line_id": "ln_fbs",
+                "product_type": "fbs",
+                "product_kind": "fbs",
+                "mark": fbs_mark,
+                "name": fbs_mark,
+                "concrete_grade": "B25",
+                "qty": 1,
+                "unit_price": 0.0,
+            },
+        ],
+        customer_name="Доставка",
+        discount_percent=0,
+        product_type="mixed",
+        status="в архиве",
+        logistics_cost=5000,
+        pile_logistics_cost=10000,
+        pile_trip_overrides={_CYR_C14: 2},
+        fbs_lm_delivery_enabled=True,
+        db_path=plita,
+    )
+    _demand(pb, "pile", _LAT_C14, [kp_id])
+    service = GuidReplaceService(plita, pb)
+    preview = service.preview_in_queue(
+        product_kind="pile",
+        mark=_LAT_C14,
+        target_mark=_CYR_C14,
+    )
+    result = service.replace_in_queue(
+        product_kind="pile",
+        mark=_LAT_C14,
+        target_mark=_CYR_C14,
+    )
+
+    will = preview.items[0].preview.will.total
+    saved = result.written[0].total
+    assert saved == pytest.approx(125_000)
+    assert abs(will - saved) <= 0.01
+
+
+def test_kp_without_line_id_is_skipped_and_neighbor_is_written(tmp_path: Path) -> None:
+    """GR-301: строка другой марки без line_id пропускает только своё КП."""
+    from app.services.guid_replace_service import GuidReplaceService
+
+    pb = _pb(tmp_path)
+    plita = _plita(tmp_path)
+    _seed_pile_price(pb, _CYR_C14, "B25", 10000.0)
+    first = KpPersistenceService.save_kp_to_db(
+        "12.11.2026",
+        [_pile(mark=_LAT_C14, name=_LAT_C14)],
+        customer_name="Первый",
+        product_type="piles",
+        status="в архиве",
+        db_path=plita,
+    )
+    second = KpPersistenceService.save_kp_to_db(
+        "12.11.2026",
+        [_pile(line_id="ln_p2", mark=_LAT_C14, name=_LAT_C14)],
+        customer_name="Второй",
+        product_type="piles",
+        status="в архиве",
+        db_path=plita,
+    )
+    with sqlite3.connect(plita) as conn:
+        conn.execute(
+            "INSERT INTO kp_piles ("
+            "kp_id, position_number, mark, concrete_grade, qty, "
+            "unit_price, discounted_price, line_id"
+            ") VALUES (?, 2, 'С80.30-10', 'B25', 1, 100, 100, NULL)",
+            (second,),
+        )
+    _demand(pb, "pile", _LAT_C14, [first, second])
+
+    result = GuidReplaceService(plita, pb).replace_in_queue(
+        product_kind="pile",
+        mark=_LAT_C14,
+        target_mark=_CYR_C14,
+        changed_by="иванова",
+    )
+
+    assert [item.kp_id for item in result.written] == [first]
+    assert len(result.skipped) == 1
+    assert result.skipped[0].kp_id == second
+    assert (
+        result.skipped[0].reason
+        == f"В КП №{second} у строки нет line_id, замена невозможна"
+    )
+    with sqlite3.connect(plita) as conn:
+        rows = conn.execute(
+            "SELECT kp_id, mark FROM kp_piles ORDER BY kp_id, position_number"
+        ).fetchall()
+        history = conn.execute(
+            "SELECT kp_id, mark_old, mark_new FROM kp_mark_history ORDER BY kp_id"
+        ).fetchall()
+    assert rows == [(first, _CYR_C14), (second, _LAT_C14), (second, "С80.30-10")]
+    assert history == [(first, _LAT_C14, _CYR_C14)]
+
+
+def test_line_added_during_replace_stays(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GR-301: строка другой марки, вставленная до записи, остаётся."""
+    from app.services.guid_replace_service import GuidReplaceService
+
+    pb = _pb(tmp_path)
+    plita = _plita(tmp_path)
+    _seed_pile_price(pb, _CYR_C14, "B25", 10000.0)
+    kp_id = KpPersistenceService.save_kp_to_db(
+        "12.11.2026",
+        [_pile(mark=_LAT_C14, name=_LAT_C14)],
+        customer_name="Снимок",
+        product_type="piles",
+        status="в архиве",
+        db_path=plita,
+    )
+    _demand(pb, "pile", _LAT_C14, [kp_id])
+    original = GuidReplaceService._write_all
+
+    def insert_then_write(self: GuidReplaceService, *args: object, **kwargs: object) -> object:
+        with sqlite3.connect(plita) as conn:
+            conn.execute(
+                "INSERT INTO kp_piles ("
+                "kp_id, position_number, mark, concrete_grade, qty, "
+                "unit_price, discounted_price, line_id"
+                ") VALUES (?, 2, 'С80.30-10', 'B25', 1, 100, 100, 'ln_other')",
+                (kp_id,),
+            )
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(GuidReplaceService, "_write_all", insert_then_write)
+    GuidReplaceService(plita, pb).replace_in_queue(
+        product_kind="pile",
+        mark=_LAT_C14,
+        target_mark=_CYR_C14,
+        changed_by="иванова",
+    )
+
+    with sqlite3.connect(plita) as conn:
+        rows = conn.execute(
+            "SELECT mark, line_id FROM kp_piles WHERE kp_id = ? ORDER BY position_number",
+            (kp_id,),
+        ).fetchall()
+        history = conn.execute(
+            "SELECT mark_old, mark_new FROM kp_mark_history WHERE kp_id = ?",
+            (kp_id,),
+        ).fetchall()
+    assert rows == [(_CYR_C14, "ln_p"), ("С80.30-10", "ln_other")]
+    assert history == [(_LAT_C14, _CYR_C14)]
 

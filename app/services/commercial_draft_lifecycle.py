@@ -448,13 +448,22 @@ class CommercialDraftLifecycle:
         target_mark: str,
     ) -> dict[str, Any]:
         """Деньги черновика до и после замены. Ничего не записывает."""
-        order, _indexes, target, discount, logistics, _metadata = self._prepare_guid_mark(
+        order, _indexes, target, discount, _logistics, metadata = self._prepare_guid_mark(
             draft_id,
             product_kind=product_kind,
             mark=mark,
             target_mark=target_mark,
         )
+        from app.services.commercial_calculation_service import (
+            _kp_id_from_offer_metadata,
+        )
+        from core.commercial_offer_xlsx import DB_PATH
+        from core.commercial_pricing import (
+            coerce_fbs_lm_delivery_enabled,
+            coerce_long_pile_delivery_enabled,
+        )
         from core.guid_replace import preview_replacement
+        from core.pile_trip_pricing import coerce_pile_trip_overrides
 
         preview = preview_replacement(
             order,
@@ -464,8 +473,21 @@ class CommercialDraftLifecycle:
             kind=product_kind,
             actor="manager",
             pb_db_path=self._pb_db_path(),
-            totals_db_path=self._pb_db_path(),
-            logistics_cost=logistics,
+            totals_db_path=str(DB_PATH),
+            kp_id=_kp_id_from_offer_metadata(metadata),
+            logistics_cost=float(metadata.get("logistics_cost") or 0.0),
+            pile_logistics_cost=float(metadata.get("pile_logistics_cost") or 0.0),
+            pile_trip_overrides=coerce_pile_trip_overrides(
+                metadata.get("pile_trip_overrides")
+            ),
+            fbs_lm_delivery_enabled=coerce_fbs_lm_delivery_enabled(
+                metadata.get("fbs_lm_delivery_enabled")
+            ),
+            long_pile_delivery_enabled=coerce_long_pile_delivery_enabled(
+                metadata.get("long_pile_delivery_enabled")
+            ),
+            long_pile_delivery=metadata.get("long_pile_delivery"),
+            bind_catalogs=False,
         )
         return _guid_preview_payload(preview)
 
@@ -547,9 +569,7 @@ class CommercialDraftLifecycle:
             if str(order[index].get("price_source") or "").strip() == "oneoff":
                 raise GuidReplaceError("Договорную цену менеджер заменить не может.")
         helper = GuidReplaceService(self._pb_db_path(), self._pb_db_path())
-        if helper._guid_count(kind, chosen) != 1:
-            raise GuidReplaceError("Заменить можно только карточку с одним номером.")
-        guid = helper._fill_single_guid(kind, chosen, None)
+        guid, _persist = helper._checked_guid(kind, chosen, None, only_single=True)
         discount = float(metadata.get("discount_percent") or 0.0)
         logistics = float(metadata.get("logistics_cost") or 0.0)
         return order, indexes, ReplaceTarget(chosen, guid), discount, logistics, metadata

@@ -177,6 +177,26 @@ def find_plate_card(pb_cur: sqlite3.Cursor, plate_name: str) -> PlateCardMatch:
     return _match_like(pb_cur, name)
 
 
+def plate_card_guids(pb_cur: sqlite3.Cursor, plate_name: str) -> list[str]:
+    """Все GUID того же поиска, что ``find_plate_card``.
+
+    ``variants`` и ``none`` — пусто: это не один набор карточки.
+    Порядок — по идентификатору, как в ``_select_cards``.
+    """
+    match = find_plate_card(pb_cur, plate_name)
+    if match.status not in (PLATE_FOUND, PLATE_DUP) or not match.canonical_name:
+        return []
+    rows = _select_cards(
+        pb_cur, f"{_NAME_COLUMN} = ? COLLATE NOCASE", match.canonical_name
+    )
+    guids: list[str] = []
+    for guid, _name in rows:
+        text = str(guid or "").strip()
+        if text and text not in guids:
+            guids.append(text)
+    return guids
+
+
 def count_nomenclature_by_plate_name(
     plate_name: str,
     pb_cur: sqlite3.Cursor,
