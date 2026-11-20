@@ -980,6 +980,8 @@ def _init_gsm_schema(cur: sqlite3.Cursor) -> None:
             fuel_end REAL,
             route_json TEXT NOT NULL,
             warnings_json TEXT,
+            accepted_by TEXT,
+            accepted_at TEXT,
             UNIQUE(vehicle_id, date)
         )
     ''')
@@ -1005,6 +1007,12 @@ def _init_gsm_schema(cur: sqlite3.Cursor) -> None:
         'CREATE INDEX IF NOT EXISTS idx_gsm_waybill_vehicle_date '
         'ON gsm_waybill(vehicle_id, date)'
     )
+    cur.execute("PRAGMA table_info(gsm_waybill)")
+    waybill_columns = {row[1] for row in cur.fetchall()}
+    if "accepted_by" not in waybill_columns:
+        cur.execute("ALTER TABLE gsm_waybill ADD COLUMN accepted_by TEXT")
+    if "accepted_at" not in waybill_columns:
+        cur.execute("ALTER TABLE gsm_waybill ADD COLUMN accepted_at TEXT")
 
     # Timesheet history is append-only; days of a period are replaced on reimport.
     # No UNIQUE(driver_id, date): the 30.06 anchor still has one person on two cars.

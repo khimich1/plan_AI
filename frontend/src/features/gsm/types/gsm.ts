@@ -104,12 +104,43 @@ export type FileImportReport = {
   footer_amount: number | null;
   warnings: string[];
   unmatched_cards: string[];
+  ok?: boolean;
+  error?: string | null;
 };
 
 export type TransactionImportReport = {
   files: FileImportReport[];
   rows_inserted: number;
   rows_duplicate: number;
+};
+
+export type GsmCardBindings = Record<string, number | null>;
+
+export type ImportPreviewCard = {
+  card_number: string;
+  tx_count: number;
+  liters: number;
+  amount: number;
+  known: boolean;
+  vehicle_id: number | null;
+  archived: boolean;
+};
+
+export type ImportPreviewFile = {
+  filename: string;
+  ok: boolean;
+  error: string | null;
+  rows_total: number;
+  sum_liters: number;
+  sum_amount: number;
+  footer_liters: number | null;
+  footer_amount: number | null;
+  warnings: string[];
+  cards: ImportPreviewCard[];
+};
+
+export type ImportPreviewReport = {
+  files: ImportPreviewFile[];
 };
 
 /** Day-level warning codes from core.gsm.generator / gsm_waybill.warnings_json. */
@@ -166,6 +197,8 @@ export type GsmWaybill = {
   warning_details?: WaybillWarningDetail[];
   /** Set on PATCH response: how many following draft days were recalculated. */
   rechained_draft_days?: number;
+  accepted_by?: string | null;
+  accepted_at?: string | null;
 };
 
 export type WaybillGeneratePayload = {

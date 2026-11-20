@@ -60,6 +60,13 @@ describe("exportHardBlock", () => {
     expect(exportHardBlock([base({ warnings: ["borrowed_route"] })]).blocked).toBe(false);
   });
 
+  it("is empty once manual_intervention is gone", () => {
+    const result = exportHardBlock([
+      base({ date: "2026-10-01", warnings: ["balance_route"] }),
+    ]);
+    expect(result).toEqual({ blocked: false, dates: [] });
+  });
+
   it("does not hard-stop a day that only has weekend_driver", () => {
     const days = [base({ warnings: ["weekend_driver"] })];
     expect(exportHardBlock(days).blocked).toBe(false);

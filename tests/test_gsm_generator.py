@@ -2508,9 +2508,11 @@ def test_same_second_plus_minus_is_one_fill() -> None:
 def test_prior_date_burns_weekdays_before_loaded_month() -> None:
     """О 952 ХР 44: 52.55 L after 29 Jul, then 40 L on 3 Aug and 30 L on 4 Aug.
 
-    Home-base routes, tank 55, summer norm 9.4. One 400 km burn on 30 Jul
-    (library has 200 km one way) lands at 14.95 L. 31 Jul is not required.
-    Without ``prior_date`` the August anchors have no burn-in and stay manual.
+    August 2026 starts on Saturday. With ``period_from=2026-08-01`` and
+    ``prior_date=2026-07-29`` there is no weekday inside the period before
+    3 Aug, so 30 Jul is not emitted and anchors 3 and 4 Aug stay
+    ``manual_intervention``. Burning 400 km on 30 Jul would write a closed
+    month. Without ``prior_date`` the August anchors have no burn-in either.
     """
     home = "г.Кострома, ул. Кузнецкая, д.18Б"
     routes = tuple(
@@ -2543,7 +2545,11 @@ def test_prior_date_burns_weekdays_before_loaded_month() -> None:
         _tx(aug5, qty_liters=45.0),
     )
 
-    def run(*, prior_date: date | None) -> GenerateResult:
+    def run(
+        *,
+        prior_date: date | None,
+        period_from: date | None = None,
+    ) -> GenerateResult:
         return generate(
             transactions=txs,
             routes=routes,
@@ -2560,6 +2566,8 @@ def test_prior_date_burns_weekdays_before_loaded_month() -> None:
             max_daily_km=700,
             own_vehicle_id=4,
             prior_date=prior_date,
+            period_from=period_from,
+            period_to=date(2026, 8, 31) if period_from is not None else None,
         )
 
     blocked = run(prior_date=None)
@@ -2574,26 +2582,20 @@ def test_prior_date_burns_weekdays_before_loaded_month() -> None:
         for p in blocked.problematic_days
     )
 
-    result = run(prior_date=locked)
+    result = run(prior_date=locked, period_from=date(2026, 8, 1))
     dates = {day.date for day in result.days}
     assert locked not in dates
+    assert july30 not in dates
     assert july31 not in dates
     assert date(2026, 8, 1) not in dates
     assert date(2026, 8, 2) not in dates
-    burn = _day_by_date(result, july30)
-    assert burn.tank.fuel_start == pytest.approx(52.55, abs=0.01)
-    assert burn.tank.fuel_issued == pytest.approx(0.0, abs=0.01)
-    assert burn.tank.km == 400
-    assert burn.tank.fuel_end == pytest.approx(14.95, abs=0.01)
+    assert all(day.date >= date(2026, 8, 1) for day in result.days)
     aug3_wb = _day_by_date(result, aug3)
     aug4_wb = _day_by_date(result, aug4)
-    assert aug3_wb.tank.fuel_start == pytest.approx(14.95, abs=0.01)
-    assert aug3_wb.tank.fuel_start <= TANK - 40.0
-    assert aug4_wb.tank.fuel_start <= TANK - 30.0
-    assert "manual_intervention" not in aug3_wb.warnings
-    assert "manual_intervention" not in aug4_wb.warnings
-    assert all(day.tank.km <= 700 for day in result.days)
-    assert all(p.date not in (aug3, aug4) for p in result.problematic_days)
+    assert aug3_wb.tank.fuel_start == pytest.approx(52.55, abs=0.01)
+    assert aug3_wb.tank.odometer_start == 105_964
+    assert "manual_intervention" in aug3_wb.warnings
+    assert "manual_intervention" in aug4_wb.warnings
 
 
 # ---------------------------------------------------------------------------

@@ -31,6 +31,8 @@ class FileImportReport(BaseModel):
     footer_amount: float | None = None
     warnings: list[str] = Field(default_factory=list)
     unmatched_cards: list[str] = Field(default_factory=list)
+    ok: bool = True
+    error: str | None = None
 
 
 class TransactionImportReport(BaseModel):
@@ -41,6 +43,45 @@ class TransactionImportReport(BaseModel):
     files: list[FileImportReport]
     rows_inserted: int
     rows_duplicate: int
+
+
+class ImportPreviewCard(BaseModel):
+    """One fuel card inside a preview file. ``known`` includes archived cards."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    card_number: str
+    tx_count: int
+    liters: float
+    amount: float
+    known: bool
+    vehicle_id: int | None = None
+    archived: bool = False
+
+
+class ImportPreviewFile(BaseModel):
+    """Per-file preview. A bad file keeps ``ok`` false and does not drop siblings."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    filename: str
+    ok: bool
+    error: str | None = None
+    rows_total: int
+    sum_liters: float
+    sum_amount: float
+    footer_liters: float | None = None
+    footer_amount: float | None = None
+    warnings: list[str] = Field(default_factory=list)
+    cards: list[ImportPreviewCard] = Field(default_factory=list)
+
+
+class ImportPreviewReport(BaseModel):
+    """Read-only result of ``POST /transactions/import/preview``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    files: list[ImportPreviewFile]
 
 
 class TransactionOut(BaseModel):
@@ -369,6 +410,8 @@ class WaybillOut(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     warning_details: list[WaybillWarningDetail] = Field(default_factory=list)
     rechained_draft_days: int = 0
+    accepted_by: str | None = None
+    accepted_at: str | None = None
 
 
 class ProblematicDayOut(BaseModel):

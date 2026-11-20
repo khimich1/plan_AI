@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from typing import NoReturn
 
@@ -36,6 +37,7 @@ from app.schemas.gsm import (
     StationPatchRequest,
     TimesheetGrid,
     TimesheetImportReport,
+    ImportPreviewReport,
     TransactionImportReport,
     TransactionListResponse,
     RouteOut,
@@ -101,6 +103,7 @@ def _raise_generation_error(exc: GsmGenerationError, *, where: str) -> NoReturn:
         "gsm_chain_locked",
         "gsm_driver_busy",
         "gsm_driver_absent",
+        "gsm_accept_conflict",
     }:
         http_status = status.HTTP_409_CONFLICT
     elif exc.code == "gsm_invalid_period":
@@ -206,6 +209,93 @@ async def import_transactions(
     if uploaded_by is not None:
         uploaded_by = str(uploaded_by)
     return service.import_files(payload, uploaded_by=uploaded_by)
+
+
+@router.post("/transactions/import/preview", response_model=ImportPreviewReport)
+async def preview_import_transactions(
+    files: list[UploadFile] = File(...),
+    _user: dict = Depends(REQUIRE_ACCOUNTING),
+    service: GsmTransactionService = Depends(get_gsm_transaction_service),
+) -> ImportPreviewReport:
+    payload = await _read_transaction_uploads(files)
+    return service.preview_files(payload)
+
+
+@router.post("/transactions/import/commit", response_model=TransactionImportReport)
+async def commit_import_transactions(
+    files: list[UploadFile] = File(...),
+    bindings: str = Form("{}"),
+    user: dict = Depends(REQUIRE_ACCOUNTING),
+    service: GsmTransactionService = Depends(get_gsm_transaction_service),
+) -> TransactionImportReport:
+    payload = await _read_transaction_uploads(files)
+    try:
+        chosen = _bindings_from_form(bindings)
+        return service.commit_files(
+            payload,
+            chosen,
+            uploaded_by=_uploaded_by(user),
+        )
+    except GsmTransactionError as exc:
+        _raise_transaction_error(exc, where="gsm.commit_transactions")
+
+
+async def _read_transaction_uploads(
+    files: list[UploadFile],
+) -> list[tuple[str, bytes]]:
+    payload: list[tuple[str, bytes]] = []
+    for upload in files:
+        content = await read_upload_file_capped(upload)
+        name = upload.filename or "upload.xls"
+        payload.append((name, content))
+    return payload
+
+
+def _uploaded_by(user: dict) -> str | None:
+    uploaded_by = (
+        user.get("username")
+        or user.get("email")
+        or user.get("login")
+        or None
+    )
+    if uploaded_by is None:
+        return None
+    return str(uploaded_by)
+
+
+def _bindings_from_form(raw: str) -> dict[str, int | None]:
+    try:
+        loaded = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise GsmTransactionError(
+            "Поле bindings должно быть JSON-объектом",
+            code="gsm_invalid_bindings",
+        ) from exc
+    if not isinstance(loaded, dict):
+        raise GsmTransactionError(
+            "Поле bindings должно быть JSON-объектом",
+            code="gsm_invalid_bindings",
+        )
+    chosen: dict[str, int | None] = {}
+    for key, value in loaded.items():
+        number = str(key).strip()
+        if isinstance(value, bool) or not isinstance(value, (int, type(None))):
+            raise GsmTransactionError(
+                f"Привязка карты {number} должна быть id машины или null",
+                code="gsm_invalid_bindings",
+            )
+        chosen[number] = value
+    return chosen
+
+
+def _raise_transaction_error(exc: GsmTransactionError, *, where: str) -> NoReturn:
+    raise_structured_error(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        code=exc.code,
+        message=str(exc),
+        details=exc.details,
+        where=where,
+    )
 
 
 @router.get("/transactions", response_model=TransactionListResponse, responses=_ERROR_4XX)
@@ -650,6 +740,26 @@ def confirm_waybill(
         return service.confirm_waybill(waybill_id)
     except GsmGenerationError as exc:
         _raise_generation_error(exc, where="gsm.confirm_waybill")
+
+
+@router.post(
+    "/waybills/{waybill_id}/accept",
+    response_model=WaybillOut,
+    responses=_ERROR_4XX,
+)
+def accept_waybill(
+    waybill_id: int,
+    user: dict = Depends(REQUIRE_ACCOUNTING),
+    service: GsmGenerationService = Depends(get_gsm_generation_service),
+) -> WaybillOut:
+    username = user.get("username")
+    try:
+        return service.accept_waybill(
+            waybill_id,
+            accepted_by=str(username) if username else "",
+        )
+    except GsmGenerationError as exc:
+        _raise_generation_error(exc, where="gsm.accept_waybill")
 
 
 @router.post(

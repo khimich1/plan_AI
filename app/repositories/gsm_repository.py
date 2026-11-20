@@ -260,6 +260,29 @@ class GsmRepository:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def fill_station_coords_if_empty(
+        self,
+        station_id: int,
+        lat: float,
+        lon: float,
+    ) -> None:
+        """Write lat/lon and geocode_source='gpn' only when at least one coordinate is NULL.
+
+        A station that already has both numbers is left untouched, including
+        ``geocode_source``. If only one of the two is set, both are overwritten.
+        """
+        station = self.get_station(station_id)
+        if station is None:
+            return
+        if station.get("lat") is not None and station.get("lon") is not None:
+            return
+        self.update_station(
+            station_id,
+            lat=lat,
+            lon=lon,
+            geocode_source="gpn",
+        )
+
     def update_station(self, station_id: int, **fields: Any) -> None:
         unknown = set(fields) - _STATION_UPDATE_FIELDS
         if unknown:
@@ -710,8 +733,17 @@ class GsmRepository:
         fuel_end: float | None = None,
         route_json: str = "[]",
         warnings_json: str | None = None,
+        acceptance: tuple[str | None, str | None] | None = None,
     ) -> int:
+        """Insert or replace a waybill.
+
+        ``acceptance`` is ``(accepted_by, accepted_at)``. ``None`` leaves an
+        existing acceptance in place and stores NULL on insert. A tuple,
+        including ``(None, None)``, writes those values.
+        """
         day_iso = self._to_iso_date(date)
+        accepted_by, accepted_at = acceptance if acceptance is not None else (None, None)
+        write_acceptance = 1 if acceptance is not None else 0
         with self._connect() as conn:
             cur = conn.execute(
                 """
@@ -719,8 +751,9 @@ class GsmRepository:
                     vehicle_id, date, driver_id, status, source,
                     odometer_start, odometer_end,
                     fuel_start, fuel_issued, fuel_end,
-                    route_json, warnings_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    route_json, warnings_json,
+                    accepted_by, accepted_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(vehicle_id, date) DO UPDATE SET
                     driver_id = excluded.driver_id,
                     status = excluded.status,
@@ -731,7 +764,15 @@ class GsmRepository:
                     fuel_issued = excluded.fuel_issued,
                     fuel_end = excluded.fuel_end,
                     route_json = excluded.route_json,
-                    warnings_json = excluded.warnings_json
+                    warnings_json = excluded.warnings_json,
+                    accepted_by = CASE
+                        WHEN ? = 1 THEN excluded.accepted_by
+                        ELSE gsm_waybill.accepted_by
+                    END,
+                    accepted_at = CASE
+                        WHEN ? = 1 THEN excluded.accepted_at
+                        ELSE gsm_waybill.accepted_at
+                    END
                 """,
                 (
                     vehicle_id,
@@ -746,6 +787,10 @@ class GsmRepository:
                     fuel_end,
                     route_json,
                     warnings_json,
+                    accepted_by,
+                    accepted_at,
+                    write_acceptance,
+                    write_acceptance,
                 ),
             )
             conn.commit()

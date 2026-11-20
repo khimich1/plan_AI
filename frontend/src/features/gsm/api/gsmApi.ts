@@ -17,6 +17,8 @@ import type {
   StationPatchPayload,
   TimesheetGrid,
   TimesheetImportReport,
+  GsmCardBindings,
+  ImportPreviewReport,
   TransactionImportReport,
   TransactionListParams,
   TransactionListResponse,
@@ -119,6 +121,23 @@ export const gsmApi = {
     return httpClient.post<TransactionImportReport>(`${BASE}/transactions/import`, form);
   },
 
+  previewTransactions: (files: File[]) => {
+    const form = new FormData();
+    for (const file of files) {
+      form.append("files", file);
+    }
+    return httpClient.post<ImportPreviewReport>(`${BASE}/transactions/import/preview`, form);
+  },
+
+  commitTransactions: (files: File[], bindings: GsmCardBindings) => {
+    const form = new FormData();
+    for (const file of files) {
+      form.append("files", file);
+    }
+    form.append("bindings", JSON.stringify(bindings));
+    return httpClient.post<TransactionImportReport>(`${BASE}/transactions/import/commit`, form);
+  },
+
   listTransactions: (params: TransactionListParams) => {
     const search = new URLSearchParams({
       from: params.periodFrom,
@@ -172,6 +191,9 @@ export const gsmApi = {
       JSON.stringify(payload),
       JSON_HEADERS,
     ),
+
+  acceptWaybill: (id: number) =>
+    httpClient.post<GsmWaybill>(`${BASE}/waybills/${id}/accept`),
 
   createWaybill: (payload: WaybillCreatePayload) =>
     httpClient.post<GsmWaybill>(`${BASE}/waybills`, JSON.stringify(payload), JSON_HEADERS),

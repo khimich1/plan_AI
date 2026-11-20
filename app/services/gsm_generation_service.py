@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from dataclasses import fields
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from app.repositories.gsm_repository import GsmRepository
@@ -25,7 +25,7 @@ from app.services.gsm_registry_service import (
     DEFAULT_HOOK_THRESHOLD_KM,
     DEFAULT_MAX_DAILY_KM,
 )
-from core.gsm.balance import BalanceViolation, apply_day
+from core.gsm.balance import BalanceViolation, apply_day, burn_for_km
 from core.gsm.driver_pool import ELIGIBLE_CODES, DriverCandidate
 from core.gsm.generator import BoundaryLookahead, LibraryRoute, generate
 from core.gsm.geo import GeoPoint
@@ -36,6 +36,8 @@ from core.work_calendar import load_extra_workdays, load_holidays
 _LIBRARY_ROUTE_FIELDS = frozenset(f.name for f in fields(LibraryRoute))
 
 _PROTECTED_STATUSES = frozenset({"confirmed", "exported"})
+_MANUAL_WARNING = "manual_intervention"
+_ACCEPT_FUEL_TOLERANCE_L = 0.02
 
 
 class GsmGenerationError(ValueError):
@@ -133,16 +135,11 @@ class GsmGenerationService:
             fuel_start=fuel_start,
             odometer_start=odometer_start,
         )
-        # Gap after the last confirmed waybill, including days before the month.
-        tx_from = period_from
-        if prior_date is not None:
-            gap_start = prior_date + timedelta(days=1)
-            if gap_start < tx_from:
-                tx_from = gap_start
-
+        # This run loads only the requested period. prior_date is the fuel
+        # and odometer start; the gap before period_from is not fetched.
         tx_rows = self._repo.list_transactions(
             vehicle_id=vehicle_id,
-            period_from=tx_from,
+            period_from=period_from,
             period_to=period_to,
         )
         transactions = tuple(self._to_transaction(row) for row in tx_rows)
@@ -161,7 +158,6 @@ class GsmGenerationService:
             vehicle_id=vehicle_id,
             period_from=period_from,
             period_to=period_to,
-            pool_from=tx_from,
         )
         station_coords = self._load_station_coords()
         holidays = (
@@ -208,6 +204,8 @@ class GsmGenerationService:
             drivers_by_date=drivers_by_date,
             substitute_counts=substitute_counts,
             prior_date=prior_date,
+            period_from=period_from,
+            period_to=period_to,
             boundary_lookahead=boundary,
         )
 
@@ -226,8 +224,15 @@ class GsmGenerationService:
             )
 
         waybills: list[WaybillOut] = []
-        problems_by_date = {problem.date: problem for problem in result.problematic_days}
+        period_problems = [
+            problem
+            for problem in result.problematic_days
+            if period_from <= problem.date <= period_to
+        ]
+        problems_by_date = {problem.date: problem for problem in period_problems}
         for day in result.days:
+            if day.date < period_from or day.date > period_to:
+                continue
             route_json = _serialize_waybill_route(day)
             warnings_json = _serialize_warnings_json(day, problems_by_date.get(day.date))
             waybill_id = self._repo.upsert_waybill(
@@ -243,6 +248,7 @@ class GsmGenerationService:
                 fuel_end=day.tank.fuel_end,
                 route_json=route_json,
                 warnings_json=warnings_json,
+                acceptance=(None, None),
             )
             waybills.append(
                 self._waybill_out(
@@ -260,6 +266,8 @@ class GsmGenerationService:
                         "fuel_end": day.tank.fuel_end,
                         "route_json": route_json,
                         "warnings_json": warnings_json,
+                        "accepted_by": None,
+                        "accepted_at": None,
                     }
                 )
             )
@@ -273,7 +281,7 @@ class GsmGenerationService:
                 fuel_to_issue=problem.fuel_to_issue,
                 tank_volume=problem.tank_volume,
             )
-            for problem in result.problematic_days
+            for problem in period_problems
         ]
         return WaybillGenerateResult(
             waybills=waybills,
@@ -390,12 +398,21 @@ class GsmGenerationService:
             vehicle_id=vehicle_id,
         )
 
-        legs = self._normalize_route_input(route)
-        if legs is None:
-            legs = _parse_route_json(row.get("route_json"))
+        stored_legs = _parse_route_json(row.get("route_json"))
+        incoming_legs = self._normalize_route_input(route)
+        legs = incoming_legs if incoming_legs is not None else list(stored_legs)
         if km is not None:
             legs = _apply_km_to_legs(legs, int(km))
         total_km = sum(leg.km for leg in legs)
+        stored_km = sum(leg.km for leg in stored_legs)
+        clear_acceptance = (
+            (driver_id is not None and new_driver_id != int(row["driver_id"]))
+            or (km is not None and int(km) != stored_km)
+            or (
+                incoming_legs is not None
+                and _legs_differ(incoming_legs, stored_legs)
+            )
+        )
 
         fuel_issued = float(row.get("fuel_issued") or 0.0)
         fuel_start = float(row["fuel_start"]) if row.get("fuel_start") is not None else 0.0
@@ -440,6 +457,7 @@ class GsmGenerationService:
             fuel_end=tank.fuel_end,
             route_json=route_json,
             warnings_json=warnings_json,
+            acceptance=(None, None) if clear_acceptance else None,
         )
         rechained = self._rechain_downstream(
             vehicle_id=vehicle_id,
@@ -560,6 +578,143 @@ class GsmGenerationService:
         updated = self._repo.get_waybill_by_id(waybill_id)
         assert updated is not None
         return self._waybill_out(updated)
+
+    def accept_waybill(self, waybill_id: int, *, accepted_by: str) -> WaybillOut:
+        """Drop only ``manual_intervention`` when the stored day already fits.
+
+        Does not recompute this day or any later day.
+        """
+        row = self._repo.get_waybill_by_id(waybill_id)
+        if row is None:
+            raise GsmGenerationError(
+                f"waybill #{waybill_id} not found",
+                code="gsm_waybill_not_found",
+            )
+        username = accepted_by.strip()
+        if not username:
+            raise GsmGenerationError(
+                "В сессии нет username.",
+                code="gsm_accept_rejected",
+            )
+        status = str(row.get("status") or "draft")
+        warnings, _details = _parse_warnings_json(row.get("warnings_json"))
+        if status != "draft" or _MANUAL_WARNING not in warnings:
+            raise GsmGenerationError(
+                "Принять можно только черновик с ручной доработкой.",
+                code="gsm_accept_conflict",
+            )
+        vehicle_id = int(row["vehicle_id"])
+        vehicle = self._repo.get_vehicle(vehicle_id)
+        if vehicle is None:
+            raise GsmGenerationError(
+                f"vehicle #{vehicle_id} not found",
+                code="gsm_vehicle_not_found",
+            )
+        self._assert_acceptable_day(row, vehicle)
+        day = _as_date(row["date"])
+        accepted_at = datetime.now(timezone.utc).isoformat()
+        self._repo.upsert_waybill(
+            vehicle_id=vehicle_id,
+            date=day,
+            driver_id=int(row["driver_id"]),
+            status=status,
+            source=str(row.get("source") or "auto"),
+            odometer_start=_as_optional_int(row.get("odometer_start")),
+            odometer_end=_as_optional_int(row.get("odometer_end")),
+            fuel_start=_as_optional_float(row.get("fuel_start")),
+            fuel_issued=_as_optional_float(row.get("fuel_issued")),
+            fuel_end=_as_optional_float(row.get("fuel_end")),
+            route_json=str(row.get("route_json") or "[]"),
+            warnings_json=_drop_warning_code(row.get("warnings_json"), _MANUAL_WARNING),
+            acceptance=(username, accepted_at),
+        )
+        updated = self._repo.get_waybill_by_id(waybill_id)
+        assert updated is not None
+        return self._waybill_out(updated)
+
+    def _assert_acceptable_day(
+        self, row: dict[str, Any], vehicle: dict[str, Any]
+    ) -> None:
+        """422 when the stored tank, odometer, burn, or fill cluster fails."""
+        tank = float(vehicle["tank_volume_liters"])
+        fuel_end = _as_optional_float(row.get("fuel_end"))
+        fuel_start = _as_optional_float(row.get("fuel_start"))
+        fuel_issued = _as_optional_float(row.get("fuel_issued"))
+        odo_start = _as_optional_int(row.get("odometer_start"))
+        odo_end = _as_optional_int(row.get("odometer_end"))
+        if (
+            fuel_end is None
+            or fuel_start is None
+            or fuel_issued is None
+            or odo_start is None
+            or odo_end is None
+        ):
+            raise GsmGenerationError(
+                "В листе нет остатка топлива или одометра.",
+                code="gsm_accept_rejected",
+            )
+        if fuel_end < 0 or fuel_end > tank:
+            raise GsmGenerationError(
+                "Вечерний остаток вне бака.",
+                code="gsm_accept_rejected",
+            )
+        km = sum(leg.km for leg in _parse_route_json(row.get("route_json")))
+        if odo_end != odo_start + km:
+            raise GsmGenerationError(
+                "Одометр не сходится с километражем маршрута.",
+                code="gsm_accept_rejected",
+            )
+        day = _as_date(row["date"])
+        norm = norm_for(
+            day,
+            norm_summer=float(vehicle["norm_summer"]),
+            norm_winter=float(vehicle["norm_winter"]),
+            switches=self._resolve_season_switches(),
+        )
+        expected = round(fuel_start + fuel_issued - burn_for_km(km, norm), 2)
+        if abs(fuel_end - expected) > _ACCEPT_FUEL_TOLERANCE_L:
+            raise GsmGenerationError(
+                "Остаток не сходится с нормой дня.",
+                code="gsm_accept_rejected",
+            )
+        self._assert_fill_clusters(
+            vehicle_id=int(row["vehicle_id"]),
+            day=day,
+            tank=tank,
+            fuel_issued=fuel_issued,
+        )
+
+    def _assert_fill_clusters(
+        self,
+        *,
+        vehicle_id: int,
+        day: date,
+        tank: float,
+        fuel_issued: float,
+    ) -> None:
+        """Each same-timestamp fuel sum must fit the tank.
+
+        No fuel rows: the day's ``fuel_issued`` must fit instead.
+        """
+        clusters = _fuel_clusters(
+            self._repo.list_transactions(
+                vehicle_id=vehicle_id,
+                period_from=day,
+                period_to=day,
+            )
+        )
+        if not clusters:
+            if fuel_issued > tank:
+                raise GsmGenerationError(
+                    "Заправка больше бака.",
+                    code="gsm_accept_rejected",
+                )
+            return
+        if any(liters > tank for liters in clusters):
+            raise GsmGenerationError(
+                "Заправка больше бака.",
+                code="gsm_accept_rejected",
+            )
 
     def _assert_timesheet_covers(self, period_from: date, period_to: date) -> None:
         if self._repo.timesheet_period_covered(period_from, period_to):
@@ -983,7 +1138,70 @@ class GsmGenerationService:
             warnings=warnings,
             warning_details=warning_details,
             rechained_draft_days=rechained_draft_days,
+            accepted_by=_as_optional_str(row.get("accepted_by")),
+            accepted_at=_as_optional_str(row.get("accepted_at")),
         )
+
+
+def _as_optional_str(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _legs_differ(left: list[WaybillRouteLeg], right: list[WaybillRouteLeg]) -> bool:
+    def signature(leg: WaybillRouteLeg) -> tuple[Any, ...]:
+        return (
+            leg.from_addr,
+            leg.to_addr,
+            int(leg.km),
+            leg.route_id,
+            leg.station_id,
+            leg.dep_time,
+            leg.arr_time,
+        )
+
+    return [signature(leg) for leg in left] != [signature(leg) for leg in right]
+
+
+def _drop_warning_code(raw: Any, code: str) -> str | None:
+    """Remove one warning code and its detail. Other codes stay."""
+    if raw is None or raw == "":
+        return None
+    try:
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return None
+    if not isinstance(parsed, list):
+        return None
+    kept: list[Any] = []
+    for item in parsed:
+        if isinstance(item, str):
+            if item == code:
+                continue
+            kept.append(item)
+            continue
+        if isinstance(item, dict) and str(item.get("code") or "") == code:
+            continue
+        kept.append(item)
+    if not kept:
+        return None
+    return json.dumps(kept, ensure_ascii=False)
+
+
+def _fuel_clusters(rows: list[dict[str, Any]]) -> list[float]:
+    """Algebraic ``qty_liters`` sum of fuel rows that share one timestamp."""
+    totals: dict[str, float] = {}
+    for row in rows:
+        if str(row.get("service_type") or "") != "fuel":
+            continue
+        qty = row.get("qty_liters")
+        if qty is None:
+            continue
+        key = str(row.get("ts"))
+        totals[key] = totals.get(key, 0.0) + float(qty)
+    return list(totals.values())
 
 
 def _serialize_waybill_route(day: WaybillDay) -> str:

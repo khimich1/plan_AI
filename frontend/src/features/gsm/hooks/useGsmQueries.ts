@@ -207,6 +207,20 @@ export const useImportGsmTransactionsMutation = () => {
   });
 };
 
+export const usePreviewGsmTransactionsMutation = () =>
+  useMutation({
+    mutationFn: (files: File[]) => gsmApi.previewTransactions(files),
+  });
+
+export const useCommitGsmTransactionsMutation = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { files: File[]; bindings: Record<string, number | null> }) =>
+      gsmApi.commitTransactions(input.files, input.bindings),
+    onSuccess: () => invalidateGsm(qc),
+  });
+};
+
 export const useGsmWaybillsQuery = (params: WaybillListParams | null) =>
   useQuery({
     queryKey: gsmKeys.waybills(params),
@@ -300,6 +314,17 @@ export const usePatchGsmWaybillMutation = () => {
     mutationFn: ({ id, payload }: { id: number; payload: WaybillPatchPayload }) =>
       gsmApi.patchWaybill(id, payload),
     onSuccess: () => invalidateWaybills(qc),
+  });
+};
+
+export const useAcceptGsmWaybillMutation = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => gsmApi.acceptWaybill(id),
+    onSuccess: () => {
+      invalidateWaybills(qc);
+      void qc.invalidateQueries({ queryKey: gsmKeys.overview(null) });
+    },
   });
 };
 

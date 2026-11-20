@@ -17,7 +17,7 @@ import pytest
 from app.repositories.gsm_repository import GsmRepository
 from app.services.gsm_generation_service import GsmGenerationService
 from core import kp_db_schema
-from core.gsm.generator import GenerateResult, ProblematicDay
+from core.gsm.generator import GenerateResult, ProblematicDay, generate as real_generate
 from core.gsm.geo import GeoPoint
 
 
@@ -398,3 +398,96 @@ def test_generate_omits_boundary_lookahead_when_no_later_fill(
         odometer_start=100_000,
     )
     assert captured["boundary_lookahead"] is None
+
+
+def test_october_generation_does_not_touch_closed_september(
+    service: GsmGenerationService,
+    repo: GsmRepository,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """October starts from the last exported sheet and does not write 30 Sep.
+
+    ``get_last_confirmed_waybill`` returns confirmed and exported rows. The
+    sheet is exported so the open-month gate still allows October.
+    """
+    vehicle_id = _seed_vehicle(repo)
+    driver_id = int(repo.get_vehicle(vehicle_id)["primary_driver_id"])
+    card_id = repo.create_card(
+        card_number="521",
+        vehicle_id=vehicle_id,
+        assigned_at="2026-01-01",
+    )
+    repo.create_route(
+        vehicle_id=vehicle_id,
+        addr_a="г.Кострома, ул. Кузнецкая, д.18Б",
+        addr_b="г.Ярославль, объект",
+        km=4,
+        frequency=10,
+    )
+    batch_id = repo.create_import_batch(
+        filename="october.xls",
+        uploaded_at="2026-10-02T00:00:00",
+        period_from="2026-09-01",
+        period_to="2026-10-31",
+    )
+    repo.insert_transaction(
+        card_id=card_id,
+        ts=datetime(2026, 9, 30, 9, 0, 0).isoformat(timespec="seconds"),
+        service_type="fuel",
+        qty_liters=40.0,
+        amount=2000.0,
+        raw_address="АЗС сентября",
+        batch_id=batch_id,
+    )
+    repo.insert_transaction(
+        card_id=card_id,
+        ts=datetime(2026, 10, 1, 9, 0, 0).isoformat(timespec="seconds"),
+        service_type="fuel",
+        qty_liters=5.0,
+        amount=250.0,
+        raw_address="АЗС октября",
+        batch_id=batch_id,
+    )
+    september = repo.upsert_waybill(
+        vehicle_id=vehicle_id,
+        date=date(2026, 9, 29),
+        driver_id=driver_id,
+        status="exported",
+        source="auto",
+        odometer_start=146_215,
+        odometer_end=146_305,
+        fuel_start=50.0,
+        fuel_issued=10.0,
+        fuel_end=45.98,
+        route_json="[]",
+    )
+
+    captured: dict[str, Any] = {}
+
+    def wrapped(**kwargs: Any) -> GenerateResult:
+        captured.update(kwargs)
+        return real_generate(**kwargs)
+
+    monkeypatch.setattr("app.services.gsm_generation_service.generate", wrapped)
+    result = service.generate(
+        vehicle_id=vehicle_id,
+        period_from=date(2026, 10, 1),
+        period_to=date(2026, 10, 31),
+    )
+
+    loaded_days = {tx.ts.date() for tx in captured["transactions"]}
+    assert loaded_days == {date(2026, 10, 1)}
+    assert captured["fuel_start"] == pytest.approx(45.98)
+    assert captured["odometer_start"] == 146_305
+    assert captured["prior_date"] == date(2026, 9, 29)
+    assert all(day.date >= "2026-10-01" for day in result.waybills)
+    assert repo.get_waybill(vehicle_id, date(2026, 9, 30)) is None
+    october = repo.get_waybill(vehicle_id, date(2026, 10, 1))
+    assert october is not None
+    assert october["fuel_start"] == pytest.approx(45.98)
+    assert october["odometer_start"] == 146_305
+    kept = repo.get_waybill_by_id(september)
+    assert kept is not None
+    assert kept["status"] == "exported"
+    assert kept["fuel_end"] == pytest.approx(45.98)
+    assert kept["odometer_end"] == 146_305

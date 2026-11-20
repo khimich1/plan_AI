@@ -32,6 +32,8 @@ class ParsedTxRow:
     brand: str
     city: str
     raw_address: str
+    lat: float | None = None
+    lon: float | None = None
 
 
 @dataclass(frozen=True, slots=True)

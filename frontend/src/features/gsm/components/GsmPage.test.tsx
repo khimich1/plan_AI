@@ -3,10 +3,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GsmPage } from "@/pages/gsm/GsmPage";
 
-const { noopMutation, importMutateAsync } = vi.hoisted(() => {
+const { noopMutation, importMutateAsync, previewMutateAsync } = vi.hoisted(() => {
   const importMutateAsync = vi.fn();
+  const previewMutateAsync = vi.fn();
   return {
     importMutateAsync,
+    previewMutateAsync,
     noopMutation: () => ({
       mutateAsync: vi.fn(),
       isPending: false,
@@ -131,6 +133,20 @@ vi.mock("@/features/gsm/hooks/useGsmQueries", () => ({
     error: null,
     reset: vi.fn(),
   }),
+  usePreviewGsmTransactionsMutation: () => ({
+    mutateAsync: previewMutateAsync,
+    isPending: false,
+    isError: false,
+    error: null,
+    reset: vi.fn(),
+  }),
+  useCommitGsmTransactionsMutation: () => ({
+    mutateAsync: importMutateAsync,
+    isPending: false,
+    isError: false,
+    error: null,
+    reset: vi.fn(),
+  }),
   useGenerateGsmWaybillsMutation: noopMutation,
   useBulkGenerateMutation: noopMutation,
   useExportGsmWaybillsMutation: noopMutation,
@@ -155,6 +171,7 @@ describe("GsmPage", () => {
   afterEach(() => {
     cleanup();
     importMutateAsync.mockReset();
+    previewMutateAsync.mockReset();
   });
 
   it("renders title and three tabs", () => {
@@ -187,10 +204,26 @@ describe("GsmPage", () => {
     expect(screen.getByRole("button", { name: "Импорт транзакций" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Импорт транзакций" }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
-    expect(screen.getByText(/Перетащите \.xls сюда/i)).toBeInTheDocument();
+    expect(screen.getByText(/Перетащите \.xls или \.xlsx сюда/i)).toBeInTheDocument();
   });
 
   it("shows human-readable last-import banner after successful import", async () => {
+    previewMutateAsync.mockResolvedValue({
+      files: [
+        {
+          filename: "a.xls",
+          ok: true,
+          error: null,
+          rows_total: 3,
+          sum_liters: 10,
+          sum_amount: 100,
+          footer_liters: 10,
+          footer_amount: 100,
+          warnings: [],
+          cards: [],
+        },
+      ],
+    });
     importMutateAsync.mockResolvedValue({
       rows_inserted: 0,
       rows_duplicate: 3,
@@ -218,7 +251,8 @@ describe("GsmPage", () => {
     fireEvent.change(input, {
       target: { files: [new File(["x"], "a.xls", { type: "application/vnd.ms-excel" })] },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Импортировать \(1\)/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Разобрать \(1\)/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Записать" }));
 
     await waitFor(() => {
       expect(

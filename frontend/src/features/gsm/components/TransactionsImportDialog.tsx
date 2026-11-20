@@ -11,8 +11,20 @@ import {
   litersMismatch,
   summarizeImportReport,
 } from "@/features/gsm/lib/importReport";
-import { useImportGsmTransactionsMutation } from "@/features/gsm/hooks/useGsmQueries";
-import type { FileImportReport, TransactionImportReport } from "@/features/gsm/types/gsm";
+import {
+  useCommitGsmTransactionsMutation,
+  useGsmVehiclesQuery,
+  usePreviewGsmTransactionsMutation,
+} from "@/features/gsm/hooks/useGsmQueries";
+import type {
+  FileImportReport,
+  GsmCardBindings,
+  GsmVehicle,
+  ImportPreviewCard,
+  ImportPreviewFile,
+  ImportPreviewReport,
+  TransactionImportReport,
+} from "@/features/gsm/types/gsm";
 
 type Props = {
   open: boolean;
@@ -20,7 +32,8 @@ type Props = {
   onImported?: (report: TransactionImportReport) => void;
 };
 
-const ACCEPT = ".xls,application/vnd.ms-excel";
+const ACCEPT =
+  ".xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 const thStyle: CSSProperties = { padding: "0.45rem", textAlign: "left", borderBottom: "1px solid #eaecf0" };
 const tdStyle: CSSProperties = { padding: "0.45rem", borderBottom: "1px solid #f2f4f7", verticalAlign: "top" };
@@ -34,9 +47,58 @@ const mismatchCell: CSSProperties = {
   fontWeight: 600,
 };
 
-const isXlsFile = (file: File): boolean => {
+const selectStyle: CSSProperties = {
+  width: "100%",
+  maxWidth: 320,
+  padding: "0.35rem 0.5rem",
+  borderRadius: 8,
+  border: "1px solid #d0d5dd",
+  background: "#fff",
+};
+
+const isImportSpreadsheet = (file: File): boolean => {
   const name = file.name.toLowerCase();
-  return name.endsWith(".xls") || file.type.includes("excel") || file.type.includes("spreadsheet");
+  return name.endsWith(".xlsx") || name.endsWith(".xls");
+};
+
+const vehicleLabel = (vehicles: GsmVehicle[], vehicleId: number | null): string => {
+  if (vehicleId == null) {
+    return "Не привязана";
+  }
+  const found = vehicles.find((vehicle) => vehicle.id === vehicleId);
+  if (!found) {
+    return `Машина #${vehicleId}`;
+  }
+  return `${found.name} (${found.plate_number})`;
+};
+
+const unknownCardsOf = (preview: ImportPreviewReport | null): ImportPreviewCard[] => {
+  if (!preview) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const cards: ImportPreviewCard[] = [];
+  for (const file of preview.files) {
+    if (!file.ok) {
+      continue;
+    }
+    for (const card of file.cards) {
+      if (card.known || seen.has(card.card_number)) {
+        continue;
+      }
+      seen.add(card.card_number);
+      cards.push(card);
+    }
+  }
+  return cards;
+};
+
+const choiceValue = (choices: GsmCardBindings, cardNumber: string): string => {
+  if (!Object.prototype.hasOwnProperty.call(choices, cardNumber)) {
+    return "";
+  }
+  const value = choices[cardNumber];
+  return value == null ? "none" : String(value);
 };
 
 const FileReportRow = ({ file }: { file: FileImportReport }) => {
@@ -50,6 +112,9 @@ const FileReportRow = ({ file }: { file: FileImportReport }) => {
     >
       <td style={tdStyle}>
         <div style={{ fontWeight: 600 }}>{file.filename}</div>
+        {file.error && (
+          <div style={{ color: "#b42318", fontSize: "0.85rem", marginTop: 4 }}>{file.error}</div>
+        )}
         {mismatch && (
           <div style={{ color: "#b42318", fontSize: "0.85rem", marginTop: 4 }}>Расхождение итогов</div>
         )}
@@ -91,27 +156,112 @@ const FileReportRow = ({ file }: { file: FileImportReport }) => {
   );
 };
 
+const PreviewCards = ({
+  file,
+  vehicles,
+  choices,
+  onChoice,
+}: {
+  file: ImportPreviewFile;
+  vehicles: GsmVehicle[];
+  choices: GsmCardBindings;
+  onChoice: (cardNumber: string, raw: string) => void;
+}) => {
+  if (!file.ok) {
+    return (
+      <div data-file-error="true" style={{ color: "#b42318", fontSize: "0.95rem" }}>
+        {file.filename}: {file.error ?? "файл не разобран"}
+      </div>
+    );
+  }
+  return (
+    <div style={{ display: "grid", gap: "0.45rem" }}>
+      <div>
+        <div style={{ fontWeight: 600 }}>{file.filename}</div>
+        <div style={{ color: "#475467", fontSize: "0.9rem" }}>
+          {file.rows_total} операций, {formatLiters(file.sum_liters)} л, {formatAmount(file.sum_amount)}
+        </div>
+        {file.warnings.length > 0 && (
+          <ul style={{ margin: "0.35rem 0 0", paddingLeft: "1.1rem", color: "#b54708", fontSize: "0.85rem" }}>
+            {file.warnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {file.cards.map((card) => (
+        <div
+          key={`${file.filename}-${card.card_number}`}
+          style={{ display: "grid", gap: "0.25rem", paddingLeft: "0.15rem" }}
+        >
+          <div style={{ fontSize: "0.95rem" }}>
+            {card.card_number}
+            {" — "}
+            {formatLiters(card.liters)} л
+            {card.archived ? " (архив)" : ""}
+          </div>
+          {card.known ? (
+            <div style={{ color: "#475467", fontSize: "0.9rem" }}>
+              {vehicleLabel(vehicles, card.vehicle_id)}
+            </div>
+          ) : (
+            <select
+              aria-label={`Машина для карты ${card.card_number}`}
+              value={choiceValue(choices, card.card_number)}
+              style={selectStyle}
+              onChange={(event) => onChoice(card.card_number, event.target.value)}
+            >
+              <option value="">Выберите</option>
+              <option value="none">Не привязывать</option>
+              {vehicles.map((vehicle) => (
+                <option key={vehicle.id} value={vehicle.id}>
+                  {vehicle.name} ({vehicle.plate_number})
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+};
+
 export const TransactionsImportDialog = ({ open, onClose, onImported }: Props) => {
   const inputRef = useRef<HTMLInputElement>(null);
-  const importMutation = useImportGsmTransactionsMutation();
+  const vehiclesQuery = useGsmVehiclesQuery(true);
+  const previewMutation = usePreviewGsmTransactionsMutation();
+  const commitMutation = useCommitGsmTransactionsMutation();
   const [files, setFiles] = useState<File[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<ImportPreviewReport | null>(null);
+  const [choices, setChoices] = useState<GsmCardBindings>({});
   const [report, setReport] = useState<TransactionImportReport | null>(null);
+
+  const pending = previewMutation.isPending || commitMutation.isPending;
+  const vehicles = vehiclesQuery.data ?? [];
+  const unknownCards = unknownCardsOf(preview);
+  const choicesReady = unknownCards.every((card) =>
+    Object.prototype.hasOwnProperty.call(choices, card.card_number),
+  );
+  const canCommit = Boolean(preview) && files.length > 0 && !pending && choicesReady;
 
   const resetUi = () => {
     setFiles([]);
     setLocalError(null);
     setDragOver(false);
+    setPreview(null);
+    setChoices({});
     setReport(null);
-    importMutation.reset();
+    previewMutation.reset();
+    commitMutation.reset();
     if (inputRef.current) {
       inputRef.current.value = "";
     }
   };
 
   const handleClose = () => {
-    if (importMutation.isPending) {
+    if (pending) {
       return;
     }
     resetUi();
@@ -119,30 +269,63 @@ export const TransactionsImportDialog = ({ open, onClose, onImported }: Props) =
   };
 
   const addFiles = (list: FileList | File[]) => {
-    const next = Array.from(list).filter(isXlsFile);
+    const next = Array.from(list).filter(isImportSpreadsheet);
     if (next.length === 0) {
-      setLocalError("Нужны файлы Excel (.xls) — выгрузка по картам.");
+      setLocalError("Нужны файлы Excel (.xls или .xlsx) — выгрузка по картам или отчёт ГПН.");
       return;
     }
     setLocalError(null);
     setReport(null);
+    setPreview(null);
+    setChoices({});
     setFiles((prev) => {
-      const byName = new Map(prev.map((f) => [f.name, f]));
-      for (const f of next) {
-        byName.set(f.name, f);
+      const byName = new Map(prev.map((file) => [file.name, file]));
+      for (const file of next) {
+        byName.set(file.name, file);
       }
       return Array.from(byName.values());
     });
   };
 
-  const runImport = async () => {
-    if (files.length === 0) {
-      setLocalError("Выберите хотя бы один .xls файл.");
+  const onChoice = (cardNumber: string, raw: string) => {
+    setChoices((prev) => {
+      const next = { ...prev };
+      if (raw === "") {
+        delete next[cardNumber];
+        return next;
+      }
+      next[cardNumber] = raw === "none" ? null : Number(raw);
+      return next;
+    });
+  };
+
+  const runPreview = async () => {
+    if (files.length === 0 || pending) {
+      setLocalError("Выберите хотя бы один файл .xls или .xlsx.");
       return;
     }
     setLocalError(null);
     try {
-      const result = await importMutation.mutateAsync(files);
+      const result = await previewMutation.mutateAsync(files);
+      setChoices({});
+      setPreview(result);
+    } catch (err) {
+      setPreview(null);
+      setLocalError(formatGsmError(err));
+    }
+  };
+
+  const runCommit = async () => {
+    if (!canCommit || !preview) {
+      return;
+    }
+    const bindings: GsmCardBindings = {};
+    for (const card of unknownCards) {
+      bindings[card.card_number] = choices[card.card_number];
+    }
+    setLocalError(null);
+    try {
+      const result = await commitMutation.mutateAsync({ files, bindings });
       setReport(result);
       onImported?.(result);
     } catch (err) {
@@ -153,26 +336,34 @@ export const TransactionsImportDialog = ({ open, onClose, onImported }: Props) =
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     setDragOver(false);
+    if (pending) {
+      return;
+    }
     if (event.dataTransfer.files?.length) {
       addFiles(event.dataTransfer.files);
     }
   };
 
   const summary = report ? summarizeImportReport(report) : null;
+  const dropLabel = previewMutation.isPending
+    ? "Разбираю…"
+    : commitMutation.isPending
+      ? "Записываю…"
+      : "Перетащите .xls или .xlsx сюда";
 
   return (
     <Modal open={open} onClose={handleClose} title="Импорт транзакций" maxWidth={720}>
       <div style={{ display: "grid", gap: "1rem" }}>
         <p style={{ margin: 0, color: "#475467", fontSize: "0.95rem" }}>
-          Загрузите один или несколько .xls (файл = выгрузка по одной карте). После импорта покажем
-          сверку сумм с строкой «Итоги:» по каждому файлу. Повторная загрузка безопасна: уже
-          существующие операции не задвоятся.
+          Загрузите один или несколько .xls или отчёт ГПН .xlsx. Сначала разбор без записи: для
+          новой карты выберите машину или «Не привязывать». Повторная загрузка безопасна: уже
+          существующие операции не задвоятся, известные карты не меняют машину.
         </p>
 
         <div
           role="button"
           tabIndex={0}
-          aria-label="Выбрать или перетащить файлы XLS"
+          aria-label="Выбрать или перетащить файлы Excel"
           onClick={() => inputRef.current?.click()}
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === " ") {
@@ -199,19 +390,17 @@ export const TransactionsImportDialog = ({ open, onClose, onImported }: Props) =
             padding: "1.5rem 1.25rem",
             textAlign: "center",
             background: dragOver ? "#eef2ff" : "#f8faff",
-            cursor: importMutation.isPending ? "wait" : "pointer",
+            cursor: pending ? "wait" : "pointer",
             color: "#344054",
           }}
         >
-          <div style={{ fontWeight: 600, marginBottom: "0.35rem" }}>
-            {importMutation.isPending ? "Импортирую…" : "Перетащите .xls сюда"}
-          </div>
+          <div style={{ fontWeight: 600, marginBottom: "0.35rem" }}>{dropLabel}</div>
           <div style={{ fontSize: "0.9rem", color: "#667085" }}>
             или нажмите, чтобы выбрать несколько файлов
             {files.length > 0 && (
               <>
                 <br />
-                Выбрано: {files.map((f) => f.name).join(", ")}
+                Выбрано: {files.map((file) => file.name).join(", ")}
               </>
             )}
           </div>
@@ -221,7 +410,7 @@ export const TransactionsImportDialog = ({ open, onClose, onImported }: Props) =
             accept={ACCEPT}
             multiple
             hidden
-            disabled={importMutation.isPending}
+            disabled={pending}
             onChange={(event) => {
               if (event.target.files?.length) {
                 addFiles(event.target.files);
@@ -230,8 +419,30 @@ export const TransactionsImportDialog = ({ open, onClose, onImported }: Props) =
           />
         </div>
 
-        {(localError || importMutation.isError) && (
-          <Alert tone="error">{localError ?? formatGsmError(importMutation.error)}</Alert>
+        {(localError || previewMutation.isError || commitMutation.isError) && (
+          <Alert tone="error">
+            {localError ??
+              formatGsmError(previewMutation.error ?? commitMutation.error)}
+          </Alert>
+        )}
+
+        {!report && preview && (
+          <div style={{ display: "grid", gap: "0.85rem" }}>
+            {preview.files.map((file) => (
+              <PreviewCards
+                key={file.filename}
+                file={file}
+                vehicles={vehicles}
+                choices={choices}
+                onChoice={onChoice}
+              />
+            ))}
+            {unknownCards.length > 0 && !choicesReady && (
+              <p style={{ margin: 0, color: "#475467", fontSize: "0.9rem" }}>
+                Для каждой новой карты выберите машину или «Не привязывать».
+              </p>
+            )}
+          </div>
         )}
 
         {report && summary && (
@@ -260,16 +471,17 @@ export const TransactionsImportDialog = ({ open, onClose, onImported }: Props) =
         )}
 
         <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.5rem", flexWrap: "wrap" }}>
-          <Button type="button" variant="ghost" onClick={handleClose} disabled={importMutation.isPending}>
+          <Button type="button" variant="ghost" onClick={handleClose} disabled={pending}>
             {report ? "Закрыть" : "Отмена"}
           </Button>
-          {!report && (
-            <Button
-              type="button"
-              onClick={() => void runImport()}
-              disabled={importMutation.isPending || files.length === 0}
-            >
-              {importMutation.isPending ? "Импорт…" : `Импортировать (${files.length})`}
+          {!report && !preview && (
+            <Button type="button" onClick={() => void runPreview()} disabled={pending || files.length === 0}>
+              {previewMutation.isPending ? "Разбираю…" : `Разобрать (${files.length})`}
+            </Button>
+          )}
+          {!report && preview && (
+            <Button type="button" onClick={() => void runCommit()} disabled={!canCommit}>
+              {commitMutation.isPending ? "Записываю…" : "Записать"}
             </Button>
           )}
           {report && (
@@ -278,8 +490,11 @@ export const TransactionsImportDialog = ({ open, onClose, onImported }: Props) =
               variant="secondary"
               onClick={() => {
                 setReport(null);
+                setPreview(null);
+                setChoices({});
                 setFiles([]);
-                importMutation.reset();
+                previewMutation.reset();
+                commitMutation.reset();
                 if (inputRef.current) {
                   inputRef.current.value = "";
                 }

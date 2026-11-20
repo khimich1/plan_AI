@@ -93,6 +93,8 @@ WAYBILL_COLS = {
     "fuel_end",
     "route_json",
     "warnings_json",
+    "accepted_by",
+    "accepted_at",
 }
 SETTING_COLS = {"key", "value"}
 TIMESHEET_BATCH_COLS = {
@@ -446,6 +448,45 @@ def test_create_get_list_station(tmp_path: Path) -> None:
     assert got["brand"] == "TATNEFT"
     assert got["geocode_source"] == "cache"
     assert len(repo.list_stations()) == 1
+
+
+def test_fill_station_coords_if_empty_writes_when_both_null(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    station_id = repo.create_station(address="пустая АЗС")
+    repo.fill_station_coords_if_empty(station_id, lat=57.54, lon=39.99)
+    got = repo.get_station(station_id)
+    assert got["lat"] == pytest.approx(57.54)
+    assert got["lon"] == pytest.approx(39.99)
+    assert got["geocode_source"] == "gpn"
+
+
+def test_fill_station_coords_if_empty_keeps_filled_pair(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    station_id = repo.create_station(
+        address="полная АЗС",
+        lat=1.25,
+        lon=2.5,
+        geocode_source="cache",
+    )
+    repo.fill_station_coords_if_empty(station_id, lat=57.54, lon=39.99)
+    got = repo.get_station(station_id)
+    assert got["lat"] == pytest.approx(1.25)
+    assert got["lon"] == pytest.approx(2.5)
+    assert got["geocode_source"] == "cache"
+
+
+def test_fill_station_coords_if_empty_overwrites_when_only_lat_set(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    station_id = repo.create_station(
+        address="только широта",
+        lat=1.25,
+        geocode_source="cache",
+    )
+    repo.fill_station_coords_if_empty(station_id, lat=57.54, lon=39.99)
+    got = repo.get_station(station_id)
+    assert got["lat"] == pytest.approx(57.54)
+    assert got["lon"] == pytest.approx(39.99)
+    assert got["geocode_source"] == "gpn"
 
 
 def test_create_card_and_archive_sets_archived_at_no_delete(tmp_path: Path) -> None:

@@ -770,3 +770,428 @@ def test_patch_absent_driver_is_409(api_client: CsrfAwareTestClient) -> None:
     )
     assert resp.status_code == 409, resp.text
     assert resp.json()["detail"]["code"] == "gsm_driver_absent"
+
+
+# =============================================================================
+# Accept a manual draft without recomputing the chain
+# =============================================================================
+
+_MANUAL_WARNINGS = [
+    {"code": "manual_intervention", "detail": "некуда дожечь"},
+    {"code": "balance_route", "detail": "удлинённый маршрут"},
+]
+
+
+def _fuel_batch(repo: GsmRepository) -> int:
+    return repo.create_import_batch(
+        filename="accept.xls",
+        uploaded_at="2026-10-01T00:00:00",
+    )
+
+
+def _add_fuel(
+    repo: GsmRepository,
+    card_id: int,
+    batch_id: int,
+    ts: str,
+    liters: float,
+) -> None:
+    repo.insert_transaction(
+        card_id=card_id,
+        ts=ts,
+        service_type="fuel",
+        qty_liters=liters,
+        amount=100.0,
+        raw_address="АЗС",
+        batch_id=batch_id,
+    )
+
+
+def _put_day(
+    repo: GsmRepository,
+    *,
+    vehicle_id: int,
+    driver_id: int,
+    day: date,
+    km: int,
+    fuel_start: float,
+    fuel_issued: float,
+    fuel_end: float,
+    odometer_start: int,
+    status: str = "draft",
+    source: str = "auto",
+    warnings: list[dict[str, str]] | None = None,
+) -> int:
+    payload = _MANUAL_WARNINGS if warnings is None else warnings
+    return repo.upsert_waybill(
+        vehicle_id=vehicle_id,
+        date=day,
+        driver_id=driver_id,
+        status=status,
+        source=source,
+        odometer_start=odometer_start,
+        odometer_end=odometer_start + km,
+        fuel_start=fuel_start,
+        fuel_issued=fuel_issued,
+        fuel_end=fuel_end,
+        route_json=json.dumps(
+            [{"from": "Завод", "to": "Объект", "km": km}],
+            ensure_ascii=False,
+        ),
+        warnings_json=json.dumps(payload, ensure_ascii=False),
+    )
+
+
+def _row_snapshot(row: dict) -> dict:
+    keys = (
+        "status",
+        "source",
+        "driver_id",
+        "fuel_start",
+        "fuel_issued",
+        "fuel_end",
+        "odometer_start",
+        "odometer_end",
+        "route_json",
+        "warnings_json",
+        "accepted_by",
+        "accepted_at",
+    )
+    return {key: row.get(key) for key in keys}
+
+
+def test_accept_tugella_day_keeps_numbers_and_drops_only_manual(
+    service: GsmGenerationService, repo: GsmRepository
+) -> None:
+    """30.73 + 38.11 → 50.98, tank 55, one cluster 38.11."""
+    ids = _seed_vehicle(repo)
+    batch_id = _fuel_batch(repo)
+    day = date(2026, 10, 1)
+    _add_fuel(repo, ids["card_id"], batch_id, "2026-10-01T09:00:00", 38.11)
+    waybill_id = _put_day(
+        repo,
+        vehicle_id=ids["vehicle_id"],
+        driver_id=ids["driver_id"],
+        day=day,
+        km=190,
+        fuel_start=30.73,
+        fuel_issued=38.11,
+        fuel_end=50.98,
+        odometer_start=100_000,
+        source="auto",
+    )
+    later_id = _put_day(
+        repo,
+        vehicle_id=ids["vehicle_id"],
+        driver_id=ids["driver_id"],
+        day=date(2026, 10, 2),
+        km=100,
+        fuel_start=1.0,
+        fuel_issued=0.0,
+        fuel_end=-8.4,
+        odometer_start=200_000,
+        warnings=[{"code": "balance_route", "detail": "keep"}],
+    )
+    before_later = _row_snapshot(repo.get_waybill_by_id(later_id) or {})
+
+    accepted = service.accept_waybill(waybill_id, accepted_by="accountant")
+
+    assert accepted.status == "draft"
+    assert accepted.source == "auto"
+    assert accepted.fuel_start == pytest.approx(30.73)
+    assert accepted.fuel_issued == pytest.approx(38.11)
+    assert accepted.fuel_end == pytest.approx(50.98)
+    assert accepted.odometer_start == 100_000
+    assert accepted.odometer_end == 100_190
+    assert accepted.km == 190
+    assert accepted.warnings == ["balance_route"]
+    assert "manual_intervention" not in accepted.warnings
+    assert [item.code for item in accepted.warning_details] == ["balance_route"]
+    assert accepted.accepted_by == "accountant"
+    assert accepted.accepted_at is not None
+    parsed = datetime.fromisoformat(accepted.accepted_at)
+    assert parsed.tzinfo is not None
+    assert _row_snapshot(repo.get_waybill_by_id(later_id) or {}) == before_later
+
+
+def test_accept_rejects_fill_cluster_above_tank(
+    service: GsmGenerationService, repo: GsmRepository
+) -> None:
+    """One cluster 71.36 with tank 70 does not change the row."""
+    ids = _seed_vehicle(repo)
+    vehicle_id = repo.create_vehicle(
+        name="Palisade",
+        plate_number="О 111 АА 44",
+        tank_volume_liters=70.0,
+        norm_summer=NORM_SUMMER,
+        norm_winter=10.3,
+        primary_driver_id=ids["driver_id"],
+    )
+    card_id = repo.create_card(
+        card_number="7000000001",
+        vehicle_id=vehicle_id,
+        assigned_at="2026-01-01",
+    )
+    batch_id = _fuel_batch(repo)
+    _add_fuel(repo, card_id, batch_id, "2026-10-28T09:00:00", 71.36)
+    waybill_id = _put_day(
+        repo,
+        vehicle_id=vehicle_id,
+        driver_id=ids["driver_id"],
+        day=date(2026, 10, 28),
+        km=190,
+        fuel_start=0.11,
+        fuel_issued=71.36,
+        fuel_end=53.61,
+        odometer_start=1_000,
+    )
+    before = _row_snapshot(repo.get_waybill_by_id(waybill_id) or {})
+
+    with pytest.raises(GsmGenerationError) as exc_info:
+        service.accept_waybill(waybill_id, accepted_by="accountant")
+
+    assert exc_info.value.code == "gsm_accept_rejected"
+    assert "бака" in str(exc_info.value)
+    assert _row_snapshot(repo.get_waybill_by_id(waybill_id) or {}) == before
+
+
+def test_accept_allows_three_fill_clusters_each_within_tank(
+    service: GsmGenerationService, repo: GsmRepository
+) -> None:
+    """30, 33.63 and 34.88 at tank 55 are separate fills; evening stays in range."""
+    ids = _seed_vehicle(repo)
+    batch_id = _fuel_batch(repo)
+    day = date(2026, 10, 3)
+    for ts, liters in (
+        ("2026-10-03T09:00:00", 30.0),
+        ("2026-10-03T12:00:00", 33.63),
+        ("2026-10-03T18:00:00", 34.88),
+    ):
+        _add_fuel(repo, ids["card_id"], batch_id, ts, liters)
+    waybill_id = _put_day(
+        repo,
+        vehicle_id=ids["vehicle_id"],
+        driver_id=ids["driver_id"],
+        day=day,
+        km=500,
+        fuel_start=3.0,
+        fuel_issued=98.51,
+        fuel_end=54.51,
+        odometer_start=1_000,
+    )
+
+    accepted = service.accept_waybill(waybill_id, accepted_by="accountant")
+
+    assert accepted.accepted_by == "accountant"
+    assert accepted.fuel_end == pytest.approx(54.51)
+    assert accepted.fuel_issued == pytest.approx(98.51)
+    assert accepted.warnings == ["balance_route"]
+    assert accepted.status == "draft"
+
+
+def test_accept_confirmed_or_clean_draft_is_conflict(
+    service: GsmGenerationService, repo: GsmRepository
+) -> None:
+    ids = _seed_vehicle(repo)
+    confirmed_id = _put_day(
+        repo,
+        vehicle_id=ids["vehicle_id"],
+        driver_id=ids["driver_id"],
+        day=date(2026, 10, 1),
+        km=190,
+        fuel_start=30.73,
+        fuel_issued=38.11,
+        fuel_end=50.98,
+        odometer_start=100_000,
+        status="confirmed",
+    )
+    before = _row_snapshot(repo.get_waybill_by_id(confirmed_id) or {})
+    with pytest.raises(GsmGenerationError) as exc_info:
+        service.accept_waybill(confirmed_id, accepted_by="accountant")
+    assert exc_info.value.code == "gsm_accept_conflict"
+    assert _row_snapshot(repo.get_waybill_by_id(confirmed_id) or {}) == before
+
+    clean_id = _put_day(
+        repo,
+        vehicle_id=ids["vehicle_id"],
+        driver_id=ids["driver_id"],
+        day=date(2026, 10, 2),
+        km=190,
+        fuel_start=30.73,
+        fuel_issued=38.11,
+        fuel_end=50.98,
+        odometer_start=100_000,
+        warnings=[{"code": "balance_route", "detail": "жёлтый"}],
+    )
+    before_clean = _row_snapshot(repo.get_waybill_by_id(clean_id) or {})
+    with pytest.raises(GsmGenerationError) as exc_info:
+        service.accept_waybill(clean_id, accepted_by="accountant")
+    assert exc_info.value.code == "gsm_accept_conflict"
+    assert _row_snapshot(repo.get_waybill_by_id(clean_id) or {}) == before_clean
+
+
+def test_patch_km_clears_acceptance_without_restoring_manual(
+    service: GsmGenerationService, repo: GsmRepository
+) -> None:
+    ids = _seed_vehicle(repo)
+    batch_id = _fuel_batch(repo)
+    _add_fuel(repo, ids["card_id"], batch_id, "2026-10-01T09:00:00", 38.11)
+    waybill_id = _put_day(
+        repo,
+        vehicle_id=ids["vehicle_id"],
+        driver_id=ids["driver_id"],
+        day=date(2026, 10, 1),
+        km=190,
+        fuel_start=30.73,
+        fuel_issued=38.11,
+        fuel_end=50.98,
+        odometer_start=100_000,
+    )
+    accepted = service.accept_waybill(waybill_id, accepted_by="accountant")
+    assert accepted.accepted_by == "accountant"
+
+    same = service.patch_waybill(
+        waybill_id,
+        km=190,
+        route=[{"from": "Завод", "to": "Объект", "km": 190}],
+    )
+    assert same.accepted_by == "accountant"
+    assert "manual_intervention" not in same.warnings
+
+    changed = service.patch_waybill(waybill_id, km=200)
+    assert changed.accepted_by is None
+    assert changed.accepted_at is None
+    assert changed.km == 200
+    assert "manual_intervention" not in changed.warnings
+    assert "balance_route" in changed.warnings
+
+
+def test_regenerate_clears_accepted_by(
+    service: GsmGenerationService, repo: GsmRepository
+) -> None:
+    from tests.helpers.gsm_timesheet import seed_present_days
+
+    ids = _seed_vehicle(repo)
+    seed_present_days(
+        repo,
+        ids["driver_id"],
+        period_from=date(2025, 4, 1),
+        period_to=date(2025, 4, 30),
+    )
+    batch_id = _fuel_batch(repo)
+    day = date(2025, 4, 7)
+    _add_fuel(repo, ids["card_id"], batch_id, "2025-04-07T09:00:00", 38.11)
+    waybill_id = _put_day(
+        repo,
+        vehicle_id=ids["vehicle_id"],
+        driver_id=ids["driver_id"],
+        day=day,
+        km=190,
+        fuel_start=30.73,
+        fuel_issued=38.11,
+        fuel_end=50.98,
+        odometer_start=100_000,
+    )
+    service.accept_waybill(waybill_id, accepted_by="accountant")
+
+    result = service.generate(
+        vehicle_id=ids["vehicle_id"],
+        period_from=date(2025, 4, 1),
+        period_to=date(2025, 4, 30),
+        fuel_start=30.73,
+        odometer_start=100_000,
+    )
+
+    stored = repo.get_waybill(ids["vehicle_id"], day)
+    assert stored is not None
+    assert stored["accepted_by"] is None
+    assert stored["accepted_at"] is None
+    listed = next(item for item in result.waybills if item.date == day.isoformat())
+    assert listed.accepted_by is None
+    assert listed.accepted_at is None
+
+
+def test_http_accept_waybill(api_client: CsrfAwareTestClient) -> None:
+    ids = _seed_into_api_db(api_client)
+    from app.core.settings import get_settings as _gs
+
+    repo = GsmRepository(db_path=str(_gs().plita_db_path))
+    batch_id = _fuel_batch(repo)
+    _add_fuel(repo, ids["card_id"], batch_id, "2026-10-01T09:00:00", 38.11)
+    waybill_id = _put_day(
+        repo,
+        vehicle_id=ids["vehicle_id"],
+        driver_id=ids["driver_id"],
+        day=date(2026, 10, 1),
+        km=190,
+        fuel_start=30.73,
+        fuel_issued=38.11,
+        fuel_end=50.98,
+        odometer_start=100_000,
+    )
+    cookies = _auth()
+    accepted = api_client.post(f"{WAYBILLS}/{waybill_id}/accept", cookies=cookies)
+    assert accepted.status_code == 200, accepted.text
+    body = accepted.json()
+    assert body["accepted_by"] == "accountant_user"
+    assert body["status"] == "draft"
+    assert body["source"] == "auto"
+    assert body["fuel_end"] == pytest.approx(50.98)
+    assert "manual_intervention" not in body["warnings"]
+    assert "balance_route" in body["warnings"]
+    assert datetime.fromisoformat(body["accepted_at"]).tzinfo is not None
+
+    confirmed_id = _put_day(
+        repo,
+        vehicle_id=ids["vehicle_id"],
+        driver_id=ids["driver_id"],
+        day=date(2026, 10, 4),
+        km=190,
+        fuel_start=30.73,
+        fuel_issued=38.11,
+        fuel_end=50.98,
+        odometer_start=100_000,
+        status="confirmed",
+    )
+    conflict = api_client.post(f"{WAYBILLS}/{confirmed_id}/accept", cookies=cookies)
+    assert conflict.status_code == 409
+    assert conflict.json()["detail"]["code"] == "gsm_accept_conflict"
+
+    palisade = repo.create_vehicle(
+        name="Palisade",
+        plate_number="О 111 АА 44",
+        tank_volume_liters=70.0,
+        norm_summer=NORM_SUMMER,
+        norm_winter=10.3,
+        primary_driver_id=ids["driver_id"],
+    )
+    card_id = repo.create_card(
+        card_number="7000000001",
+        vehicle_id=palisade,
+        assigned_at="2026-01-01",
+    )
+    _add_fuel(repo, card_id, batch_id, "2026-10-28T09:00:00", 71.36)
+    over_tank = _put_day(
+        repo,
+        vehicle_id=palisade,
+        driver_id=ids["driver_id"],
+        day=date(2026, 10, 28),
+        km=190,
+        fuel_start=0.11,
+        fuel_issued=71.36,
+        fuel_end=53.61,
+        odometer_start=1_000,
+    )
+    rejected = api_client.post(f"{WAYBILLS}/{over_tank}/accept", cookies=cookies)
+    assert rejected.status_code == 422
+    assert rejected.json()["detail"]["code"] == "gsm_accept_rejected"
+    stored = repo.get_waybill_by_id(over_tank)
+    assert stored is not None
+    assert stored["accepted_by"] is None
+    assert "manual_intervention" in str(stored["warnings_json"])
+
+    forbidden = api_client.post(
+        f"{WAYBILLS}/{waybill_id}/accept",
+        cookies=_auth("manager_a"),
+    )
+    assert forbidden.status_code == 403

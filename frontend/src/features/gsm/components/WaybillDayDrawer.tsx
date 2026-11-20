@@ -10,6 +10,7 @@ import {
   formatLiters,
   formatOdometer,
   formatRouteSummary,
+  warningMeta,
 } from "@/features/gsm/lib/waybillWarnings";
 import {
   libraryRouteToLegs,
@@ -20,6 +21,7 @@ import {
   useGsmRoutesQuery,
   useGsmSettingsQuery,
   useGsmStationsQuery,
+  useAcceptGsmWaybillMutation,
   usePatchGsmWaybillMutation,
 } from "@/features/gsm/hooks/useGsmQueries";
 import type {
@@ -71,6 +73,28 @@ const thTd: CSSProperties = {
   textAlign: "left",
 };
 
+const warningBadge = (code: string): CSSProperties => ({
+  display: "inline-block",
+  marginRight: 6,
+  fontSize: "0.75rem",
+  background: code === "manual_intervention" ? "#fee4e2" : "#fef0c7",
+  color: code === "manual_intervention" ? "#b42318" : "#93370d",
+  borderRadius: 8,
+  padding: "0.1rem 0.45rem",
+});
+
+const eveningFuelInTank = (day: GsmWaybill, vehicle: GsmVehicle | null): boolean => {
+  if (!vehicle || day.fuel_end == null || !Number.isFinite(day.fuel_end)) {
+    return false;
+  }
+  return day.fuel_end >= 0 && day.fuel_end <= vehicle.tank_volume_liters;
+};
+
+const canAcceptDay = (day: GsmWaybill, vehicle: GsmVehicle | null): boolean =>
+  day.status === "draft" &&
+  day.warnings.includes("manual_intervention") &&
+  eveningFuelInTank(day, vehicle);
+
 const routeLabel = (route: GsmRoute, stationsById: Map<number, GsmStation>): string => {
   const stations = route.typical_station_ids
     .map((id) => stationsById.get(id)?.brand || stationsById.get(id)?.address)
@@ -94,6 +118,7 @@ export const WaybillDayDrawer = ({
   const stationsQuery = useGsmStationsQuery();
   const settingsQuery = useGsmSettingsQuery();
   const patchMutation = usePatchGsmWaybillMutation();
+  const acceptMutation = useAcceptGsmWaybillMutation();
 
   const [driverId, setDriverId] = useState<number | "">("");
   const [km, setKm] = useState("");
@@ -101,6 +126,12 @@ export const WaybillDayDrawer = ({
   const [stationFilter, setStationFilter] = useState<number | "">("");
   const [selectedRoute, setSelectedRoute] = useState<WaybillRouteLeg[] | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [acceptError, setAcceptError] = useState<string | null>(null);
+  const [shownWaybill, setShownWaybill] = useState<GsmWaybill | null>(waybill);
+
+  useEffect(() => {
+    setShownWaybill(waybill);
+  }, [waybill]);
 
   useEffect(() => {
     if (!open || !waybill) {
@@ -112,9 +143,14 @@ export const WaybillDayDrawer = ({
     setStationFilter("");
     setSelectedRoute(waybill.route.length ? waybill.route : null);
     setFormError(null);
+    setAcceptError(null);
     patchMutation.reset();
+    acceptMutation.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset only when day opens
   }, [open, waybill?.id]);
+
+  const day = shownWaybill ?? waybill;
+  const showAccept = day != null && canAcceptDay(day, vehicle);
 
   const stationsById = useMemo(() => {
     const map = new Map<number, GsmStation>();
@@ -186,6 +222,20 @@ export const WaybillDayDrawer = ({
     onClose();
   };
 
+  const onAccept = async () => {
+    if (!day || acceptMutation.isPending) {
+      return;
+    }
+    setAcceptError(null);
+    try {
+      const saved = await acceptMutation.mutateAsync(day.id);
+      setShownWaybill(saved);
+      onSaved?.(saved);
+    } catch (err) {
+      setAcceptError(formatGsmError(err));
+    }
+  };
+
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (!waybill) {
@@ -242,10 +292,35 @@ export const WaybillDayDrawer = ({
         </div>
       }
     >
-      {!waybill ? null : (
+      {!waybill || !day ? null : (
         <form id="waybill-day-form" style={fieldGrid} onSubmit={onSubmit}>
           <div style={{ fontSize: "0.9rem", color: "#475467" }}>
             Текущий маршрут: {formatRouteSummary(waybill.route)} · {formatKm(waybill.km)}
+          </div>
+
+          <div style={{ display: "grid", gap: 6 }}>
+            <div>Статус: {day.status}</div>
+            {day.accepted_by ? <div>Принято {day.accepted_by}</div> : null}
+            {day.warnings.length > 0 && (
+              <div>
+                {day.warnings.map((code) => (
+                  <span key={code} style={warningBadge(code)}>
+                    {warningMeta(code).short}
+                  </span>
+                ))}
+              </div>
+            )}
+            {showAccept && (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => void onAccept()}
+                disabled={acceptMutation.isPending}
+              >
+                Принять день
+              </Button>
+            )}
+            {acceptError && <Alert tone="error">{acceptError}</Alert>}
           </div>
 
           <label style={labelStyle}>

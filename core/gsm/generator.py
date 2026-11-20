@@ -153,6 +153,8 @@ def generate(
     drivers_by_date: Mapping[date, tuple[DriverCandidate, ...]] | None = None,
     substitute_counts: Mapping[int, int] | None = None,
     prior_date: date | None = None,
+    period_from: date | None = None,
+    period_to: date | None = None,
     boundary_lookahead: BoundaryLookahead | None = None,
 ) -> GenerateResult:
     """Build draft waybill days for a transaction period (pure, deterministic).
@@ -166,9 +168,10 @@ def generate(
     ``driver_id``. When a pool is passed, each day is re-ranked with the
     running substitute counter (seed plus picks made earlier in this call).
 
-    ``prior_date`` is the last waybill already on the chain. It is not emitted.
-    The first loaded anchor may burn free weekdays after that date, including
-    weekdays that fall before the loaded transactions.
+    ``prior_date`` is not emitted. Days strictly before ``period_from`` are
+    not emitted either (burn-in free days and anchors). Fuel and odometer
+    still start from the caller's chain values. ``period_from is None`` keeps
+    the previous behavior for callers that do not pass a period.
 
     ``boundary_lookahead`` is the first clustered fill after the period. It is
     q_next for the last in-period fuel day only. It is not appended to the
@@ -250,16 +253,22 @@ def generate(
                 period_warnings.append(_MANUAL_REASON)
 
     for idx, (anchor_date, txs) in enumerate(anchors):
+        if _outside_generation_period(anchor_date, period_from, period_to):
+            continue
         station_ids = _station_ids(txs)
         fuel_issued = _fuel_issued(txs)
         first_fill = _first_fill_liters(txs)
-        # Before the first loaded anchor, burn after the previous waybill
-        # even when that gap starts before the requested month.
+        # Burn after the previous waybill. Days before period_from are not
+        # usable: a closed month is not rewritten. prior_date itself is not
+        # a free day and is not emitted.
         chain_from = prev_date if prev_date is not None else prior_date
         free_days = (
             _free_weekdays_between(chain_from, anchor_date, holiday_set, extra_set)
             if chain_from is not None and chain_from < anchor_date
             else ()
+        )
+        free_days = _days_in_generation_period(
+            free_days, period_from=period_from, period_to=period_to
         )
 
         headroom_fail: UnsolvableInfo | None = None
@@ -306,10 +315,14 @@ def generate(
                     norm=anchor_norm,
                     routes=route_list,
                 )
-                remaining = tuple(
-                    day
-                    for day in _days_inside_period(free_days, peek)
-                    if day not in emitted_burn
+                remaining = _days_in_generation_period(
+                    tuple(
+                        day
+                        for day in _days_inside_period(free_days, peek)
+                        if day not in emitted_burn
+                    ),
+                    period_from=period_from,
+                    period_to=period_to,
                 )
                 extra_plan, _extra_fuel, extra_fail = _plan_burn_in(
                     fuel=fuel,
@@ -715,6 +728,36 @@ def _boundary_peek(
     if _next_fuel_anchor(anchors, current_index) is not None:
         return None
     return hint
+
+
+def _outside_generation_period(
+    day: date,
+    period_from: date | None,
+    period_to: date | None,
+) -> bool:
+    """True when ``day`` must not be emitted for this ``generate`` call."""
+    if period_from is not None and day < period_from:
+        return True
+    if period_to is not None and day > period_to:
+        return True
+    return False
+
+
+def _days_in_generation_period(
+    days: Sequence[date],
+    *,
+    period_from: date | None,
+    period_to: date | None,
+) -> tuple[date, ...]:
+    """Drop burn days outside the requested window.
+
+    ``period_from is None`` keeps every earlier day (legacy callers).
+    """
+    if period_from is None and period_to is None:
+        return tuple(days)
+    return tuple(
+        day for day in days if not _outside_generation_period(day, period_from, period_to)
+    )
 
 
 def _days_inside_period(

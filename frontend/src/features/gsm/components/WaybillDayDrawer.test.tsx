@@ -5,6 +5,8 @@ import type { GsmDriver, GsmRoute, GsmStation, GsmVehicle, GsmWaybill } from "@/
 import { ApiError } from "@/shared/lib/apiError";
 
 const mockPatch = vi.fn();
+const mockAccept = vi.fn();
+let acceptPending = false;
 
 const VEHICLE: GsmVehicle = {
   id: 1,
@@ -129,12 +131,18 @@ vi.mock("@/features/gsm/hooks/useGsmQueries", () => ({
     isPending: false,
     reset: vi.fn(),
   }),
+  useAcceptGsmWaybillMutation: () => ({
+    mutateAsync: mockAccept,
+    isPending: acceptPending,
+    reset: vi.fn(),
+  }),
 }));
 
 describe("WaybillDayDrawer", () => {
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
+    acceptPending = false;
   });
 
   it("filters routes by АЗС, shows downstream preview, and PATCHes on save", async () => {
@@ -246,5 +254,126 @@ describe("WaybillDayDrawer", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
     expect(await screen.findByText("Кулигин уже в О 848 ХР 44 на 12.07")).toBeInTheDocument();
+  });
+
+  const redDraft = (overrides: Partial<GsmWaybill> = {}): GsmWaybill => ({
+    ...WAYBILLS[0],
+    status: "draft",
+    fuel_end: 40,
+    warnings: ["manual_intervention", "balance_route"],
+    accepted_by: null,
+    accepted_at: null,
+    ...overrides,
+  });
+
+  it("shows Принять день only on a red draft whose evening fuel is inside the tank", () => {
+    const { rerender } = render(
+      <WaybillDayDrawer
+        open
+        waybill={redDraft()}
+        vehicle={VEHICLE}
+        periodWaybills={WAYBILLS}
+        onClose={() => undefined}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Принять день" })).toBeEnabled();
+    expect(screen.getByText("Ручная доработка")).toBeInTheDocument();
+
+    rerender(
+      <WaybillDayDrawer
+        open
+        waybill={redDraft({ status: "confirmed" })}
+        vehicle={VEHICLE}
+        periodWaybills={WAYBILLS}
+        onClose={() => undefined}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Принять день" })).not.toBeInTheDocument();
+
+    rerender(
+      <WaybillDayDrawer
+        open
+        waybill={redDraft({ status: "exported" })}
+        vehicle={VEHICLE}
+        periodWaybills={WAYBILLS}
+        onClose={() => undefined}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Принять день" })).not.toBeInTheDocument();
+
+    rerender(
+      <WaybillDayDrawer
+        open
+        waybill={redDraft({ warnings: ["balance_route"] })}
+        vehicle={VEHICLE}
+        periodWaybills={WAYBILLS}
+        onClose={() => undefined}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Принять день" })).not.toBeInTheDocument();
+
+    rerender(
+      <WaybillDayDrawer
+        open
+        waybill={redDraft({ fuel_end: 70 })}
+        vehicle={VEHICLE}
+        periodWaybills={WAYBILLS}
+        onClose={() => undefined}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Принять день" })).not.toBeInTheDocument();
+  });
+
+  it("hides the manual badge after accept and keeps the yellow one", async () => {
+    mockAccept.mockResolvedValue(
+      redDraft({
+        warnings: ["balance_route"],
+        accepted_by: "accountant",
+        accepted_at: "2026-11-18T12:00:00+00:00",
+      }),
+    );
+    render(
+      <WaybillDayDrawer
+        open
+        waybill={redDraft()}
+        vehicle={VEHICLE}
+        periodWaybills={WAYBILLS}
+        onClose={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Принять день" }));
+    expect(await screen.findByText("Принято accountant")).toBeInTheDocument();
+    expect(screen.queryByText("Ручная доработка")).not.toBeInTheDocument();
+    expect(screen.getByText("Маршрут для баланса")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Принять день" })).not.toBeInTheDocument();
+  });
+
+  it("shows the 422 text and disables the button while the request is in flight", async () => {
+    mockAccept.mockRejectedValue(
+      new ApiError("tank", 422, "Заправка больше бака.", "gsm_accept_rejected"),
+    );
+    const { rerender } = render(
+      <WaybillDayDrawer
+        open
+        waybill={redDraft()}
+        vehicle={VEHICLE}
+        periodWaybills={WAYBILLS}
+        onClose={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Принять день" }));
+    expect(await screen.findByText("Заправка больше бака.")).toBeInTheDocument();
+
+    acceptPending = true;
+    rerender(
+      <WaybillDayDrawer
+        open
+        waybill={redDraft({ id: 99 })}
+        vehicle={VEHICLE}
+        periodWaybills={WAYBILLS}
+        onClose={() => undefined}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Принять день" })).toBeDisabled();
   });
 });

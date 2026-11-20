@@ -150,6 +150,36 @@ describe("gsmApi mutations", () => {
     expect(body.getAll("files")).toHaveLength(1);
   });
 
+  it("previewTransactions POSTs files to /transactions/import/preview", async () => {
+    mockPost.mockResolvedValue({ files: [] });
+    const file = new File(["xlsx"], "Report.xlsx", {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+
+    await gsmApi.previewTransactions([file]);
+
+    const [url, body] = mockPost.mock.calls[0] as [string, FormData];
+    expect(url).toBe("/api/v1/gsm/transactions/import/preview");
+    expect(body).toBeInstanceOf(FormData);
+    expect(body.getAll("files")).toHaveLength(1);
+    expect(body.get("bindings")).toBeNull();
+  });
+
+  it("commitTransactions POSTs the same files and a bindings JSON string", async () => {
+    mockPost.mockResolvedValue({ files: [], rows_inserted: 1, rows_duplicate: 0 });
+    const file = new File(["xlsx"], "Report.xlsx", {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+
+    await gsmApi.commitTransactions([file], { "7005830027170935": null });
+
+    const [url, body] = mockPost.mock.calls[0] as [string, FormData];
+    expect(url).toBe("/api/v1/gsm/transactions/import/commit");
+    expect(body).toBeInstanceOf(FormData);
+    expect(body.getAll("files")).toHaveLength(1);
+    expect(body.get("bindings")).toBe(JSON.stringify({ "7005830027170935": null }));
+  });
+
   it("listWaybills GETs with vehicle and period query", async () => {
     mockGet.mockResolvedValue([]);
     await gsmApi.listWaybills({ vehicleId: 4, periodFrom: "2025-04-01", periodTo: "2025-04-30" });
