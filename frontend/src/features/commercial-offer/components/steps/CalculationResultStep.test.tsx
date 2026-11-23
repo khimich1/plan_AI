@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CalculationResultStep } from "@/features/commercial-offer/components/steps/CalculationResultStep";
@@ -33,6 +33,8 @@ type ResultStepAppendHandlers = {
     pileTripOverrides?: Record<string, number>;
     longPileDelivery?: Record<string, { trip_cost: number }>;
   }) => Promise<void>;
+  onSave?: ComponentProps<typeof CalculationResultStep>["onSave"];
+  onDiscountSubmit?: ComponentProps<typeof CalculationResultStep>["onDiscountSubmit"];
 };
 
 const baseWizardState = {
@@ -132,6 +134,8 @@ function renderResultStep(
   const onDeleteLine = handlers.onDeleteLine ?? vi.fn();
   const onPileDeliverySubmit = handlers.onPileDeliverySubmit ?? vi.fn(async () => undefined);
   const onLogisticsCostSubmit = vi.fn(async () => undefined);
+  const onSave = handlers.onSave ?? vi.fn(async () => undefined);
+  const onDiscountSubmit = handlers.onDiscountSubmit ?? vi.fn(async () => undefined);
   const { breakdownTables = [], isBreakdownLoading = false, ...flags } = stepFlags;
 
   // Cast: MNA-501 will add these props to CalculationResultStep.
@@ -148,9 +152,9 @@ function renderResultStep(
     onCreateNew: vi.fn(),
     onGenerateFiles: vi.fn(),
     onGenerateSchema: vi.fn(),
-    onSave: vi.fn(async () => undefined),
+    onSave,
     isUpdatingDiscount: false,
-    onDiscountSubmit: vi.fn(async () => undefined),
+    onDiscountSubmit,
     onLogisticsCostSubmit,
     onAddOtherNomenclature,
     onUndoLastBatch,
@@ -167,6 +171,8 @@ function renderResultStep(
     onDeleteLine,
     onLogisticsCostSubmit,
     onPileDeliverySubmit,
+    onSave,
+    onDiscountSubmit,
   };
 }
 
@@ -1219,5 +1225,213 @@ describe("CalculationResultStep long pile delivery", () => {
     const payload = onPileDeliverySubmit.mock.calls[0][0].longPileDelivery ?? {};
     expect(payload["160"]).toBeUndefined();
     expect(JSON.stringify(payload)).not.toContain('"trip_cost":0');
+  });
+});
+
+const archiveSavePayload = { mode: "archive" as const, executionTermsInput: "" };
+
+function discountInput(): HTMLInputElement {
+  return screen.getByPlaceholderText("Например, 5") as HTMLInputElement;
+}
+
+function deferredDiscountSubmit() {
+  let release: () => void = () => {};
+  const onDiscountSubmit = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  );
+  return { onDiscountSubmit, release: () => release() };
+}
+
+async function confirmHighDiscountDialog() {
+  const dialog = screen.getByRole("dialog");
+  const confirm = within(dialog).getByRole("button", { name: "OK" });
+  expect(confirm).toBeDisabled();
+  fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "подтверждаю" } });
+  expect(confirm).toBeDisabled();
+  fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "ПОДТВЕРЖДАЮ" } });
+  fireEvent.click(confirm);
+}
+
+describe("CalculationResultStep discount on save", () => {
+  const resumeDraft = () =>
+    makeDraft({
+      metadata: { ...baseMetadata(), resume_kp_id: 268 },
+    });
+
+  it("applies 23% before «Сохранить изменения» and saves only after the discount request succeeds", async () => {
+    const { onDiscountSubmit, release } = deferredDiscountSubmit();
+    const onSave = vi.fn(async () => undefined);
+    renderResultStep(resumeDraft(), { onSave, onDiscountSubmit });
+
+    fireEvent.change(discountInput(), { target: { value: "23" } });
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить изменения" }));
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(onDiscountSubmit).not.toHaveBeenCalled();
+    expect(onSave).not.toHaveBeenCalled();
+
+    await confirmHighDiscountDialog();
+
+    expect(onDiscountSubmit).toHaveBeenCalledExactlyOnceWith(23);
+    expect(onSave).not.toHaveBeenCalled();
+
+    release();
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledExactlyOnceWith(archiveSavePayload);
+    });
+    expect(onDiscountSubmit.mock.invocationCallOrder[0]).toBeLessThan(onSave.mock.invocationCallOrder[0]);
+  });
+
+  it("does not apply or save when the high-discount dialog is cancelled", async () => {
+    const onSave = vi.fn(async () => undefined);
+    const onDiscountSubmit = vi.fn(async () => undefined);
+    renderResultStep(resumeDraft(), { onSave, onDiscountSubmit });
+
+    fireEvent.change(discountInput(), { target: { value: "23" } });
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить изменения" }));
+    fireEvent.click(screen.getByRole("button", { name: "Отмена" }));
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(onDiscountSubmit).not.toHaveBeenCalled();
+    expect(onSave).not.toHaveBeenCalled();
+
+    fireEvent.change(discountInput(), { target: { value: "23" } });
+    fireEvent.click(screen.getByRole("button", { name: "Применить скидку" }));
+    await confirmHighDiscountDialog();
+
+    await waitFor(() => {
+      expect(onDiscountSubmit).toHaveBeenCalledExactlyOnceWith(23);
+    });
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("does not apply or save when the high-discount dialog is closed", async () => {
+    const onSave = vi.fn(async () => undefined);
+    const onDiscountSubmit = vi.fn(async () => undefined);
+    renderResultStep(makeDraft(), { onSave, onDiscountSubmit });
+
+    fireEvent.change(discountInput(), { target: { value: "23" } });
+    fireEvent.click(screen.getByRole("button", { name: "В архив" }));
+    fireEvent.click(screen.getByRole("button", { name: "Закрыть" }));
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(onDiscountSubmit).not.toHaveBeenCalled();
+    expect(onSave).not.toHaveBeenCalled();
+
+    fireEvent.change(discountInput(), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Применить скидку" }));
+
+    await waitFor(() => {
+      expect(onDiscountSubmit).toHaveBeenCalledExactlyOnceWith(5);
+    });
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("applies 5% without a confirmation dialog and then archives", async () => {
+    const { onDiscountSubmit, release } = deferredDiscountSubmit();
+    const onSave = vi.fn(async () => undefined);
+    renderResultStep(makeDraft(), { onSave, onDiscountSubmit });
+
+    fireEvent.change(discountInput(), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "В архив" }));
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(onDiscountSubmit).toHaveBeenCalledExactlyOnceWith(5);
+    expect(onSave).not.toHaveBeenCalled();
+
+    release();
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledExactlyOnceWith(archiveSavePayload);
+    });
+    expect(onDiscountSubmit.mock.invocationCallOrder[0]).toBeLessThan(onSave.mock.invocationCallOrder[0]);
+  });
+
+  it("saves «Сохранить изменения» immediately when the discount field already matches the draft", () => {
+    const onSave = vi.fn(async () => undefined);
+    const onDiscountSubmit = vi.fn(async () => undefined);
+    renderResultStep(
+      makeDraft({
+        metadata: { ...baseMetadata(), resume_kp_id: 268, discount_percent: 5 },
+      }),
+      { onSave, onDiscountSubmit },
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить изменения" }));
+
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(archiveSavePayload);
+    expect(onDiscountSubmit).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("does not save when applying the typed discount fails", async () => {
+    const onSave = vi.fn(async () => undefined);
+    const onDiscountSubmit = vi
+      .fn<(discountPercent: number) => Promise<void>>()
+      .mockRejectedValueOnce(new Error("meta failed"))
+      .mockResolvedValueOnce(undefined);
+    renderResultStep(makeDraft(), { onSave, onDiscountSubmit });
+
+    fireEvent.change(discountInput(), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "В архив" }));
+
+    await waitFor(() => {
+      expect(onDiscountSubmit).toHaveBeenCalledExactlyOnceWith(5);
+    });
+    expect(onSave).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Применить скидку" }));
+
+    await waitFor(() => {
+      expect(onDiscountSubmit).toHaveBeenCalledTimes(2);
+    });
+    expect(onDiscountSubmit).toHaveBeenLastCalledWith(5);
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("keeps discount validation at 0..100 and does not save an out-of-range value", async () => {
+    const onSave = vi.fn(async () => undefined);
+    const onDiscountSubmit = vi.fn(async () => undefined);
+    renderResultStep(makeDraft(), { onSave, onDiscountSubmit });
+
+    fireEvent.change(discountInput(), { target: { value: "101" } });
+    fireEvent.click(screen.getByRole("button", { name: "В архив" }));
+
+    expect(screen.getByText("Скидка должна быть числом от 0 до 100.")).toBeInTheDocument();
+    expect(onDiscountSubmit).not.toHaveBeenCalled();
+    expect(onSave).not.toHaveBeenCalled();
+
+    fireEvent.change(discountInput(), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Применить скидку" }));
+
+    await waitFor(() => {
+      expect(onDiscountSubmit).toHaveBeenCalledExactlyOnceWith(5);
+    });
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("saves the discount filled by the target-sum field without a separate sum request", async () => {
+    const onSave = vi.fn(async () => undefined);
+    const onDiscountSubmit = vi.fn(async () => undefined);
+    renderResultStep(makeDraft(), { onSave, onDiscountSubmit });
+
+    fireEvent.change(screen.getByLabelText("Целевая сумма (₽)"), { target: { value: "23000" } });
+    const typedDiscount = Number(discountInput().value.replace(",", "."));
+    expect(typedDiscount).toBeGreaterThan(0);
+    expect(typedDiscount).toBeLessThanOrEqual(16);
+
+    fireEvent.click(screen.getByRole("button", { name: "В архив" }));
+
+    await waitFor(() => {
+      expect(onDiscountSubmit).toHaveBeenCalledExactlyOnceWith(typedDiscount);
+    });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledExactlyOnceWith(archiveSavePayload);
+    });
   });
 });

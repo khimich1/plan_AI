@@ -836,6 +836,7 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
       }
     } catch (error) {
       setStepError(getErrorMessage(error));
+      throw error;
     }
   };
 

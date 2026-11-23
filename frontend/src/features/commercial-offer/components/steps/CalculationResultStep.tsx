@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   BreakdownTable,
   CommercialDraftDetails,
@@ -185,6 +185,7 @@ export const CalculationResultStep = ({
   const [targetSumError, setTargetSumError] = useState<string | null>(null);
   const [selectedPlateName, setSelectedPlateName] = useState<string | null>(null);
   const [pendingDiscountPercent, setPendingDiscountPercent] = useState<number | null>(null);
+  const pendingSaveRef = useRef<{ mode: SaveMode; executionTermsInput: string } | null>(null);
   const guidCheck = useGuidCheckQuery(draft.draft_id);
   const guidMissing = guidCheck.data?.missing ?? [];
   const guidExplainSource = useDraftGuidExplainSource(draft.draft_id);
@@ -324,9 +325,28 @@ export const CalculationResultStep = ({
     setTargetSumError(null);
   };
 
+  const discardPendingSave = () => {
+    pendingSaveRef.current = null;
+  };
+
   const applyDiscount = async (discountPercent: number) => {
     setPendingDiscountPercent(null);
-    await onDiscountSubmit(discountPercent);
+    const pendingSave = pendingSaveRef.current;
+    try {
+      await onDiscountSubmit(discountPercent);
+    } catch {
+      if (pendingSaveRef.current === pendingSave) {
+        discardPendingSave();
+      }
+      return;
+    }
+    if (pendingSaveRef.current !== pendingSave) {
+      return;
+    }
+    discardPendingSave();
+    if (pendingSave) {
+      await onSave(pendingSave);
+    }
   };
 
   const requestDiscountApply = (discountPercent: number) => {
@@ -340,11 +360,13 @@ export const CalculationResultStep = ({
   const handleDiscountSave = () => {
     const parsed = toNumber(discountDraft);
     if (parsed === null || parsed < 0 || parsed > 100) {
+      discardPendingSave();
       setDiscountError("Скидка должна быть числом от 0 до 100.");
       return;
     }
     setDiscountError(null);
     if (derivedDelivery === null || baseProducts <= 0) {
+      discardPendingSave();
       setDiscountError("Не удалось определить стоимость доставки для расчёта целевой суммы.");
       return;
     }
@@ -354,11 +376,23 @@ export const CalculationResultStep = ({
       deliveryTotal: derivedDelivery,
     });
     if (target === null) {
+      discardPendingSave();
       setDiscountError("Скидка должна быть числом от 0 до 100.");
       return;
     }
     setTargetSumDraft(String(target).replace(".", ","));
     requestDiscountApply(parsed);
+  };
+
+  const handleSaveWithDiscount = (payload: { mode: SaveMode; executionTermsInput: string }) => {
+    const parsed = toNumber(discountDraft);
+    if (parsed === null || Math.abs(parsed - savedDiscountPercent) < 0.0000001) {
+      discardPendingSave();
+      void onSave(payload);
+      return;
+    }
+    pendingSaveRef.current = payload;
+    handleDiscountSave();
   };
 
   const handleTargetSumChange = (value: string) => {
@@ -971,7 +1005,7 @@ export const CalculationResultStep = ({
       draft={draft}
       lastSaveResult={lastSaveResult}
       isPending={isSaving}
-      onSave={onSave}
+      onSave={handleSaveWithDiscount}
     />
 
     {!isSimpleKpDraft && (
@@ -989,6 +1023,7 @@ export const CalculationResultStep = ({
       isPending={isUpdatingDiscount}
       onConfirm={() => pendingDiscountPercent !== null && void applyDiscount(pendingDiscountPercent)}
       onCancel={() => {
+        discardPendingSave();
         setPendingDiscountPercent(null);
         restoreDiscountDrafts();
       }}

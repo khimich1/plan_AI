@@ -148,6 +148,29 @@ describe("commercialOfferApi append / undo / delete (MNA-501)", () => {
   });
 });
 
+describe("commercialOfferApi.updateDraftMeta", () => {
+  it("sends discount_percent so the wizard discount is stored", async () => {
+    mockPatch.mockResolvedValue(draftStub);
+
+    await commercialOfferApi.updateDraftMeta("draft-1", { discountPercent: 7.5 });
+
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+    const [url, body, headers] = mockPatch.mock.calls[0] as [string, string, Record<string, string>];
+    expect(url).toBe("/api/v1/commercial/drafts/draft-1/meta");
+    expect(headers).toEqual(JSON_HEADERS);
+    expect(JSON.parse(body)).toMatchObject({ discount_percent: 7.5 });
+  });
+
+  it("sends a zero discount instead of omitting it", async () => {
+    mockPatch.mockResolvedValue(draftStub);
+
+    await commercialOfferApi.updateDraftMeta("draft-1", { discountPercent: 0 });
+
+    const body = mockPatch.mock.calls[0][1] as string;
+    expect(JSON.parse(body).discount_percent).toBe(0);
+  });
+});
+
 describe("commercialOfferApi.ocrPage", () => {
   it("POSTs ocr-page multipart and returns page OCR payload", async () => {
     const payload = {
