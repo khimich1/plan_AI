@@ -542,3 +542,81 @@ def test_remainder_over_the_gap_stays_intact_while_non_first_plate_moves():
     assert tracks[1]["items"][1]["mode"] == "split"
     assert tracks[1]["length"] == pytest.approx(3.5, abs=0.01)
     _assert_conserved(before_uids, before_len, tracks)
+
+
+def _lengths(tracks: list[dict]) -> float:
+    return sum(float(track["length"]) for track in tracks)
+
+
+def test_two_copies_same_kp_and_name_without_plate_uid_both_move():
+    """US-1: две копии одной марки без plate_uid переезжают обе."""
+    copy_a = _solid(3.2, reinforcement=30.0, load_code=8)
+    copy_b = _solid(3.2, reinforcement=30.0, load_code=8)
+    for item in (copy_a, copy_b):
+        item["kp_id"] = 21
+        item["plate_name"] = "ПБ 32-12-8"
+    first = _solid(8.0, reinforcement=30.0, load_code=8)
+    tracks = [
+        _track(_solid(90.0, reinforcement=30.0, load_code=8)),
+        _track(first, copy_a, copy_b),
+    ]
+    before_len = _lengths(tracks)
+
+    result = top_up_tracks_from_following(tracks)
+
+    assert result.moves == 2
+    assert tracks[0]["items"][-2] is copy_a
+    assert tracks[0]["items"][-1] is copy_b
+    assert tracks[0]["length"] == pytest.approx(96.4, abs=0.01)
+    assert tracks[1]["items"] == [first]
+    assert tracks[1]["items"][0] is first
+    assert _lengths(tracks) == pytest.approx(before_len, abs=0.01)
+    assert all(track["items"] for track in tracks)
+
+
+def test_two_copies_with_same_plate_uid_both_move():
+    """US-2: общий plate_uid на две копии не склеивает их."""
+    copy_a = _solid(3.2, reinforcement=30.0, load_code=8, plate_uid="same")
+    copy_b = _solid(3.2, reinforcement=30.0, load_code=8, plate_uid="same")
+    for item in (copy_a, copy_b):
+        item["kp_id"] = 21
+        item["plate_name"] = "ПБ 32-12-8"
+    first = _solid(8.0, reinforcement=30.0, load_code=8)
+    tracks = [
+        _track(_solid(90.0, reinforcement=30.0, load_code=8)),
+        _track(first, copy_a, copy_b),
+    ]
+    before_len = _lengths(tracks)
+
+    result = top_up_tracks_from_following(tracks)
+
+    assert result.moves == 2
+    assert tracks[0]["items"][-2] is copy_a
+    assert tracks[0]["items"][-1] is copy_b
+    assert tracks[0]["length"] == pytest.approx(96.4, abs=0.01)
+    assert tracks[1]["items"] == [first]
+    assert _lengths(tracks) == pytest.approx(before_len, abs=0.01)
+
+
+def test_last_track_same_mark_remainder_moves_in_order():
+    """US-3: остаток последней дорожки из одинаковых марок уезжает целиком."""
+    tail_a = _solid(2.2, reinforcement=30.0, load_code=8)
+    tail_b = _solid(2.2, reinforcement=30.0, load_code=8)
+    for item in (tail_a, tail_b):
+        item["kp_id"] = 21
+        item["plate_name"] = "ПБ 22-12-8"
+    tracks = [
+        _track(_solid(90.0, reinforcement=30.0, load_code=8)),
+        _track(tail_a, tail_b),
+    ]
+    before_len = _lengths(tracks)
+
+    result = top_up_tracks_from_following(tracks)
+
+    assert result.moves == 2
+    assert len(tracks) == 1
+    assert tracks[0]["items"][-2] is tail_a
+    assert tracks[0]["items"][-1] is tail_b
+    assert tracks[0]["length"] == pytest.approx(94.4, abs=0.01)
+    assert all(track["items"] for track in tracks)
+    assert _lengths(tracks) == pytest.approx(before_len, abs=0.01)

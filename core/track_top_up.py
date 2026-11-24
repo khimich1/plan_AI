@@ -118,16 +118,11 @@ def _receiver_grade(track: dict[str, Any]) -> str:
 
 
 def _item_uid(item: dict[str, Any]) -> str:
-    uid = item.get("plate_uid")
-    if uid:
-        return str(uid)
-    kp_id = item.get("kp_id")
-    plate_name = item.get("plate_name") or item.get("label")
-    length = round(_item_length_m(item), 3)
-    width_mm = _item_width_mm(item)
-    load_code = normalize_load_code(item.get("load_code", 8))
-    if kp_id is not None and plate_name:
-        return f"{kp_id}|{plate_name}|{length}|{width_mm}|{load_code}"
+    """Один объект — один ключ внутри прохода.
+
+    plate_uid и марка не участвуют: общий plate_uid на строку
+    с количеством и общий kp_id с именем склеивают разные плиты.
+    """
     return f"obj:{id(item)}"
 
 
