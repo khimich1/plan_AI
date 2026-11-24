@@ -384,11 +384,11 @@ export const CalculationResultStep = ({
     requestDiscountApply(parsed);
   };
 
-  const handleSaveWithDiscount = (payload: { mode: SaveMode; executionTermsInput: string }) => {
+  const handleSaveWithDiscount = async (payload: { mode: SaveMode; executionTermsInput: string }) => {
     const parsed = toNumber(discountDraft);
     if (parsed === null || Math.abs(parsed - savedDiscountPercent) < 0.0000001) {
       discardPendingSave();
-      void onSave(payload);
+      await onSave(payload);
       return;
     }
     pendingSaveRef.current = payload;
