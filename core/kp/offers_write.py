@@ -44,6 +44,8 @@ def save_kp_to_db(
     customer_inn: str | None = None,
     customer_kpp: str | None = None,
     fbs_lm_delivery_enabled: bool = False,
+    long_pile_delivery_enabled: bool = False,
+    long_pile_delivery: dict | None = None,
 ) -> int:
     """Сохраняет КП в базу.
 
@@ -72,6 +74,8 @@ def save_kp_to_db(
         customer_inn=customer_inn,
         customer_kpp=customer_kpp,
         fbs_lm_delivery_enabled=fbs_lm_delivery_enabled,
+        long_pile_delivery_enabled=long_pile_delivery_enabled,
+        long_pile_delivery=long_pile_delivery,
     )
 
 
@@ -91,10 +95,16 @@ def update_kp_from_order_data(
     pile_logistics_cost: float | None = None,
     pile_trip_overrides: dict | None = None,
     fbs_lm_delivery_enabled: bool | None = None,
+    long_pile_delivery_enabled: bool | None = None,
+    long_pile_delivery: dict | None = None,
+    _external_conn: Optional[sqlite3.Connection] = None,
+    changed_by: Optional[str] = None,
+    history_source: str = "edit",
 ) -> int:
     """Обновляет существующее КП (sync по line_id). Тот же ``kp_id``.
 
     Оркестрация — :class:`core.kp_persistence_service.KpPersistenceService`.
+    ``_external_conn``: транзакция вызывающего, без commit/rollback/close.
     """
     from core.kp_persistence_service import KpPersistenceService
 
@@ -114,7 +124,76 @@ def update_kp_from_order_data(
         pile_logistics_cost=pile_logistics_cost,
         pile_trip_overrides=pile_trip_overrides,
         fbs_lm_delivery_enabled=fbs_lm_delivery_enabled,
+        long_pile_delivery_enabled=long_pile_delivery_enabled,
+        long_pile_delivery=long_pile_delivery,
+        _external_conn=_external_conn,
+        changed_by=changed_by,
+        history_source=history_source,
     )
+
+
+def update_kp_counterparty(
+    kp_id: int,
+    *,
+    counterparty_id: int,
+    customer_name: str,
+    customer_inn: str | None,
+    customer_kpp: str | None,
+    db_path: str = DEFAULT_DB,
+) -> bool:
+    """Перезаписывает FK и снапшот контрагента у КП. Файлы не трогает."""
+    conn = _connect(db_path)
+    try:
+        conn.execute("PRAGMA foreign_keys = ON")
+        cur = conn.cursor()
+        cur.execute(
+            """
+            UPDATE KP_offers
+            SET counterparty_id = ?, customer_name = ?, customer_inn = ?, customer_kpp = ?
+            WHERE kp_id = ?
+            """,
+            (int(counterparty_id), customer_name, customer_inn, customer_kpp, int(kp_id)),
+        )
+        if cur.rowcount <= 0:
+            conn.rollback()
+            return False
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        return False
+    finally:
+        conn.close()
+
+
+def set_kp_counterparty_id(
+    kp_id: int,
+    counterparty_id: int,
+    db_path: str = DEFAULT_DB,
+) -> bool:
+    """Пишет только пустой ``counterparty_id``. Имя и ИНН карточки не меняет."""
+    conn = _connect(db_path)
+    try:
+        conn.execute("PRAGMA foreign_keys = ON")
+        cur = conn.cursor()
+        cur.execute(
+            """
+            UPDATE KP_offers
+            SET counterparty_id = ?
+            WHERE kp_id = ? AND counterparty_id IS NULL
+            """,
+            (int(counterparty_id), int(kp_id)),
+        )
+        if cur.rowcount <= 0:
+            conn.rollback()
+            return False
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        return False
+    finally:
+        conn.close()
 
 
 def update_kp_discount(kp_id: int, new_discount: float, db_path: str = DEFAULT_DB) -> bool:
@@ -192,7 +271,9 @@ def update_kp_discount(kp_id: int, new_discount: float, db_path: str = DEFAULT_D
                 }
             )
 
-        totals = calculate_total_cost(order_data, new_discount, logistics_cost=logistics_saved)
+        totals = calculate_total_cost(
+            order_data, new_discount, logistics_cost=logistics_saved, kp_id=kp_id
+        )
         subtotal = totals["subtotal"]
         vat_amount = totals["vat_amount"]
         total_amount = totals["total_with_vat"]
@@ -247,6 +328,7 @@ def update_kp_logistics_cost(
     *,
     pile_logistics_cost: float | None = None,
     pile_trip_overrides: dict | None = None,
+    long_pile_delivery: dict | None = None,
 ) -> bool:
     """
     Обновляет тариф(ы) рейса и пересчитывает суммы KP_offers.
@@ -254,10 +336,18 @@ def update_kp_logistics_cost(
     """
     trip = max(0.0, float(logistics_cost or 0.0))
     try:
-        from core.commercial_pricing import calculate_total_cost, coerce_fbs_lm_delivery_enabled
+        from core.commercial_pricing import (
+            calculate_total_cost,
+            coerce_fbs_lm_delivery_enabled,
+            coerce_long_pile_delivery_enabled,
+        )
         from core.kp.offers_read import get_kp_by_id
         from core.kp_order_data import order_data_from_kp_info
-        from core.pile_trip_pricing import coerce_pile_trip_overrides, dumps_pile_trip_overrides
+        from core.pile_trip_pricing import (
+            coerce_pile_trip_overrides,
+            dumps_long_pile_delivery,
+            dumps_pile_trip_overrides,
+        )
     except ImportError:
         return False
 
@@ -281,6 +371,11 @@ def update_kp_logistics_cost(
         if pile_trip_overrides is not None
         else existing_overrides
     )
+    resolved_long_pile = (
+        kp_info.get("long_pile_delivery_json")
+        if long_pile_delivery is None
+        else long_pile_delivery
+    )
 
     totals = calculate_total_cost(
         order_data,
@@ -295,6 +390,11 @@ def update_kp_logistics_cost(
             kp_info.get("fbs_lm_delivery_enabled")
         ),
         weight_catalog_db_path=db_path,
+        long_pile_delivery_enabled=coerce_long_pile_delivery_enabled(
+            kp_info.get("long_pile_delivery_enabled")
+        ),
+        long_pile_delivery=resolved_long_pile,
+        kp_id=kp_id,
     )
 
     conn = _connect(db_path)
@@ -318,8 +418,16 @@ def update_kp_logistics_cost(
             ),
         )
         cur.execute(
-            "UPDATE kp_meta SET pile_trip_overrides_json = ? WHERE kp_id = ?",
-            (dumps_pile_trip_overrides(resolved_overrides), kp_id),
+            """
+            UPDATE kp_meta
+            SET pile_trip_overrides_json = ?, long_pile_delivery_json = ?
+            WHERE kp_id = ?
+            """,
+            (
+                dumps_pile_trip_overrides(resolved_overrides),
+                dumps_long_pile_delivery(resolved_long_pile),
+                kp_id,
+            ),
         )
         conn.commit()
         return True
@@ -377,6 +485,83 @@ def update_kp_status(
     finally:
         if own_conn:
             conn.close()
+
+
+def commit_invoice_snapshot(
+    kp_id: int,
+    snapshot_hash: str,
+    db_path: str = DEFAULT_DB,
+    *,
+    status: str | None = None,
+    warehouse: str | None = None,
+) -> None:
+    """Пишет хеш снимка и, если задан, статус. Одна транзакция после файла."""
+    conn = _connect(db_path)
+    try:
+        cur = conn.cursor()
+        if warehouse is None:
+            cur.execute(
+                "UPDATE KP_offers SET invoice_snapshot_hash = ? WHERE kp_id = ?",
+                (snapshot_hash, kp_id),
+            )
+        else:
+            cur.execute(
+                """
+                UPDATE KP_offers
+                SET invoice_snapshot_hash = ?, invoice_warehouse = ?
+                WHERE kp_id = ?
+                """,
+                (snapshot_hash, warehouse, kp_id),
+            )
+        if cur.rowcount == 0:
+            raise ValueError("kp_missing")
+        if status is not None and not update_kp_status(
+            kp_id, status, db_path, _external_conn=conn
+        ):
+            raise ValueError("status_missing")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def set_kp_specification_json(
+    kp_id: int,
+    specification_json: str | None,
+    db_path: str = DEFAULT_DB,
+) -> bool:
+    """Заменяет документ спецификации. None очищает колонку."""
+    conn = _connect(db_path)
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "UPDATE KP_offers SET specification_json = ? WHERE kp_id = ?",
+            (specification_json, kp_id),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def set_kp_paid_at(
+    kp_id: int,
+    paid_at: str | None,
+    db_path: str = DEFAULT_DB,
+) -> bool:
+    conn = _connect(db_path)
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "UPDATE kp_meta SET paid_at = ? WHERE kp_id = ?",
+            (paid_at, kp_id),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
 
 
 def save_xlsx_file(kp_id: int, xlsx_file_path: str, db_path: str = DEFAULT_DB) -> bool:
@@ -678,6 +863,7 @@ def commit_move_to_production(
         ordered = freeze_ordered_qty_if_needed(conn.cursor(), kp_id)
         if ordered is None:
             raise ValueError("freeze_ordered_qty_failed")
+        _mark_empty_plates_in_production(conn, kp_id)
         if promise is not None:
             _write_move_promise(conn, kp_id, promise)
         conn.commit()
@@ -687,6 +873,20 @@ def commit_move_to_production(
         raise
     finally:
         conn.close()
+
+
+def _mark_empty_plates_in_production(conn: sqlite3.Connection, kp_id: int) -> None:
+    """Stamp unsigned, unplanned rows in the caller's transaction (no commit)."""
+    conn.execute(
+        """
+        UPDATE kp_plates
+        SET status = 'в производстве'
+        WHERE kp_id = ?
+          AND (status IS NULL OR TRIM(status) = '')
+          AND (plan_id IS NULL OR TRIM(plan_id) = '')
+        """,
+        (int(kp_id),),
+    )
 
 
 def _write_move_promise(

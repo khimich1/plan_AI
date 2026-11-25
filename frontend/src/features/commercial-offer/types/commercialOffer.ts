@@ -1,9 +1,35 @@
-export type ProductType = "plates" | "piles" | "steps" | "marches" | "bridge_piles" | "fbs";
+export type ProductType =
+  | "plates"
+  | "piles"
+  | "steps"
+  | "marches"
+  | "bridge_piles"
+  | "composite_piles"
+  | "fbs";
 
 /** Simple KP flow (no plate resolve gates): everything except plates. Mirrors ProductTypeConfig.isSimpleKp. */
 export type SimpleKpProductType = Exclude<ProductType, "plates">;
 
-export type WizardStepId = "plates" | "piles" | "steps" | "marches" | "bridge_piles" | "fbs" | "client" | "result";
+export type PriceCatalogItem = {
+  mark: string;
+  concrete_grade: string | null;
+  price: number;
+};
+
+export type PriceCatalogResponse = {
+  items: PriceCatalogItem[];
+};
+
+export type WizardStepId =
+  | "plates"
+  | "piles"
+  | "steps"
+  | "marches"
+  | "bridge_piles"
+  | "composite_piles"
+  | "fbs"
+  | "client"
+  | "result";
 
 /** Legacy step ids from older drafts (localStorage / server metadata). */
 export type LegacyWizardStepId = "wide-plates" | "manager";
@@ -16,6 +42,7 @@ export type WizardNextRequiredAction =
   | "ingest_steps"
   | "ingest_marches"
   | "ingest_bridge_piles"
+  | "ingest_composite_piles"
   | "ingest_fbs"
   | "resolve_wide_plates"
   | "resolve_invalid_widths"
@@ -138,6 +165,8 @@ export type MarchBatch = PlateBatch;
 
 export type BridgePileBatch = PlateBatch;
 
+export type CompositePileBatch = PlateBatch;
+
 export type FbsBatch = PlateBatch;
 
 export type PileOrderLine = {
@@ -152,6 +181,10 @@ export type PileOrderLine = {
   line_total?: number | null;
   product_kind?: "pile";
   sealed?: boolean;
+  frost_resistance?: string | null;
+  waterproofness?: string | null;
+  concrete_aggregate?: string | null;
+  concrete_spec_source?: string | null;
 };
 
 export type StepOrderLine = {
@@ -176,6 +209,10 @@ export type MarchOrderLine = {
   line_total?: number | null;
   product_kind?: "march";
   sealed?: boolean;
+  frost_resistance?: string | null;
+  waterproofness?: string | null;
+  concrete_aggregate?: string | null;
+  concrete_spec_source?: string | null;
 };
 
 export type CommercialGeneratedFile = {
@@ -227,6 +264,7 @@ export type CommercialDraftMetadata = {
   manager_email: string;
   client_name: string;
   counterparty_id?: number | null;
+  client_inn?: string | null;
   discount_percent: number;
   conditions_mode: ConditionsMode;
   delivery_conditions: string;
@@ -248,6 +286,7 @@ export type CommercialDraftMetadata = {
   step_batches?: StepBatch[];
   march_batches?: MarchBatch[];
   bridge_pile_batches?: BridgePileBatch[];
+  composite_pile_batches?: CompositePileBatch[];
   fbs_batches?: FbsBatch[];
   default_concrete_grade?: string;
   wide_plates_resolved: boolean;
@@ -262,6 +301,8 @@ export type CommercialDraftMetadata = {
   logistics_cost: number;
   pile_logistics_cost?: number;
   pile_trip_overrides?: Record<string, number>;
+  long_pile_delivery_enabled?: boolean;
+  long_pile_delivery?: Record<string, { trip_cost: number }>;
   ocr_method?: string;
   ocr_verify_applied?: boolean;
   ocr_verify_failed?: boolean;
@@ -281,6 +322,16 @@ export type BreakdownTable = {
 export type BreakdownResponse = {
   draft_id: string;
   items: BreakdownTable[];
+};
+
+export type LongPileLengthQuote = {
+  length_key: number;
+  trips: number;
+  trip_cost: number | null;
+  pending_marks: string[];
+  ready: boolean;
+  amount: number;
+  qty: number;
 };
 
 export type CommercialDraftDetails = {
@@ -311,6 +362,10 @@ export type CommercialDraftDetails = {
     fbs_lm_trips?: number;
     fbs_lm_delivery_ready?: boolean;
     fbs_lm_pending_marks?: string[];
+    long_pile_delivery_enabled?: boolean;
+    long_pile_delivery_total?: number;
+    long_pile_lengths?: LongPileLengthQuote[];
+    long_pile_pending_marks?: string[];
   };
   offer_identity: CommercialOfferIdentity;
 };
@@ -330,6 +385,7 @@ export type CommercialSaveResult = {
     status: string;
     execution_terms: string;
   };
+  file_notice?: string | null;
 };
 
 export type WizardStoreState = {
@@ -361,4 +417,15 @@ export type WizardStoreState = {
   lastSaveResult: CommercialSaveResult | null;
   /** True while re-picking product type for an append cycle (sticky header retained). */
   isPickingProductType: boolean;
+};
+
+export type GuidCheckMissingItem = {
+  product_kind: string;
+  mark: string;
+  reason: string;
+  action_hint: string;
+};
+
+export type GuidCheckResponse = {
+  missing: GuidCheckMissingItem[];
 };

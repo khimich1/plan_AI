@@ -8,6 +8,7 @@ import { planApplyAiSessionSync } from "@/features/commercial-offer/lib/applyAiS
 import { getBatches, getCurrentBatchReviewText, mergeEditedBatchIntoFullText } from "@/features/commercial-offer/lib/batchReview";
 import { getDraftBatchCount } from "@/features/commercial-offer/lib/getDraftBatchCount";
 import { getProductTypePreview } from "@/features/commercial-offer/lib/productTypePreview";
+import type { ConcreteSpecPatch } from "@/features/commercial-offer/lib/concreteSpec";
 import {
   getProductInputStep,
   getWizardStepOrder,
@@ -22,6 +23,7 @@ import {
   RESOLVE_GATE_MESSAGES,
 } from "@/features/commercial-offer/lib/productTypeConfig";
 
+import { guidCheckKeys } from "@/features/commercial-offer/hooks/useGuidCheckQuery";
 import { useCommercialOfferWizard } from "@/features/commercial-offer/hooks/useCommercialOfferWizard";
 import {
   useMultiPageRecognize,
@@ -70,6 +72,7 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
     updateInputMutation,
     applyAiMutation,
     updateGradesMutation,
+    updateConcreteSpecMutation,
     resolveWidePlatesMutation,
     resolveUnpricedPlatesMutation,
     resolveInvalidWidthsMutation,
@@ -606,6 +609,22 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
     }
   };
 
+  const handleConcreteSpecChange = async (lineId: string, patch: ConcreteSpecPatch) => {
+    if (!currentDraft?.draft_id || !lineId) {
+      return;
+    }
+    setStepError(null);
+    try {
+      await updateConcreteSpecMutation.mutateAsync({
+        draftId: currentDraft.draft_id,
+        lineId,
+        payload: patch,
+      });
+    } catch (error) {
+      setStepError(getErrorMessage(error));
+    }
+  };
+
   const handleApplyWidePlates = async () => {
     if (!currentDraft?.draft_id) {
       return;
@@ -685,7 +704,7 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
   const handleClientSubmit = async (payload: {
     managerId: number;
     clientName: string;
-    counterpartyId: number;
+    counterpartyId: number | null;
     counterpartyCode1c: string;
     counterpartyInn: string | null;
     counterpartyKpp: string | null;
@@ -717,6 +736,7 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
         managerId: payload.managerId,
         clientName: payload.clientName,
         counterpartyId: payload.counterpartyId,
+        clientInn: payload.counterpartyInn,
         conditionsMode: payload.conditionsMode,
         deliveryConditions: payload.deliveryConditions,
         paymentConditions: payload.paymentConditions,
@@ -816,6 +836,7 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
       }
     } catch (error) {
       setStepError(getErrorMessage(error));
+      throw error;
     }
   };
 
@@ -843,6 +864,7 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
   const handlePileDeliverySubmit = async (payload: {
     pileLogisticsCost?: number;
     pileTripOverrides?: Record<string, number>;
+    longPileDelivery?: Record<string, { trip_cost: number }>;
   }) => {
     if (!currentDraft?.draft_id) {
       return;
@@ -853,6 +875,7 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
         draftId: currentDraft.draft_id,
         pileLogisticsCost: payload.pileLogisticsCost,
         pileTripOverrides: payload.pileTripOverrides,
+        longPileDelivery: payload.longPileDelivery,
       });
       const calculated = await calculateMutation.mutateAsync(currentDraft.draft_id);
       dispatch({ type: "hydrate-draft", payload: calculated });
@@ -1024,6 +1047,24 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
     }
   };
 
+  const handleSetOneoffPrice = async (lineId: string, unitPrice: number | null) => {
+    if (!state.draftId) {
+      return;
+    }
+    setLineRowError(null);
+    setStepError(null);
+    try {
+      const draft = await patchDraftLineMutation.mutateAsync({
+        draftId: state.draftId,
+        lineId,
+        payload: { unit_price: unitPrice },
+      });
+      dispatch({ type: "hydrate-draft", payload: draft });
+    } catch (error) {
+      setLineRowError({ lineId, message: getErrorMessage(error) });
+    }
+  };
+
   const handleDeleteLine = async (lineId: string) => {
     if (!state.draftId || !currentDraft) {
       return;
@@ -1047,9 +1088,6 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
 
   const hasUnresolvedWidePlates =
     Boolean(currentDraft?.metadata.wide_plate_lines?.length) && !currentDraft?.metadata.wide_plates_resolved;
-  const hasUnresolvedUnpricedPlates =
-    Boolean(currentDraft?.metadata.unpriced_plate_lines?.length) &&
-    !currentDraft?.metadata.unpriced_plates_resolved;
   const hasUnresolvedInvalidWidths =
     Boolean(currentDraft?.metadata.invalid_width_lines?.length) &&
     !currentDraft?.metadata.invalid_widths_resolved;
@@ -1094,7 +1132,6 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
         !isSimpleProductFlow &&
         (hasUnresolvedWidePlates ||
           hasUnresolvedInvalidWidths ||
-          hasUnresolvedUnpricedPlates ||
           state.pendingBatchReview)
       ) {
         setStepError(
@@ -1102,9 +1139,7 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
             ? "Сначала подтвердите список текущего источника — «Список верен»."
             : hasUnresolvedWidePlates
               ? "Сначала примите решение по позициям шире стандартной."
-              : hasUnresolvedInvalidWidths
-                ? "Нестандартная ширина: замените на заводской рез или исключите позицию."
-                : "Сначала примите решение по позициям без цены в прайсе.",
+              : "Нестандартная ширина: замените на заводской рез или исключите позицию.",
         );
         return;
       }
@@ -1209,8 +1244,13 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
             ? (lineIndex, grade) => void handleLineGradeChange(lineIndex, grade)
             : undefined
         }
+        onConcreteSpecChange={
+          productConfig.supportsGrades ? (lineId, patch) => void handleConcreteSpecChange(lineId, patch) : undefined
+        }
         onReset={handleCreateNewOffer}
         lineRowHandlers={lineRowHandlers}
+        onSetOneoffPrice={(lineId, unitPrice) => void handleSetOneoffPrice(lineId, unitPrice)}
+        oneoffError={lineRowError}
       />
     ) : state.currentStep === "plates" ? (
       <PlateInputStep
@@ -1266,6 +1306,7 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
         }
         onApplyInvalidWidths={() => void handleApplyInvalidWidths()}
         onReset={handleCreateNewOffer}
+        onConcreteSpecChange={(lineId, patch) => void handleConcreteSpecChange(lineId, patch)}
         lineRowHandlers={lineRowHandlers}
       />
     ) : state.currentStep === "client" ? (
@@ -1315,6 +1356,13 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
         onUndoLastBatch={() => void handleUndoLastBatch()}
         onDeleteLine={(lineId) => void handleDeleteLine(lineId)}
         onSaveLine={(lineId, payload) => void handleSaveLine(lineId, payload)}
+        onGuidReplaced={() => {
+          const id = currentDraft.draft_id;
+          void queryClient.invalidateQueries({ queryKey: ["commercial-offer-draft", id] });
+          void queryClient.invalidateQueries({ queryKey: ["commercial-offer-breakdown", id] });
+          void queryClient.invalidateQueries({ queryKey: guidCheckKeys.draft(id) });
+          void queryClient.invalidateQueries({ queryKey: ["guid-explain"] });
+        }}
         lineUndoToast={lineRowHandlers.undoToast}
         lineRowError={lineRowError}
       />

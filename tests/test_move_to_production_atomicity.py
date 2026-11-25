@@ -7,7 +7,7 @@ import sqlite3
 import pytest
 
 from core.kp import offers_write
-from tests.helpers.kp_db_fixtures import make_iso_db, seed_kp_offer, seed_plate
+from tests.helpers.kp_db_fixtures import make_iso_db, seed_kp_offer, seed_plate, seed_test_counterparty
 
 
 def _state(db_path: str, kp_id: int) -> dict:
@@ -99,6 +99,30 @@ def test_commit_move_to_production_fails_when_freeze_returns_none(
     assert st["ordered_qty"] is None
 
 
+def _mark_ready_for_production(db_path: str, kp_id: int) -> None:
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "UPDATE kp_meta SET status = ?, paid_at = ? WHERE kp_id = ?",
+            ("на согласовании", "2026-09-28T10:00:00", kp_id),
+        )
+        conn.execute(
+            """
+            UPDATE KP_offers
+            SET order_number_1c = ?, specification_json = ?
+            WHERE kp_id = ?
+            """,
+            (
+                "ЯР-1",
+                (
+                    '{"payment":"prepay_100","term":"by_date","term_date":"2026-10-01",'
+                    '"delivery":"pickup","spec_date":"2026-09-18","composition_hash":"x"}'
+                ),
+                kp_id,
+            ),
+        )
+        conn.commit()
+
+
 def _seed_archived_with_plates(db_path: str, kp_id: int, qty: int = 4) -> None:
     seed_kp_offer(db_path, kp_id, status="в архиве")
     seed_plate(
@@ -110,6 +134,13 @@ def _seed_archived_with_plates(db_path: str, kp_id: int, qty: int = 4) -> None:
         qty=qty,
         status="в производстве",
     )
+    cid = seed_test_counterparty(db_path)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "UPDATE KP_offers SET counterparty_id = ? WHERE kp_id = ?",
+            (cid, kp_id),
+        )
+        conn.commit()
 
 
 def test_archive_service_move_to_production_freezes_m(tmp_path) -> None:
@@ -118,6 +149,7 @@ def test_archive_service_move_to_production_freezes_m(tmp_path) -> None:
 
     db_path = make_iso_db(tmp_path)
     _seed_archived_with_plates(db_path, 20, qty=4)
+    _mark_ready_for_production(db_path, 20)
     service = ArchiveService(
         repository=KpArchiveRepository(db_path=db_path),
         outputs_dir=tmp_path / "out",
@@ -139,6 +171,7 @@ def test_archive_service_move_to_production_rolls_back_on_freeze_fail(
 
     db_path = make_iso_db(tmp_path)
     _seed_archived_with_plates(db_path, 21, qty=2)
+    _mark_ready_for_production(db_path, 21)
     before = _state(db_path, 21)
     monkeypatch.setattr(
         "core.kp_db_plates_completion.freeze_ordered_qty_if_needed",
@@ -153,7 +186,7 @@ def test_archive_service_move_to_production_rolls_back_on_freeze_fail(
         service.move_to_production(21, "15.10.2026", user={"id": 1, "role": "admin"})
 
     after = _state(db_path, 21)
-    assert after["status"] == before["status"] == "в архиве"
+    assert after["status"] == before["status"] == "на согласовании"
     assert after["execution_terms"] == before["execution_terms"]
     assert after["ordered_qty"] is None
 
@@ -346,6 +379,7 @@ def test_archive_service_move_to_production_writes_promise(tmp_path) -> None:
 
     db_path = make_iso_db(tmp_path)
     _seed_archived_with_plates(db_path, 50, qty=4)
+    _mark_ready_for_production(db_path, 50)
     service = ArchiveService(
         repository=KpArchiveRepository(db_path=db_path),
         outputs_dir=tmp_path / "out",
@@ -406,6 +440,7 @@ def test_archive_service_rejects_early_date_with_earliest(tmp_path) -> None:
 
     db_path = make_iso_db(tmp_path)
     _seed_archived_with_plates(db_path, 52, qty=4)
+    _mark_ready_for_production(db_path, 52)
     service = ArchiveService(
         repository=KpArchiveRepository(db_path=db_path),
         outputs_dir=tmp_path / "out",
@@ -420,7 +455,7 @@ def test_archive_service_rejects_early_date_with_earliest(tmp_path) -> None:
     with pytest.raises(ArchiveValidationError, match="04.09.2026"):
         service.move_to_production(52, "03.09.2026", user={"id": 1, "role": "admin"})
 
-    assert _state(db_path, 52)["status"] == "в архиве"
+    assert _state(db_path, 52)["status"] == "на согласовании"
     assert _promise_rows(db_path, 52) == []
 
 
@@ -452,3 +487,133 @@ def test_offers_service_rejects_early_date_with_earliest(tmp_path) -> None:
     assert "04.09.2026" in str(exc_info.value.detail)
     assert _state(db_path, 53)["status"] == "в архиве"
     assert _promise_rows(db_path, 53) == []
+
+
+def _plates(db_path: str, kp_id: int) -> list[tuple]:
+    with sqlite3.connect(db_path) as conn:
+        return conn.execute(
+            """
+            SELECT plate_name, status, plan_id
+            FROM kp_plates
+            WHERE kp_id = ?
+            ORDER BY id
+            """,
+            (kp_id,),
+        ).fetchall()
+
+
+def test_commit_move_to_production_marks_empty_unplanned_plates(tmp_path) -> None:
+    """Button stamps «в производстве» only on empty statuses without a plan id."""
+    db_path = make_iso_db(tmp_path)
+    seed_kp_offer(db_path, 70, status="в архиве")
+    seed_plate(
+        db_path,
+        kp_id=70,
+        plate_name="empty",
+        length_m=6.0,
+        width_m=1.2,
+        qty=1,
+        status="в производстве",
+        position_number=1,
+    )
+    seed_plate(
+        db_path,
+        kp_id=70,
+        plate_name="blank",
+        length_m=6.0,
+        width_m=1.2,
+        qty=1,
+        status="   ",
+        position_number=2,
+    )
+    seed_plate(
+        db_path,
+        kp_id=70,
+        plate_name="in-plan",
+        length_m=6.0,
+        width_m=1.2,
+        qty=1,
+        status="в плане",
+        position_number=3,
+    )
+    seed_plate(
+        db_path,
+        kp_id=70,
+        plate_name="has-plan",
+        length_m=6.0,
+        width_m=1.2,
+        qty=1,
+        status="в производстве",
+        plan_id="P-9",
+        position_number=4,
+    )
+    seed_plate(
+        db_path,
+        kp_id=70,
+        plate_name="blank-plan",
+        length_m=6.0,
+        width_m=1.2,
+        qty=1,
+        status="в производстве",
+        plan_id="  ",
+        position_number=5,
+    )
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """
+            UPDATE kp_plates
+            SET status = NULL
+            WHERE kp_id = ? AND plate_name IN ('empty', 'has-plan', 'blank-plan')
+            """,
+            (70,),
+        )
+        conn.commit()
+
+    ordered = offers_write.commit_move_to_production(70, "15.08.2026", db_path)
+
+    assert ordered == 5
+    assert _state(db_path, 70)["status"] == "в работе"
+    assert _plates(db_path, 70) == [
+        ("empty", "в производстве", None),
+        ("blank", "в производстве", None),
+        ("in-plan", "в плане", None),
+        ("has-plan", None, "P-9"),
+        ("blank-plan", "в производстве", "  "),
+    ]
+
+
+def test_commit_move_to_production_rolls_back_plate_status_stamp(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failure before commit must not leave plates signed «в производстве»."""
+    db_path = make_iso_db(tmp_path)
+    seed_kp_offer(db_path, 71, status="на согласовании")
+    seed_plate(
+        db_path,
+        kp_id=71,
+        plate_name="empty",
+        length_m=6.0,
+        width_m=1.2,
+        qty=2,
+        status="в производстве",
+    )
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "UPDATE kp_plates SET status = NULL WHERE kp_id = ?",
+            (71,),
+        )
+        conn.commit()
+
+    def boom(conn, kp_id, promise):
+        raise RuntimeError("promise write failed")
+
+    monkeypatch.setattr(offers_write, "_write_move_promise", boom)
+
+    with pytest.raises(RuntimeError, match="promise write failed"):
+        offers_write.commit_move_to_production(
+            71, "20.08.2026", db_path, promise=_payload()
+        )
+
+    assert _state(db_path, 71)["status"] == "на согласовании"
+    assert _state(db_path, 71)["ordered_qty"] is None
+    assert _plates(db_path, 71) == [("empty", None, None)]

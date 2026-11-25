@@ -7,23 +7,127 @@ Host is duck-typed (``CommercialWorkflowService`` instance).
 from __future__ import annotations
 
 import logging
+import math
 from datetime import datetime
 from typing import Any, Iterable
 
+from app.core.settings import get_settings
 from app.domain.models.optimization_context import OptimizationContext
 from app.domain.models.plate_order import PlateOrder
 from app.schemas.commercial import WizardStepId
 from app.services.commercial_order_identity import APPEND_PRODUCT_TYPES
 from app.services.counterparties_service import CounterpartiesService
+from app.services.guid_queue_sync import sync_guid_queue_with_kp
 from app.services.product_draft_config import SPECS
-from core.commercial_pricing import coerce_fbs_lm_delivery_enabled
+from core.commercial_pricing import (
+    coerce_fbs_lm_delivery_enabled,
+    coerce_long_pile_delivery_enabled,
+    has_unpriced_lines,
+    lines_without_positive_price,
+)
+from core.exceptions import UnpricedPlatesError
+from core.domain.enums import KpStatus
 from core.kp import offers_write
 from core.kp_order_data import order_data_from_kp_info
-from core.pile_trip_pricing import coerce_pile_trip_overrides
+from core.pile_trip_pricing import (
+    coerce_pile_trip_overrides,
+    long_pile_delivery_for_metadata,
+)
 from core.plate_order_context import PlateOrderContext
 
 _PRODUCT_TYPE_TO_WIZARD_STEP = {key: spec.wizard_step for key, spec in SPECS.items()}
 logger = logging.getLogger(__name__)
+
+_CONSTRUCTOR_EDIT_STATUSES = frozenset(
+    {
+        KpStatus.ARCHIVED.value,
+        "на согласовании",
+        KpStatus.AWAITING_PRICE.value,
+    }
+)
+_MSG_CONSTRUCTOR_STATUS = (
+    "Дополнить КП можно только в статусе «в архиве», «на согласовании» или «ждёт цену»."
+)
+_MSG_PRICE_FIRST = "сначала цена завода"
+_MSG_STALE_CATALOG_PRICE = (
+    "В прайсе уже есть цена. Пересчитайте позицию и сохраните снова."
+)
+_FILE_NOTICE_AWAITING = "файл появится после цены"
+_STATUS_ON_APPROVAL = "на согласовании"
+
+
+def persist_status_for_save(
+    *,
+    requested: str,
+    existing_status: str | None,
+    save_mode: str,
+    has_unpriced: bool,
+) -> str:
+    """Статус записи: пустая цена в архиве — «ждёт цену», в работу и согласование — ошибка."""
+    if existing_status is not None:
+        if has_unpriced and (
+            save_mode == "database" or existing_status == _STATUS_ON_APPROVAL
+        ):
+            raise ValueError(_MSG_PRICE_FIRST)
+        if existing_status == _STATUS_ON_APPROVAL or save_mode != "archive":
+            return existing_status
+        if has_unpriced:
+            return KpStatus.AWAITING_PRICE.value
+        return KpStatus.ARCHIVED.value
+    if has_unpriced and save_mode == "database":
+        raise ValueError(_MSG_PRICE_FIRST)
+    if has_unpriced and save_mode == "archive":
+        return KpStatus.AWAITING_PRICE.value
+    return requested
+_ONEOFF_PRICE_MAX = 10_000_000.0
+_PRICE_SOURCE_ONEOFF = "oneoff"
+_MSG_CATALOG_PRICE_LOCKED = "Цена из прайса. Для изменения используйте скидку."
+_MSG_ONEOFF_NEEDS_CATALOG = "Договорная цена не закрывает пустой прайс."
+
+
+def _catalog_can_price(line: dict[str, Any]) -> bool:
+    from core.commercial_pricing import has_unpriced_lines
+
+    probe = dict(line)
+    probe["unit_price"] = None
+    probe.pop("price_source", None)
+    return not has_unpriced_lines([probe], db_path=str(get_settings().pb_db_path))
+
+
+def _reject_stale_catalog_lines(lines: list[dict[str, Any]]) -> None:
+    """Не писать ноль в архив, если прайс ячейку уже закрыл, а строка пустая."""
+    if not lines:
+        return
+    db_path = str(get_settings().pb_db_path)
+    for line in lines:
+        if not has_unpriced_lines([line], db_path=db_path):
+            raise ValueError(_MSG_STALE_CATALOG_PRICE)
+
+
+_MSG_ONEOFF_WITH_SOURCE = "Нельзя задать договорную цену вместе со сменой марки."
+_MSG_ONEOFF_SEALED = "Нельзя изменить цену у добавленной ранее позиции."
+_MSG_ONEOFF_INVALID = "Цена должна быть больше нуля."
+_MSG_ONEOFF_TOO_LARGE = "Цена не может превышать 10 000 000."
+_MSG_ONEOFF_CLEAR_ONLY = "Сбросить можно только договорную цену."
+_MSG_PATCH_EMPTY = "Укажите количество, текст строки или цену."
+_MSG_EMPTY_CLIENT_NAME = "Укажите имя клиента."
+
+
+def _optional_counterparty_id(raw: Any) -> int | None:
+    if raw is None or raw == "":
+        return None
+    try:
+        parsed = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed >= 1 else None
+
+
+def _optional_client_inn(raw: Any) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    return text or None
 
 
 def recalc_promise_after_edit(db_path: str, kp_id: int) -> None:
@@ -136,6 +240,33 @@ def _rebuild_append_batches(
             }
         )
     return rebuilt
+
+
+def _guid_preview_payload(preview: Any) -> dict[str, Any]:
+    def money(view: Any) -> dict[str, float]:
+        return {
+            "unit_price": view.unit_price,
+            "unit_discounted": view.unit_discounted,
+            "line_sum": view.line_sum,
+            "total": view.total,
+            "subtotal": view.subtotal,
+            "vat_amount": view.vat_amount,
+        }
+
+    return {
+        "items": [
+            {
+                "kp_id": 0,
+                "qty": preview.qty,
+                "was": money(preview.was),
+                "will": money(preview.will),
+                "delivery_was": preview.delivery_was,
+                "delivery_will": preview.delivery_will,
+                "oneoff_notice": preview.oneoff_notice,
+            }
+        ],
+        "skipped": [],
+    }
 
 
 def _invalidate_breakdown(metadata: dict[str, Any]) -> None:
@@ -320,16 +451,20 @@ class CommercialDraftLifecycle:
         qty: int | None = None,
         source_text: str | None = None,
         plate_order_ctx: PlateOrderContext | None = None,
+        unit_price: float | None = None,
+        unit_price_set: bool = False,
     ) -> dict[str, Any]:
-        """Update qty in place, or replace the line with fragment preview of source_text."""
+        """Update qty in place, replace from source_text, or set oneoff unit_price."""
         target_id = (line_id or "").strip()
         if not target_id:
             raise ValueError("Не указан идентификатор строки.")
         text = (source_text or "").strip() if source_text is not None else None
-        if qty is None and not text:
-            raise ValueError("Укажите количество или текст строки.")
+        if qty is None and not text and not unit_price_set:
+            raise ValueError(_MSG_PATCH_EMPTY)
         if qty is not None and int(qty) < 1:
             raise ValueError("Количество должно быть больше нуля.")
+        if unit_price_set and text:
+            raise ValueError(_MSG_ONEOFF_WITH_SOURCE)
 
         payload = self._wf._load_draft_or_raise(draft_id)
         metadata = dict(payload.get("metadata") or {})
@@ -358,7 +493,10 @@ class CommercialDraftLifecycle:
                 plate_order_ctx=plate_order_ctx,
             )
         else:
-            self._apply_qty_to_line(order_data[index], int(qty))
+            if qty is not None:
+                self._apply_qty_to_line(order_data[index], int(qty))
+            if unit_price_set:
+                self._apply_oneoff_unit_price(order_data[index], unit_price)
 
         _invalidate_breakdown(metadata)
         self.persist_order_and_metadata(
@@ -368,6 +506,147 @@ class CommercialDraftLifecycle:
             metadata=metadata,
         )
         return self.get_draft_details(draft_id)
+
+    def preview_guid_mark(
+        self,
+        draft_id: str,
+        *,
+        product_kind: str,
+        mark: str,
+        target_mark: str,
+    ) -> dict[str, Any]:
+        """Деньги черновика до и после замены. Ничего не записывает."""
+        order, _indexes, target, discount, _logistics, metadata = self._prepare_guid_mark(
+            draft_id,
+            product_kind=product_kind,
+            mark=mark,
+            target_mark=target_mark,
+        )
+        from app.services.commercial_calculation_service import (
+            _kp_id_from_offer_metadata,
+        )
+        from core.commercial_offer_xlsx import DB_PATH
+        from core.commercial_pricing import (
+            coerce_fbs_lm_delivery_enabled,
+            coerce_long_pile_delivery_enabled,
+        )
+        from core.guid_replace import preview_replacement
+        from core.pile_trip_pricing import coerce_pile_trip_overrides
+
+        preview = preview_replacement(
+            order,
+            source_mark=mark,
+            target=target,
+            discount_percent=discount,
+            kind=product_kind,
+            actor="manager",
+            pb_db_path=self._pb_db_path(),
+            totals_db_path=str(DB_PATH),
+            kp_id=_kp_id_from_offer_metadata(metadata),
+            logistics_cost=float(metadata.get("logistics_cost") or 0.0),
+            pile_logistics_cost=float(metadata.get("pile_logistics_cost") or 0.0),
+            pile_trip_overrides=coerce_pile_trip_overrides(
+                metadata.get("pile_trip_overrides")
+            ),
+            fbs_lm_delivery_enabled=coerce_fbs_lm_delivery_enabled(
+                metadata.get("fbs_lm_delivery_enabled")
+            ),
+            long_pile_delivery_enabled=coerce_long_pile_delivery_enabled(
+                metadata.get("long_pile_delivery_enabled")
+            ),
+            long_pile_delivery=metadata.get("long_pile_delivery"),
+            bind_catalogs=False,
+        )
+        return _guid_preview_payload(preview)
+
+    def replace_guid_mark(
+        self,
+        draft_id: str,
+        *,
+        product_kind: str,
+        mark: str,
+        target_mark: str,
+    ) -> dict[str, Any]:
+        """Заменяет все строки марки в черновике. Очередь и обещание не трогает."""
+        payload = self._wf._load_draft_or_raise(draft_id)
+        order, indexes, target, discount, _logistics, metadata = self._prepare_guid_mark(
+            draft_id,
+            product_kind=product_kind,
+            mark=mark,
+            target_mark=target_mark,
+            payload=payload,
+        )
+        from core.guid_replace import build_replacement
+
+        pb = self._pb_db_path()
+        for index in indexes:
+            built = build_replacement(
+                order[index],
+                target,
+                discount,
+                product_kind,
+                actor="manager",
+                pb_db_path=pb,
+            )
+            built["source_text"] = target.mark
+            qty = int(built.get("qty") or 0)
+            if built.get("discounted_price") is not None:
+                built["line_total"] = float(built["discounted_price"]) * qty
+            order[index] = built
+        _invalidate_breakdown(metadata)
+        self.persist_order_and_metadata(
+            draft_id,
+            payload=payload,
+            order_data=order,
+            metadata=metadata,
+        )
+        return self.get_draft_details(draft_id)
+
+    def _prepare_guid_mark(
+        self,
+        draft_id: str,
+        *,
+        product_kind: str,
+        mark: str,
+        target_mark: str,
+        payload: dict[str, Any] | None = None,
+    ) -> tuple[list[dict[str, Any]], list[int], Any, float, float, dict[str, Any]]:
+        from app.services.guid_replace_service import GuidReplaceService
+        from core.guid_replace import GuidReplaceError, ReplaceTarget, _line_mark
+
+        kind = str(product_kind or "").strip()
+        source = str(mark or "").strip()
+        chosen = str(target_mark or "").strip()
+        if not kind or not source or not chosen:
+            raise GuidReplaceError("Нужны вид, марка и выбранная марка.")
+        loaded = payload if payload is not None else self._wf._load_draft_or_raise(draft_id)
+        metadata = dict(loaded.get("metadata") or {})
+        order = [
+            dict(line)
+            for line in list(loaded.get("order_data") or [])
+            if isinstance(line, dict)
+        ]
+        indexes = [
+            index
+            for index, line in enumerate(order)
+            if _line_mark(line, kind) == source
+        ]
+        if not indexes:
+            raise GuidReplaceError(f"В составе нет марки «{source}».")
+        for index in indexes:
+            if str(order[index].get("price_source") or "").strip() == "oneoff":
+                raise GuidReplaceError("Договорную цену менеджер заменить не может.")
+        helper = GuidReplaceService(self._pb_db_path(), self._pb_db_path())
+        guid, _persist = helper._checked_guid(kind, chosen, None, only_single=True)
+        discount = float(metadata.get("discount_percent") or 0.0)
+        logistics = float(metadata.get("logistics_cost") or 0.0)
+        return order, indexes, ReplaceTarget(chosen, guid), discount, logistics, metadata
+
+    @staticmethod
+    def _pb_db_path() -> str:
+        from app.core.settings import get_settings
+
+        return str(get_settings().pb_db_path)
 
     def restore_order_lines(
         self,
@@ -489,6 +768,42 @@ class CommercialDraftLifecycle:
         elif old_qty > 0 and line.get("weight") is not None:
             line["weight"] = float(line["weight"]) / old_qty * qty
 
+    @staticmethod
+    def _apply_oneoff_unit_price(line: dict[str, Any], unit_price: float | None) -> None:
+        sealed = bool(str(line.get("append_batch_id") or "").strip())
+        if sealed:
+            raise ValueError(_MSG_ONEOFF_SEALED)
+        current = line.get("unit_price")
+        is_oneoff = str(line.get("price_source") or "").strip() == _PRICE_SOURCE_ONEOFF
+        if unit_price is None:
+            if not is_oneoff:
+                raise ValueError(_MSG_ONEOFF_CLEAR_ONLY)
+            line["unit_price"] = None
+            line["line_total"] = None
+            line.pop("price_source", None)
+            return
+        if (
+            isinstance(current, (int, float))
+            and not isinstance(current, bool)
+            and float(current) > 0
+            and not is_oneoff
+        ):
+            raise ValueError(_MSG_CATALOG_PRICE_LOCKED)
+        if not is_oneoff and not _catalog_can_price(line):
+            raise ValueError(_MSG_ONEOFF_NEEDS_CATALOG)
+        try:
+            price = float(unit_price)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(_MSG_ONEOFF_INVALID) from exc
+        if not math.isfinite(price) or price <= 0:
+            raise ValueError(_MSG_ONEOFF_INVALID)
+        if price > _ONEOFF_PRICE_MAX:
+            raise ValueError(_MSG_ONEOFF_TOO_LARGE)
+        qty = float(line.get("qty") or 0)
+        line["unit_price"] = price
+        line["line_total"] = price * qty
+        line["price_source"] = _PRICE_SOURCE_ONEOFF
+
     def update_draft_meta(
         self,
         draft_id: str,
@@ -502,7 +817,9 @@ class CommercialDraftLifecycle:
         logistics_cost: float | None = None,
         pile_logistics_cost: float | None = None,
         pile_trip_overrides: dict[str, int] | None = None,
+        long_pile_delivery: dict | None = None,
         counterparty_id: int | None = None,
+        client_inn: str | None = None,
     ) -> dict[str, Any]:
         payload_before = self._wf._load_draft_or_raise(draft_id)
         prev_step = self._wf._normalize_stored_step(dict(payload_before.get("metadata") or {}))
@@ -520,6 +837,8 @@ class CommercialDraftLifecycle:
             )
         if client_name is not None:
             updates["client_name"] = client_name.strip()
+            updates["counterparty_id"] = None
+            updates["client_inn"] = _optional_client_inn(client_inn)
         if discount_percent is not None:
             if discount_percent < 0 or discount_percent > 100:
                 raise ValueError("Скидка должна быть в диапазоне от 0 до 100.")
@@ -545,12 +864,15 @@ class CommercialDraftLifecycle:
             from core.pile_trip_pricing import coerce_pile_trip_overrides
 
             updates["pile_trip_overrides"] = coerce_pile_trip_overrides(pile_trip_overrides)
+        if long_pile_delivery is not None:
+            updates["long_pile_delivery"] = long_pile_delivery_for_metadata(long_pile_delivery)
         if counterparty_id is not None:
             row = CounterpartiesService(
                 db_path=self._wf.kp_repository.db_path
             ).require_active_client(counterparty_id)
             updates["counterparty_id"] = int(row["id"])
-            updates["client_name"] = str(row["name"])
+            if client_name is None:
+                updates["client_name"] = str(row["name"])
         if updates:
             self._wf.draft_store.update_metadata(draft_id, **updates)
 
@@ -562,6 +884,7 @@ class CommercialDraftLifecycle:
             "logistics_cost",
             "pile_logistics_cost",
             "pile_trip_overrides",
+            "long_pile_delivery",
         }
         if updates:
             if prev_step == WizardStepId.result and set(updates.keys()).issubset(financial_keys):
@@ -736,8 +1059,8 @@ class CommercialDraftLifecycle:
             raise ValueError(f"КП №{kp_id} не найдено")
 
         status = str(kp_raw.get("status") or "").strip()
-        if status != "в архиве":
-            raise ValueError("Дополнить КП можно только в статусе «в архиве».")
+        if status not in _CONSTRUCTOR_EDIT_STATUSES:
+            raise ValueError(_MSG_CONSTRUCTOR_STATUS)
 
         order_data = [
             dict(line)
@@ -782,6 +1105,12 @@ class CommercialDraftLifecycle:
             ),
             "fbs_lm_delivery_enabled": coerce_fbs_lm_delivery_enabled(
                 kp_raw.get("fbs_lm_delivery_enabled")
+            ),
+            "long_pile_delivery_enabled": coerce_long_pile_delivery_enabled(
+                kp_raw.get("long_pile_delivery_enabled")
+            ),
+            "long_pile_delivery": long_pile_delivery_for_metadata(
+                kp_raw.get("long_pile_delivery_json")
             ),
             "delivery_conditions": delivery,
             "payment_conditions": payment,
@@ -843,6 +1172,14 @@ class CommercialDraftLifecycle:
             replace_existing=replace_existing,
         )
 
+    def _sync_guid_queue(self) -> None:
+        """Очередь «Завести в 1С» следует за составом КП (после записи КП, не бросает)."""
+        from app.core.settings import get_settings
+
+        sync_guid_queue_with_kp(
+            get_settings().pb_db_path, self._wf.kp_repository.db_path
+        )
+
     def save_offer(
         self,
         draft_id: str,
@@ -851,6 +1188,7 @@ class CommercialDraftLifecycle:
         status: str = "в работе",
         save_mode: str = "database",
         plate_order_ctx: PlateOrderContext | None = None,
+        changed_by: str | None = None,
     ) -> dict[str, Any]:
         payload = self._wf._load_draft_or_raise(draft_id)
         metadata = dict(payload.get("metadata", {}))
@@ -868,6 +1206,10 @@ class CommercialDraftLifecycle:
         fbs_lm_delivery_enabled = coerce_fbs_lm_delivery_enabled(
             metadata.get("fbs_lm_delivery_enabled")
         )
+        long_pile_delivery_enabled = coerce_long_pile_delivery_enabled(
+            metadata.get("long_pile_delivery_enabled")
+        )
+        long_pile_delivery = metadata.get("long_pile_delivery")
         delivery_conditions = str(metadata.get("delivery_conditions", "") or "")
         payment_conditions = str(metadata.get("payment_conditions", "") or "")
         product_type = str(metadata.get("product_type", "plates") or "plates")
@@ -885,12 +1227,22 @@ class CommercialDraftLifecycle:
                     "kp_id": resume_kp_id,
                     "status": existing_saved.get("status") or "в архиве",
                 }
+        existing_status: str | None = None
         if existing_kp_id is not None:
             existing_status = str(existing_saved.get("status", "") or "").strip()
-            if existing_status != "в архиве":
-                raise ValueError(
-                    "Дополнить КП можно только в статусе «в архиве»."
-                )
+            if existing_status not in _CONSTRUCTOR_EDIT_STATUSES:
+                raise ValueError(_MSG_CONSTRUCTOR_STATUS)
+        missing_price = lines_without_positive_price(
+            [line for line in order_data if isinstance(line, dict)]
+        )
+        persist_status = persist_status_for_save(
+            requested=status,
+            existing_status=existing_status,
+            save_mode=save_mode,
+            has_unpriced=bool(missing_price),
+        )
+        _reject_stale_catalog_lines(missing_price)
+        if existing_kp_id is not None:
             kp_id = self._wf.kp_repository.update_offer_from_order_data(
                 int(existing_kp_id),
                 order_data=order_data,
@@ -901,41 +1253,98 @@ class CommercialDraftLifecycle:
                 pile_logistics_cost=pile_logistics_cost,
                 pile_trip_overrides=pile_trip_overrides,
                 fbs_lm_delivery_enabled=fbs_lm_delivery_enabled,
+                long_pile_delivery_enabled=long_pile_delivery_enabled,
+                long_pile_delivery=long_pile_delivery,
                 delivery_conditions=delivery_conditions,
                 payment_conditions=payment_conditions,
                 execution_terms=execution_terms,
                 xlsx_path=None,
                 product_type=product_type,
+                changed_by=changed_by,
             )
             recalc_promise_after_edit(str(self._wf.kp_repository.db_path), int(kp_id))
-            # Keep archived status on update; do not flip to default «в работе».
-            persist_status = existing_status
+            if persist_status != existing_status:
+                self._wf.kp_repository.update_offer_status(int(kp_id), persist_status)
         else:
-            counterparty = CounterpartiesService(
-                db_path=self._wf.kp_repository.db_path
-            ).require_active_client(metadata.get("counterparty_id"))
+            counterparties = CounterpartiesService(db_path=self._wf.kp_repository.db_path)
+            counterparty_id = _optional_counterparty_id(metadata.get("counterparty_id"))
+            card_name = str(metadata.get("client_name", "") or "").strip()
+            has_card_inn = "client_inn" in metadata
+            card_inn = _optional_client_inn(metadata.get("client_inn"))
+            if counterparty_id is not None:
+                counterparty = counterparties.require_active_client(counterparty_id)
+                snap_name = card_name or str(counterparty["name"])
+                snap_id = int(counterparty["id"])
+                snap_inn = card_inn if has_card_inn else counterparty.get("inn")
+                snap_kpp = counterparty.get("kpp")
+            else:
+                if status == "в работе":
+                    counterparties.require_active_client(None)
+                snap_name = card_name
+                if not snap_name:
+                    raise ValueError(_MSG_EMPTY_CLIENT_NAME)
+                snap_id = None
+                snap_inn = card_inn
+                snap_kpp = None
             kp_id = self._wf.kp_repository.save_offer(
                 creation_date=datetime.now().strftime("%d.%m.%Y"),
-                customer_name=str(counterparty["name"]),
+                customer_name=snap_name,
                 manager_name=manager_name,
                 discount_percent=discount_percent,
                 logistics_cost=logistics_cost,
                 pile_logistics_cost=pile_logistics_cost,
                 pile_trip_overrides=pile_trip_overrides,
                 fbs_lm_delivery_enabled=fbs_lm_delivery_enabled,
+                long_pile_delivery_enabled=long_pile_delivery_enabled,
+                long_pile_delivery=long_pile_delivery,
                 delivery_conditions=delivery_conditions,
                 payment_conditions=payment_conditions,
                 execution_terms=execution_terms,
-                status=status,
+                status=persist_status,
                 order_data=order_data,
                 xlsx_path=None,
                 owner_user_id=owner_user_id,
                 product_type=product_type,
-                counterparty_id=int(counterparty["id"]),
-                customer_inn=counterparty.get("inn"),
-                customer_kpp=counterparty.get("kpp"),
+                counterparty_id=snap_id,
+                customer_inn=snap_inn,
+                customer_kpp=snap_kpp,
             )
-            persist_status = status
+        from app.services.catalog_price_demand_service import sync_saved_offer_demand
+
+        opened_demands = sync_saved_offer_demand(
+            int(kp_id),
+            [line for line in order_data if isinstance(line, dict)],
+            str(get_settings().pb_db_path),
+        )
+        if persist_status == KpStatus.AWAITING_PRICE.value and opened_demands:
+            try:
+                from app.services.kp_guid_notify import notify_kp_catalog_price_demand
+
+                notify_kp_catalog_price_demand(
+                    kp_id=int(kp_id),
+                    cells=opened_demands,
+                    plita_db_path=self._wf.kp_repository.db_path,
+                )
+            except Exception:
+                logger.exception(
+                    "Не удалось уведомить экономистов о цене для КП №%s", kp_id
+                )
+        if persist_status == KpStatus.ARCHIVED.value:
+            try:
+                from app.services.kp_guid_notify import notify_kp_guid_missing
+
+                notify_kp_guid_missing(
+                    kp_id=int(kp_id),
+                    seq=int(kp_id),
+                    order_data=order_data,
+                    pb_db_path=str(get_settings().pb_db_path),
+                    plita_db_path=self._wf.kp_repository.db_path,
+                )
+            except Exception:
+                logger.exception(
+                    "Не удалось уведомить экономистов о GUID для КП №%s", kp_id
+                )
+            self._sync_guid_queue()
         saved_offer = {
             "kp_id": kp_id,
             "status": persist_status,
@@ -954,12 +1363,16 @@ class CommercialDraftLifecycle:
         kinds = list(self._file_kinds_for_post_save_regen(metadata))
         if "schema" in kinds and plate_order_ctx is None:
             kinds = [kind for kind in kinds if kind != "schema"]
-        self._wf.generate_files(
-            draft_id,
-            tuple(kinds),
-            plate_order_ctx=plate_order_ctx,
-            replace_existing=True,
-        )
+        file_notice: str | None = None
+        try:
+            self._wf.generate_files(
+                draft_id,
+                tuple(kinds),
+                plate_order_ctx=plate_order_ctx,
+                replace_existing=True,
+            )
+        except UnpricedPlatesError:
+            file_notice = _FILE_NOTICE_AWAITING
         self._attach_xlsx_path_after_generate(draft_id, int(kp_id))
 
         totals = self._wf.calculation_service.compute_totals_from_metadata(
@@ -973,6 +1386,7 @@ class CommercialDraftLifecycle:
             "saved_offer": saved_offer,
             "totals": totals,
             "offer_identity": offer_identity,
+            "file_notice": file_notice,
             "result_card": self.build_result_card(
                 offer_identity=offer_identity,
                 metadata=metadata,
@@ -1024,6 +1438,7 @@ class CommercialDraftLifecycle:
         mode: str,
         execution_terms_input: str = "",
         plate_order_ctx: PlateOrderContext | None = None,
+        changed_by: str | None = None,
     ) -> dict[str, Any]:
         normalized_mode = mode.strip().lower()
         if normalized_mode == "database":
@@ -1034,6 +1449,7 @@ class CommercialDraftLifecycle:
                 status="в работе",
                 save_mode="database",
                 plate_order_ctx=plate_order_ctx,
+                changed_by=changed_by,
             )
         if normalized_mode == "archive":
             raw = (execution_terms_input or "").strip()
@@ -1044,6 +1460,7 @@ class CommercialDraftLifecycle:
                 status="в архиве",
                 save_mode="archive",
                 plate_order_ctx=plate_order_ctx,
+                changed_by=changed_by,
             )
         if normalized_mode == "skip":
             details = self.get_draft_details(draft_id)

@@ -5,13 +5,32 @@ import { Button } from "@/shared/ui/Button";
 import { Spinner } from "@/shared/ui/Spinner";
 import { Alert } from "@/shared/ui/Alert";
 import { FieldWrapper, Input } from "@/shared/ui/Field";
+import { formatFrostPair } from "@/features/commercial-offer/lib/concreteSpec";
 import { archiveApi } from "@/features/commercial-archive/api/archiveApi";
+import {
+  CounterpartyAutocomplete,
+  formatCounterpartyRequisites,
+} from "@/features/commercial-offer/components/CounterpartyAutocomplete";
+import type { CounterpartyShort } from "@/features/commercial-offer/api/counterpartiesApi";
 import {
   useArchiveOfferQuery,
   useArchiveDocumentMutation,
   useUpdateDiscountMutation,
   useUpdateLogisticsCostMutation,
+  useBindCounterpartyMutation,
+  useCreateAndBindCounterpartyMutation,
+  useExportInvoiceMutation,
+  useExportInvoiceCorrectionMutation,
+  useSetArchivePaymentMutation,
+  useSpecificationQuery,
+  useSaveSpecificationMutation,
+  useDownloadSpecificationMutation,
+  useEnsureDirectoryContractMutation,
+  useDirectoryQuery,
 } from "@/features/commercial-archive/hooks/useArchiveQueries";
+import { DirectoryContractActions } from "@/features/commercial-archive/components/ContractCardList";
+import { ContractCardDrawer } from "@/features/commercial-archive/components/ContractCardDrawer";
+import type { DirectoryClient } from "@/features/commercial-archive/types/supplyContract";
 import {
   holdBadgeLabel,
   holdCreatedByTitle,
@@ -20,8 +39,23 @@ import {
 import {
   cargoDeliveryTripsCount,
 } from "@/features/commercial-offer/utils/cargoDeliveryPricing";
+import {
+  collectLongPileTariffs,
+  formatLongPileMeters,
+  uniqueMarks,
+} from "@/features/commercial-offer/lib/longPileDelivery";
 import { formatMoney, statusEmoji } from "@/features/commercial-archive/lib/format";
-import type { ArchiveOfferDetails, ArchiveMarchItem, ArchivePileItem, ArchiveStepItem } from "@/features/commercial-archive/types/archive";
+import {
+  SpecificationPanel,
+  specificationPanelKey,
+} from "@/features/commercial-archive/components/SpecificationPanel";
+import type {
+  ArchiveOfferDetails,
+  ArchiveMarchItem,
+  ArchivePileItem,
+  ArchiveStepItem,
+  SpecificationChoicePayload,
+} from "@/features/commercial-archive/types/archive";
 import { useWizardDraftStore } from "@/features/commercial-offer/store/wizardDraftStore";
 import { DeliveryScheduleDialog } from "@/features/delivery-schedule/components/DeliveryScheduleDialog";
 import { useDeliveryScheduleQuery } from "@/features/delivery-schedule/hooks/useDeliveryScheduleQueries";
@@ -42,7 +76,169 @@ import {
 
 const DELIVERY_SCHEDULE_EDITABLE_STATUSES = new Set(["в работе", "На СГП"]);
 /** График поставки недоступен в секции «В архиве» — только после перевода в производство. */
-const DELIVERY_SCHEDULE_HIDDEN_STATUSES = new Set(["в архиве"]);
+const DELIVERY_SCHEDULE_HIDDEN_STATUSES = new Set(["в архиве", "на согласовании", "ждёт цену"]);
+const CONSTRUCTOR_STATUSES = new Set(["в архиве", "на согласовании", "ждёт цену"]);
+const DISABLED_ACTION_STYLE = {
+  background: "#98a2b3",
+  border: "1px solid #98a2b3",
+  color: "#ffffff",
+};
+
+const INVOICE_WAREHOUSES = [
+  "Склад Готовой Продукции",
+  "Склад покупных товаров (для перепродажи)",
+  "БСУ склад",
+  "Сырье склад производства",
+  "Полуфабрикаты склад производства",
+] as const;
+
+function hasText(value: string | null | undefined): boolean {
+  return Boolean(value?.trim());
+}
+
+const STALE_SPECIFICATION_TITLE =
+  "Условия оплаты в спецификации устарели: откройте спецификацию и сохраните их снова";
+
+function productionGateTitle(offer: ArchiveOfferDetails, simpleProduct: boolean): string | undefined {
+  const hasNumber = hasText(offer.order_number_1c);
+  const paid = hasText(offer.paid_at);
+  if (simpleProduct && hasNumber && paid) {
+    return "скоро";
+  }
+  if (!hasNumber) {
+    return "нужен номер счёта";
+  }
+  if (!paid) {
+    return "после оплаты";
+  }
+  if (simpleProduct) {
+    return "скоро";
+  }
+  if (!offer.specification_saved) {
+    return "сначала спецификация";
+  }
+  if (offer.specification_stale_custom) {
+    return STALE_SPECIFICATION_TITLE;
+  }
+  return undefined;
+}
+
+function OrderPhaseHeader({
+  offer,
+  simpleProduct,
+  busy,
+  onSend,
+  onCorrect,
+  onPay,
+  onProduce,
+  onOpenSpecification,
+}: {
+  offer: ArchiveOfferDetails;
+  simpleProduct: boolean;
+  busy: boolean;
+  onSend: () => void;
+  onCorrect: () => void;
+  onPay: (paid: boolean) => void;
+  onProduce: () => void;
+  onOpenSpecification: () => void;
+}) {
+  const status = offer.status;
+  if (status !== "в архиве" && status !== "на согласовании") {
+    return null;
+  }
+  const hasNumber = hasText(offer.order_number_1c);
+  const paid = hasText(offer.paid_at);
+  const exportBlock =
+    status === "в архиве"
+      ? offer.counterparty_id == null
+        ? "Сначала занесите контрагента"
+        : offer.invoice_export_block?.trim() || null
+      : null;
+  const canProduce =
+    status === "на согласовании" &&
+    hasNumber &&
+    paid &&
+    !simpleProduct &&
+    Boolean(offer.specification_saved) &&
+    !offer.specification_stale_custom;
+  const phaseLine =
+    status === "в архиве"
+      ? exportBlock
+        ? null
+        : "КП · ещё не в 1С"
+      : hasNumber
+        ? `Счёт ${offer.order_number_1c}`
+        : "Счёт · номер ещё не пришёл из 1С";
+  const hint =
+    status === "на согласовании" && !hasNumber && offer.correction_pending
+      ? "Исправление отправится, когда номер будет известен"
+      : null;
+  const quiet =
+    status === "на согласовании" && hasNumber && !offer.correction_pending
+      ? "В 1С ушло без правок"
+      : null;
+  const productionTitle = productionGateTitle(offer, simpleProduct);
+
+  return (
+    <div data-testid="order-phase" style={{ display: "grid", gap: "0.45rem", marginTop: "0.75rem" }}>
+      {phaseLine && <div style={{ fontWeight: 600 }}>{phaseLine}</div>}
+      {hasText(offer.invoice_warehouse) && (
+        <div data-testid="invoice-warehouse">Склад: {offer.invoice_warehouse}</div>
+      )}
+      {quiet && <div style={{ color: "#667085", fontSize: "0.9rem" }}>{quiet}</div>}
+      {hint && <div style={{ color: "#475467" }}>{hint}</div>}
+      <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+        {status === "в архиве" && (
+          <Button
+            variant="primary"
+            disabled={busy || Boolean(exportBlock)}
+            title={exportBlock ?? undefined}
+            style={exportBlock ? DISABLED_ACTION_STYLE : undefined}
+            onClick={() => {
+              if (busy || exportBlock) {
+                return;
+              }
+              onSend();
+            }}
+          >
+            Отправить в 1С
+          </Button>
+        )}
+        {status === "на согласовании" && offer.correction_pending && hasNumber && (
+          <Button
+            variant={canProduce ? "secondary" : "primary"}
+            disabled={busy}
+            onClick={onCorrect}
+          >
+            Отправить исправление
+          </Button>
+        )}
+        {status === "на согласовании" && (
+          <Button
+            variant={canProduce ? "primary" : "secondary"}
+            disabled={busy || !canProduce}
+            title={productionTitle}
+            style={canProduce ? undefined : DISABLED_ACTION_STYLE}
+            onClick={onProduce}
+          >
+            В производство
+          </Button>
+        )}
+        {status === "на согласовании" && (
+          <Button variant="secondary" disabled={busy} onClick={() => onPay(!paid)}>
+            {paid ? "Снять оплату" : "Оплачен"}
+          </Button>
+        )}
+        {status === "на согласовании" && (
+          <Button type="button" variant="secondary" disabled={busy} onClick={onOpenSpecification}>
+            Спецификация
+          </Button>
+        )}
+      </div>
+      {exportBlock && <div style={{ color: "#667085", fontSize: "0.9rem" }}>{exportBlock}</div>}
+    </div>
+  );
+}
 
 type Props = {
   open: boolean;
@@ -75,6 +271,13 @@ const resolveBridgePileItems = (offer: ArchiveOfferDetails): ArchivePileItem[] =
   return [];
 };
 
+const resolveCompositePileItems = (offer: ArchiveOfferDetails): ArchivePileItem[] => {
+  if (offer.composite_piles && offer.composite_piles.length > 0) {
+    return offer.composite_piles;
+  }
+  return [];
+};
+
 const resolveFbsItems = (offer: ArchiveOfferDetails): ArchivePileItem[] => {
   if (offer.fbs && offer.fbs.length > 0) {
     return offer.fbs;
@@ -94,6 +297,29 @@ const resolveMarchItems = (offer: ArchiveOfferDetails): ArchiveMarchItem[] => {
     unit_price: plate.unit_price,
     discounted_price: plate.discounted_price,
   }));
+};
+
+const MISSING_SUPPLY_CONTRACT = "Нет действующего договора поставки";
+
+const directoryChoiceClient = (
+  offer: ArchiveOfferDetails,
+  items: DirectoryClient[] | undefined,
+): DirectoryClient => {
+  const counterpartyId = offer.counterparty_id ?? 0;
+  const found = items?.find((item) => item.id === counterpartyId);
+  if (found) {
+    return found;
+  }
+  return {
+    id: counterpartyId,
+    name: offer.customer_name || "",
+    inn: offer.customer_inn ?? null,
+    kpp: offer.customer_kpp ?? null,
+    code: "",
+    contract: null,
+    linkable: null,
+    candidates: [],
+  };
 };
 
 const formatLinePrice = (discountedPrice: number | null, unitPrice: number | null): string => {
@@ -117,6 +343,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
   const [logisticsDraft, setLogisticsDraft] = useState("");
   const [pileLogisticsDraft, setPileLogisticsDraft] = useState("");
   const [pileOverrideDrafts, setPileOverrideDrafts] = useState<Record<string, string>>({});
+  const [longTariffDrafts, setLongTariffDrafts] = useState<Record<string, string>>({});
   const [discountError, setDiscountError] = useState<string | null>(null);
   const [targetSumError, setTargetSumError] = useState<string | null>(null);
   const [logisticsError, setLogisticsError] = useState<string | null>(null);
@@ -124,14 +351,80 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
   const [pendingDiscountPercent, setPendingDiscountPercent] = useState<number | null>(null);
   const [resumePending, setResumePending] = useState(false);
   const [resumeError, setResumeError] = useState<string | null>(null);
+  const [bindSelected, setBindSelected] = useState<CounterpartyShort | null>(null);
+  const [bindName, setBindName] = useState("");
+  const [bindCode1c, setBindCode1c] = useState("");
+  const [bindInn, setBindInn] = useState("");
+  const [bindKpp, setBindKpp] = useState("");
+  const [recordedContract, setRecordedContract] = useState<{
+    kpId: number;
+    counterpartyId: number;
+  } | null>(null);
+  const [contractError, setContractError] = useState<string | null>(null);
+  const [contractChoiceOpen, setContractChoiceOpen] = useState(false);
+  const [assembleOpen, setAssembleOpen] = useState(false);
 
   const discountMutation = useUpdateDiscountMutation();
   const logisticsMutation = useUpdateLogisticsCostMutation();
+  const bindMutation = useBindCounterpartyMutation();
+  const createBindMutation = useCreateAndBindCounterpartyMutation();
+  const ensureContract = useEnsureDirectoryContractMutation();
+  const offerForDirectory = query.data;
+  const directoryNeedle = contractChoiceOpen
+    ? offerForDirectory?.customer_inn?.trim() || offerForDirectory?.customer_name?.trim() || ""
+    : "";
+  const directoryQuery = useDirectoryQuery(directoryNeedle);
+  const exportInvoiceMutation = useExportInvoiceMutation();
+  const correctionMutation = useExportInvoiceCorrectionMutation();
+  const paymentMutation = useSetArchivePaymentMutation();
   const schemaMutation = useArchiveDocumentMutation("schema");
+  const [specOpen, setSpecOpen] = useState(false);
+  const [specError, setSpecError] = useState<string | null>(null);
+  const specQuery = useSpecificationQuery(specOpen && kpId !== null ? kpId : null);
+  const saveSpec = useSaveSpecificationMutation();
+  const downloadSpec = useDownloadSpecificationMutation();
+  const saveSpecificationChoice = async (
+    targetKpId: number,
+    choice: SpecificationChoicePayload,
+    downloadFormat: "xlsx" | "pdf" | null,
+  ) => {
+    setSpecError(null);
+    try {
+      await saveSpec.mutateAsync({ kpId: targetKpId, choice });
+      if (downloadFormat) {
+        await downloadSpec.mutateAsync({ kpId: targetKpId, format: downloadFormat });
+      }
+    } catch (error) {
+      setSpecError(getErrorMessage(error));
+    }
+  };
   const financePending = discountMutation.isPending || logisticsMutation.isPending;
   const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [warehousePick, setWarehousePick] = useState<null | "create" | "correction">(null);
 
   const offer = query.data;
+  const contractRecorded =
+    offer != null &&
+    recordedContract?.kpId === offer.kp_id &&
+    recordedContract.counterpartyId === offer.counterparty_id;
+  const phaseOffer =
+    offer &&
+    contractRecorded &&
+    offer.invoice_export_block?.trim() === MISSING_SUPPLY_CONTRACT
+      ? { ...offer, invoice_export_block: null }
+      : offer;
+  useEffect(() => {
+    setBindSelected(null);
+    setBindName(offer?.customer_name ?? "");
+    setBindCode1c("");
+    setBindInn("");
+    setBindKpp("");
+    setSpecOpen(false);
+    setSpecError(null);
+    setContractChoiceOpen(false);
+    setAssembleOpen(false);
+    setContractError(null);
+  }, [offer?.kp_id, offer?.counterparty_id]);
   const holdQuery = usePromiseHoldQuery(
     open && offer?.status === "в архиве" ? offer.kp_id : null,
   );
@@ -140,8 +433,18 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
   const isStepOffer = offer?.product_type === "steps";
   const isMarchOffer = offer?.product_type === "marches";
   const isBridgePileOffer = offer?.product_type === "bridge_piles";
+  const isCompositePileOffer = offer?.product_type === "composite_piles";
   const isFbsOffer = offer?.product_type === "fbs";
-  const isSimpleProductOffer = isPileOffer || isStepOffer || isMarchOffer || isBridgePileOffer || isFbsOffer;
+  const isSimpleProductOffer =
+    isPileOffer ||
+    isStepOffer ||
+    isMarchOffer ||
+    isBridgePileOffer ||
+    isCompositePileOffer ||
+    isFbsOffer;
+  const canEditInConstructor = offer?.status != null && CONSTRUCTOR_STATUSES.has(offer.status);
+  const phaseBusy =
+    exportInvoiceMutation.isPending || correctionMutation.isPending || paymentMutation.isPending;
   const showReadiness =
     !isSimpleProductOffer && (offer?.status === "в работе" || offer?.status === "На СГП");
   const canShowDeliverySchedule =
@@ -175,6 +478,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
   const stepItems = offer && isStepOffer ? resolveStepItems(offer) : [];
   const marchItems = offer && isMarchOffer ? resolveMarchItems(offer) : [];
   const bridgePileItems = offer && isBridgePileOffer ? resolveBridgePileItems(offer) : [];
+  const compositePileItems = offer && isCompositePileOffer ? resolveCompositePileItems(offer) : [];
   const fbsItems = offer && isFbsOffer ? resolveFbsItems(offer) : [];
   const allProductItems = offer
     ? isPileOffer
@@ -185,9 +489,11 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
           ? marchItems
           : isBridgePileOffer
             ? bridgePileItems
-            : isFbsOffer
-              ? fbsItems
-              : offer.plates
+            : isCompositePileOffer
+              ? compositePileItems
+              : isFbsOffer
+                ? fbsItems
+                : offer.plates
     : [];
   const baseProducts = baseProductsTotal(allProductItems as unknown as Array<Record<string, unknown>>);
   const deliveryTotal = offer?.delivery_service_total_rub ?? 0;
@@ -207,9 +513,11 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
         ? marchItems.length
         : isBridgePileOffer
           ? bridgePileItems.length
-          : isFbsOffer
-            ? fbsItems.length
-          : (offer?.plates.length ?? 0);
+          : isCompositePileOffer
+            ? compositePileItems.length
+            : isFbsOffer
+              ? fbsItems.length
+              : (offer?.plates.length ?? 0);
   const itemsToShow = offer
     ? showAllPlates
       ? isPileOffer
@@ -220,9 +528,11 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
             ? marchItems
             : isBridgePileOffer
               ? bridgePileItems
-              : isFbsOffer
-                ? fbsItems
-                : offer.plates
+              : isCompositePileOffer
+                ? compositePileItems
+                : isFbsOffer
+                  ? fbsItems
+                  : offer.plates
       : isPileOffer
         ? pileItems.slice(0, PLATES_PREVIEW)
         : isStepOffer
@@ -231,9 +541,11 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
             ? marchItems.slice(0, PLATES_PREVIEW)
             : isBridgePileOffer
               ? bridgePileItems.slice(0, PLATES_PREVIEW)
-              : isFbsOffer
-                ? fbsItems.slice(0, PLATES_PREVIEW)
-                : offer.plates.slice(0, PLATES_PREVIEW)
+              : isCompositePileOffer
+                ? compositePileItems.slice(0, PLATES_PREVIEW)
+                : isFbsOffer
+                  ? fbsItems.slice(0, PLATES_PREVIEW)
+                  : offer.plates.slice(0, PLATES_PREVIEW)
     : [];
 
   useEffect(() => {
@@ -243,17 +555,34 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
       setLogisticsDraft(String(offer.logistics_cost ?? 0).replace(".", ","));
       setPileLogisticsDraft(String(offer.pile_logistics_cost ?? 0).replace(".", ","));
       const nextOverrides: Record<string, string> = {};
-      for (const mark of offer.pile_trip_pending_marks ?? []) {
+      for (const mark of pileQuestionMarks(offer)) {
         const saved = offer.pile_trip_overrides?.[mark];
         nextOverrides[mark] = saved === undefined ? "" : String(saved);
       }
       setPileOverrideDrafts(nextOverrides);
+      const nextTariffs: Record<string, string> = {};
+      if (offer.long_pile_delivery_enabled) {
+        for (const row of offer.long_pile_lengths ?? []) {
+          const cost = row.trip_cost;
+          nextTariffs[String(row.length_key)] =
+            cost === null || cost === undefined ? "" : String(cost).replace(".", ",");
+        }
+      }
+      setLongTariffDrafts(nextTariffs);
       setDiscountError(null);
       setTargetSumError(null);
       setLogisticsError(null);
       setResumeError(null);
     }
-  }, [offer?.kp_id, offer?.finance.discount_percent, offer?.logistics_cost, offer?.pile_logistics_cost, offer?.delivery_service_total_rub, savedTargetSum]);
+  }, [
+    offer,
+    offer?.kp_id,
+    offer?.finance.discount_percent,
+    offer?.logistics_cost,
+    offer?.pile_logistics_cost,
+    offer?.delivery_service_total_rub,
+    savedTargetSum,
+  ]);
 
   const restoreDiscountDrafts = () => {
     if (!offer) {
@@ -394,7 +723,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
       pileLogisticsCost = pileParsed;
     }
     const overrides: Record<string, number> = { ...(offer.pile_trip_overrides ?? {}) };
-    for (const mark of offer.pile_trip_pending_marks ?? []) {
+    for (const mark of pileQuestionMarks(offer)) {
       const n = parseNumberField(pileOverrideDrafts[mark] ?? "");
       if (n === null || n < 0 || !Number.isInteger(n)) {
         setLogisticsError("Число машин должно быть целым числом не меньше 0.");
@@ -402,17 +731,28 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
       }
       overrides[mark] = n;
     }
+    let longPileDelivery: Record<string, { trip_cost: number }> | undefined;
+    if (offer.long_pile_delivery_enabled) {
+      const collected = collectLongPileTariffs(offer.long_pile_lengths ?? [], longTariffDrafts);
+      if (!collected.ok) {
+        setLogisticsError(collected.error);
+        return;
+      }
+      longPileDelivery = collected.tariffs;
+    }
     setLogisticsError(null);
     await logisticsMutation.mutateAsync({
       kpId: offer.kp_id,
       logisticsCost: hasPlateItems ? parsed : offer.logistics_cost ?? 0,
       pileLogisticsCost,
       pileTripOverrides: Object.keys(overrides).length > 0 ? overrides : undefined,
+      longPileDelivery,
     });
     setLogisticsDraft(String(parsed).replace(".", ","));
   };
 
   const clientTrips = offer ? cargoDeliveryTripsCount(Math.max(0, offer.total_cargo_weight_kg ?? 0)) : 0;
+  const tripCountHint = clientTrips > 0 ? ` (${tripsRussianLabel(clientTrips)})` : "";
   const hasPileItems = (offer?.piles?.length ?? 0) > 0 || (offer?.bridge_piles?.length ?? 0) > 0;
   const hasPlateItems = (offer?.plates?.length ?? 0) > 0;
   const hasFbsLmItems =
@@ -422,11 +762,21 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
     offer?.fbs_lm_delivery_ready !== false &&
     hasFbsLmItems;
   const fbsLmPendingMarks = offer?.fbs_lm_delivery_enabled ? (offer.fbs_lm_pending_marks ?? []) : [];
+  const canBindExisting = Boolean(bindSelected);
+  const canCreate =
+    !bindSelected && bindName.trim().length > 0 && bindCode1c.trim().length > 0;
+  const bindPending = bindMutation.isPending || createBindMutation.isPending;
 
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={() => {
+        if (warehousePick !== null) {
+          setWarehousePick(null);
+          return;
+        }
+        onClose();
+      }}
       title={
         offer ? (
           <span style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
@@ -492,9 +842,168 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
               <div>
                 <div style={{ color: "#667085", fontSize: "0.85rem" }}>Клиент</div>
                 <div style={{ fontWeight: 600 }}>{offer.customer_name || "—"}</div>
+                {offer.mark_changes && offer.mark_changes.length > 0 ? (
+                  <ul data-testid="mark-changes" style={{ margin: "0.35rem 0 0", paddingLeft: "1.1rem" }}>
+                    {offer.mark_changes.map((change) => (
+                      <li key={`${change.changed_at}-${change.mark_old}-${change.mark_new}`}>
+                        марка {change.mark_old} заменена на {change.mark_new}, {change.changed_at}
+                        {change.changed_by ? `, ${change.changed_by}` : ""}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {phaseOffer?.counterparty_id != null &&
+                  phaseOffer.invoice_export_block?.trim() === MISSING_SUPPLY_CONTRACT && (
+                    <div style={{ marginTop: "0.35rem", display: "grid", gap: "0.5rem" }}>
+                      {!contractChoiceOpen && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          onClick={() => {
+                            setContractError(null);
+                            setContractChoiceOpen(true);
+                          }}
+                        >
+                          в реестре договора нет
+                        </Button>
+                      )}
+                      {contractChoiceOpen && (
+                        <DirectoryContractActions
+                          client={directoryChoiceClient(offer, directoryQuery.data?.items)}
+                          pending={ensureContract.isPending}
+                          error={contractError}
+                          onLink={(body) => {
+                            const counterpartyId = offer.counterparty_id;
+                            if (counterpartyId == null) {
+                              return;
+                            }
+                            setContractError(null);
+                            void ensureContract
+                              .mutateAsync({
+                                counterpartyId,
+                                ...(body.number ? { number: body.number } : {}),
+                                ...(body.contract_id != null ? { contractId: body.contract_id } : {}),
+                              })
+                              .then(() =>
+                                setRecordedContract({ kpId: offer.kp_id, counterpartyId }),
+                              )
+                              .catch((error: unknown) => setContractError(getErrorMessage(error)));
+                          }}
+                          onAssemble={() => setAssembleOpen(true)}
+                        />
+                      )}
+                      {assembleOpen && offer.counterparty_id != null && (
+                        <ContractCardDrawer
+                          key={offer.counterparty_id}
+                          draft={{
+                            counterpartyId: offer.counterparty_id,
+                            name: offer.customer_name || "",
+                            inn: offer.customer_inn ?? null,
+                          }}
+                          onCloseDraft={() => setAssembleOpen(false)}
+                        />
+                      )}
+                    </div>
+                  )}
+                {offer.counterparty_id == null && (
+                  <span
+                    data-testid="no-1c-badge"
+                    style={{
+                      display: "inline-block",
+                      marginTop: "0.35rem",
+                      fontSize: "0.75rem",
+                      fontWeight: 600,
+                      padding: "0.15rem 0.5rem",
+                      borderRadius: 999,
+                      background: "#fff6ed",
+                      color: "#b54708",
+                    }}
+                  >
+                    нет 1С
+                  </span>
+                )}
                 {(offer.customer_inn || offer.customer_kpp) && (
                   <div style={{ color: "#475467", fontSize: "0.9rem", marginTop: "0.2rem" }}>
                     ИНН {offer.customer_inn || "—"} / КПП {offer.customer_kpp || "—"}
+                  </div>
+                )}
+                {offer.status === "в архиве" && offer.counterparty_id == null && (
+                  <div style={{ display: "grid", gap: "0.5rem", marginTop: "0.75rem", minWidth: 240 }}>
+                    <FieldWrapper label="Занести контрагента">
+                      <CounterpartyAutocomplete
+                        selected={bindSelected}
+                        initialName={offer.customer_name ?? ""}
+                        onSelect={setBindSelected}
+                        onTextChange={setBindName}
+                        placeholder="Найдите клиента из 1С"
+                      />
+                    </FieldWrapper>
+                    {bindSelected ? (
+                      <div style={{ color: "#475467", fontSize: "0.9rem" }}>
+                        {formatCounterpartyRequisites(bindSelected)}
+                      </div>
+                    ) : (
+                      <>
+                        <FieldWrapper label="Код 1С">
+                          <Input
+                            value={bindCode1c}
+                            onChange={(event) => setBindCode1c(event.target.value)}
+                            placeholder="Код из карточки 1С"
+                            data-testid="bind-counterparty-code-1c"
+                          />
+                        </FieldWrapper>
+                        <FieldWrapper label="ИНН">
+                          <Input
+                            value={bindInn}
+                            onChange={(event) => setBindInn(event.target.value)}
+                            placeholder="Необязательно"
+                            data-testid="bind-counterparty-inn"
+                          />
+                        </FieldWrapper>
+                        <FieldWrapper label="КПП">
+                          <Input
+                            value={bindKpp}
+                            onChange={(event) => setBindKpp(event.target.value)}
+                            placeholder="Необязательно"
+                            data-testid="bind-counterparty-kpp"
+                          />
+                        </FieldWrapper>
+                      </>
+                    )}
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={(!canBindExisting && !canCreate) || bindPending}
+                      data-testid="bind-counterparty-submit"
+                      onClick={() => {
+                        if (bindSelected) {
+                          void bindMutation.mutateAsync({
+                            kpId: offer.kp_id,
+                            counterpartyId: bindSelected.id,
+                          });
+                          return;
+                        }
+                        const name = bindName.trim();
+                        const code = bindCode1c.trim();
+                        if (!name || !code) {
+                          return;
+                        }
+                        void createBindMutation.mutateAsync({
+                          kpId: offer.kp_id,
+                          name,
+                          code_1c: code,
+                          inn: bindInn.trim() || null,
+                          kpp: bindKpp.trim() || null,
+                        });
+                      }}
+                    >
+                      {bindPending ? "Привязываем…" : "Занести контрагента"}
+                    </Button>
+                    {(bindMutation.isError || createBindMutation.isError) && (
+                      <Alert tone="error">
+                        {getErrorMessage(bindMutation.error ?? createBindMutation.error)}
+                      </Alert>
+                    )}
                   </div>
                 )}
               </div>
@@ -519,7 +1028,89 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                 </div>
               )}
             </div>
+            <OrderPhaseHeader
+              offer={phaseOffer ?? offer}
+              simpleProduct={isSimpleProductOffer}
+              busy={phaseBusy}
+              onSend={() => setWarehousePick("create")}
+              onCorrect={() => {
+                if (hasText(offer.invoice_warehouse)) {
+                  void correctionMutation.mutateAsync({ kpId: offer.kp_id });
+                  return;
+                }
+                setWarehousePick("correction");
+              }}
+              onPay={(paid) => {
+                void paymentMutation.mutateAsync({ kpId: offer.kp_id, paid });
+              }}
+              onProduce={() => setMoveOpen(true)}
+              onOpenSpecification={() => {
+                setSpecError(null);
+                setSpecOpen((open) => !open);
+              }}
+            />
+            {specOpen && offer.status === "на согласовании" && specQuery.isPending && <Spinner />}
+            {specOpen && offer.status === "на согласовании" && specQuery.isError && (
+              <Alert tone="error">{getErrorMessage(specQuery.error)}</Alert>
+            )}
+            {specOpen && offer.status === "на согласовании" && specQuery.data && (
+              <SpecificationPanel
+                key={specificationPanelKey(specQuery.data)}
+                view={specQuery.data}
+                busy={saveSpec.isPending || downloadSpec.isPending}
+                error={specError}
+                onSave={(choice) => saveSpecificationChoice(offer.kp_id, choice, null)}
+                onDownload={(choice) => saveSpecificationChoice(offer.kp_id, choice, "xlsx")}
+                onDownloadPdf={(choice) => saveSpecificationChoice(offer.kp_id, choice, "pdf")}
+              />
+            )}
+            <Modal
+              open={warehousePick !== null}
+              onClose={() => setWarehousePick(null)}
+              title="Склад"
+            >
+              <div style={{ display: "grid", gap: "0.5rem" }}>
+                {INVOICE_WAREHOUSES.map((name) => (
+                  <Button
+                    key={name}
+                    type="button"
+                    variant="secondary"
+                    fullWidth
+                    disabled={phaseBusy}
+                    onClick={() => {
+                      const mode = warehousePick;
+                      const kpId = offer.kp_id;
+                      setWarehousePick(null);
+                      if (mode === "create") {
+                        void exportInvoiceMutation.mutateAsync({ kpId, warehouse: name });
+                        return;
+                      }
+                      if (mode === "correction") {
+                        void correctionMutation.mutateAsync({ kpId, warehouse: name });
+                      }
+                    }}
+                  >
+                    {name}
+                  </Button>
+                ))}
+                <Button type="button" variant="ghost" fullWidth onClick={() => setWarehousePick(null)}>
+                  Отмена
+                </Button>
+              </div>
+            </Modal>
           </section>
+
+          {(exportInvoiceMutation.isError ||
+            correctionMutation.isError ||
+            paymentMutation.isError) && (
+            <Alert tone="error">
+              {getErrorMessage(
+                exportInvoiceMutation.error ??
+                  correctionMutation.error ??
+                  paymentMutation.error,
+              )}
+            </Alert>
+          )}
 
           {showReadiness && offer.readiness && (
             <KpReadinessBlock kpId={offer.kp_id} readiness={offer.readiness} />
@@ -545,7 +1136,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
               }}
             >
               <h3 style={{ margin: 0, fontSize: "1rem" }}>Итоги</h3>
-              {offer.status === "в архиве" && (
+              {canEditInConstructor && (
                 <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
                   <Button
                     variant="primary"
@@ -568,7 +1159,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                 </div>
               )}
             </div>
-            {offer.status === "в архиве" ? (
+            {canEditInConstructor ? (
               <div
                 style={{
                   display: "grid",
@@ -615,7 +1206,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                   >
                     <span style={{ color: "#475467", fontWeight: 500 }}>
                       Услуга по доставке грузов
-                      {clientTrips > 0 ? ` (${tripsRussianLabel(clientTrips)})` : ""}
+                      {tripCountHint}
                     </span>
                     <strong style={{ fontVariantNumeric: "tabular-nums" }}>
                       {formatMoney(offer.delivery_service_total_rub)}
@@ -726,7 +1317,28 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                   <FinanceCard label="Рейсов ФБС/ЛС/ЛМ" value={String(offer.fbs_lm_trips ?? 0)} />
                 )}
                 {fbsLmPendingMarks.length > 0 && <FbsLmPendingMarks marks={fbsLmPendingMarks} />}
-                {(offer.pile_trip_pending_marks ?? []).map((mark) => (
+                {offer.long_pile_delivery_enabled &&
+                  (offer.long_pile_lengths ?? []).map((row) => {
+                    const meters = formatLongPileMeters(row.length_key);
+                    const key = String(row.length_key);
+                    const lengthPending = (row.pending_marks ?? []).length > 0;
+                    return (
+                      <div key={key} style={{ display: "grid", gap: "0.35rem" }}>
+                        <FieldWrapper label={`Тариф рейса ${meters}`} error={null}>
+                          <Input
+                            value={longTariffDrafts[key] ?? ""}
+                            onChange={(event) =>
+                              setLongTariffDrafts((prev) => ({ ...prev, [key]: event.target.value }))
+                            }
+                            inputMode="decimal"
+                            placeholder="Стоимость рейса"
+                          />
+                        </FieldWrapper>
+                        {!lengthPending && <div>Рейсов {meters}: {row.trips}</div>}
+                      </div>
+                    );
+                  })}
+                {pileQuestionMarks(offer).map((mark) => (
                   <FieldWrapper
                     key={mark}
                     label={`Для ${mark} нет нормы загрузки в справочнике. Сколько машин нужно?`}
@@ -757,7 +1369,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                 >
                   <span style={{ color: "#475467", fontWeight: 500 }}>
                     Услуга по доставке грузов
-                    {clientTrips > 0 ? ` (${tripsRussianLabel(clientTrips)})` : ""}
+                    {tripCountHint}
                   </span>
                   <strong style={{ fontVariantNumeric: "tabular-nums" }}>{formatMoney(offer.delivery_service_total_rub)}</strong>
                 </div>
@@ -914,6 +1526,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                       <th style={{ padding: "0.5rem 0.75rem" }}>№</th>
                       <th style={{ padding: "0.5rem 0.75rem" }}>Марка</th>
                       <th style={{ padding: "0.5rem 0.75rem" }}>Класс</th>
+                      <th style={{ padding: "0.5rem 0.75rem" }}>F / W</th>
                       <th style={{ padding: "0.5rem 0.75rem" }}>Кол-во</th>
                       <th style={{ padding: "0.5rem 0.75rem" }}>Цена</th>
                     </tr>
@@ -924,6 +1537,9 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                         <td style={{ padding: "0.5rem 0.75rem" }}>{march.position_number ?? index + 1}</td>
                         <td style={{ padding: "0.5rem 0.75rem" }}>{march.mark || "—"}</td>
                         <td style={{ padding: "0.5rem 0.75rem" }}>{march.concrete_grade || "—"}</td>
+                        <td style={{ padding: "0.5rem 0.75rem" }}>
+                          {formatFrostPair(march.frost_resistance, march.waterproofness)}
+                        </td>
                         <td style={{ padding: "0.5rem 0.75rem" }}>{march.qty} шт</td>
                         <td style={{ padding: "0.5rem 0.75rem" }}>
                           {formatLinePrice(march.discounted_price, march.unit_price)}
@@ -933,7 +1549,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                   </tbody>
                 </table>
               </div>
-            ) : isPileOffer || isBridgePileOffer || isFbsOffer ? (
+            ) : isPileOffer || isBridgePileOffer || isCompositePileOffer || isFbsOffer ? (
               <div style={{ overflowX: "auto" }}>
                 <table style={{ borderCollapse: "collapse", width: "100%", fontSize: "0.95rem" }}>
                   <thead>
@@ -941,6 +1557,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                       <th style={{ padding: "0.5rem 0.75rem" }}>№</th>
                       <th style={{ padding: "0.5rem 0.75rem" }}>Марка</th>
                       <th style={{ padding: "0.5rem 0.75rem" }}>Класс</th>
+                      <th style={{ padding: "0.5rem 0.75rem" }}>F / W</th>
                       <th style={{ padding: "0.5rem 0.75rem" }}>Кол-во</th>
                       <th style={{ padding: "0.5rem 0.75rem" }}>Цена</th>
                     </tr>
@@ -951,6 +1568,9 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                         <td style={{ padding: "0.5rem 0.75rem" }}>{pile.position_number ?? index + 1}</td>
                         <td style={{ padding: "0.5rem 0.75rem" }}>{pile.mark || "—"}</td>
                         <td style={{ padding: "0.5rem 0.75rem" }}>{pile.concrete_grade || "—"}</td>
+                        <td style={{ padding: "0.5rem 0.75rem" }}>
+                          {formatFrostPair(pile.frost_resistance, pile.waterproofness)}
+                        </td>
                         <td style={{ padding: "0.5rem 0.75rem" }}>{pile.qty} шт</td>
                         <td style={{ padding: "0.5rem 0.75rem" }}>
                           {formatLinePrice(pile.discounted_price, pile.unit_price)}
@@ -967,6 +1587,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                     <tr style={{ textAlign: "left", color: "#475467", background: "#f2f4f7" }}>
                       <th style={{ padding: "0.5rem 0.75rem" }}>№</th>
                       <th style={{ padding: "0.5rem 0.75rem" }}>Наименование</th>
+                      <th style={{ padding: "0.5rem 0.75rem" }}>F / W</th>
                       <th style={{ padding: "0.5rem 0.75rem" }}>Кол-во</th>
                       <th style={{ padding: "0.5rem 0.75rem" }}>Цена</th>
                     </tr>
@@ -976,6 +1597,9 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                       <tr key={`${plate.plate_name}-${index}`} style={{ borderTop: "1px solid #e4e7ec" }}>
                         <td style={{ padding: "0.5rem 0.75rem" }}>{plate.position_number ?? index + 1}</td>
                         <td style={{ padding: "0.5rem 0.75rem" }}>{plate.plate_name || "—"}</td>
+                        <td style={{ padding: "0.5rem 0.75rem" }}>
+                          {formatFrostPair(plate.frost_resistance, plate.waterproofness)}
+                        </td>
                         <td style={{ padding: "0.5rem 0.75rem" }}>{plate.qty} шт</td>
                         <td style={{ padding: "0.5rem 0.75rem" }}>
                           {formatLinePrice(plate.discounted_price, plate.unit_price)}
@@ -988,7 +1612,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
             )}
           </section>
 
-          <section style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+          <section aria-label="Документы" style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
             <Button onClick={() => downloadFile(archiveApi.buildDocumentUrl(offer.kp_id, "pdf"))}>📄 PDF</Button>
             <Button onClick={() => downloadFile(archiveApi.buildDocumentUrl(offer.kp_id, "xlsx"))}>📊 XLSX</Button>
             <Button
@@ -1004,6 +1628,20 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
             >
               XLSX (доставка в цене)
             </Button>
+            {offer.specification_saved && (
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={downloadSpec.isPending}
+                onClick={() => {
+                  void downloadSpec.mutateAsync({ kpId: offer.kp_id, format: "xlsx" }).catch((error: unknown) => {
+                    setSpecError(getErrorMessage(error));
+                  });
+                }}
+              >
+                Скачать спецификацию
+              </Button>
+            )}
             {!isSimpleProductOffer && (
               <Button
                 variant="secondary"
@@ -1013,34 +1651,24 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                 {schemaMutation.isPending ? "Формируем…" : "📐 Схема"}
               </Button>
             )}
-            {canShowDeliverySchedule && (
-              <Button
-                variant="secondary"
-                title={
-                  canEditDeliverySchedule
-                    ? "Редактирование графика поставки"
-                    : "Просмотр графика поставки"
-                }
-                onClick={() => setScheduleOpen(true)}
-              >
-                График поставки
-              </Button>
-            )}
-            {offer.status === "в архиве" && (
-              isSimpleProductOffer ? (
-                <Button variant="secondary" disabled title="скоро">
-                  🏭 В производство
-                </Button>
-              ) : (
-                <Button variant="secondary" onClick={() => setMoveOpen(true)}>
-                  🏭 В производство
-                </Button>
-              )
-            )}
-            <Button variant="danger" onClick={() => setDeleteOpen(true)}>
-              Удалить КП
-            </Button>
           </section>
+          {specError && !specOpen && <Alert tone="error">{specError}</Alert>}
+          {canShowDeliverySchedule && (
+            <Button
+              variant="secondary"
+              title={
+                canEditDeliverySchedule
+                  ? "Редактирование графика поставки"
+                  : "Просмотр графика поставки"
+              }
+              onClick={() => setScheduleOpen(true)}
+            >
+              График поставки
+            </Button>
+          )}
+          <Button variant="danger" onClick={() => setDeleteOpen(true)}>
+            Удалить КП
+          </Button>
 
           {schemaMutation.isError && (
             <Alert tone="error">{getErrorMessage(schemaMutation.error)}</Alert>
@@ -1115,6 +1743,14 @@ const FinanceCard = ({ label, value, accent }: { label: string; value: string; a
     <div style={{ fontWeight: 700, color: accent ? "#1d4ed8" : "#101828", marginTop: "0.25rem" }}>{value}</div>
   </div>
 );
+
+function pileQuestionMarks(offer: ArchiveOfferDetails): string[] {
+  const marks = [...(offer.pile_trip_pending_marks ?? [])];
+  if (offer.long_pile_delivery_enabled) {
+    marks.push(...(offer.long_pile_pending_marks ?? []));
+  }
+  return uniqueMarks(marks);
+}
 
 const parseNumberField = (raw: string): number | null => {
   const normalized = raw.trim().replace(/\s+/g, "").replace(",", ".");

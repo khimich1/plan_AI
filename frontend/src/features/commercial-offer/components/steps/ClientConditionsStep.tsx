@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { clientConditionsSchema } from "@/features/commercial-offer/schemas/commercialOffer";
+import type { z } from "zod";
 import type { ConditionsMode, Manager } from "@/features/commercial-offer/types/commercialOffer";
 import type { CounterpartyShort } from "@/features/commercial-offer/api/counterpartiesApi";
 import {
@@ -37,7 +38,7 @@ type ClientConditionsStepProps = {
   onSubmit: (payload: {
     managerId: number;
     clientName: string;
-    counterpartyId: number;
+    counterpartyId: number | null;
     counterpartyCode1c: string;
     counterpartyInn: string | null;
     counterpartyKpp: string | null;
@@ -47,13 +48,7 @@ type ClientConditionsStepProps = {
   }) => void;
 };
 
-type ClientConditionsFormValues = {
-  clientName: string;
-  counterpartyId: number;
-  conditionsMode: ConditionsMode;
-  deliveryConditions: string;
-  paymentConditions: string;
-};
+type ClientConditionsFormValues = z.infer<typeof clientConditionsSchema>;
 
 const selectedFromDefaults = (values: ClientConditionsDefaultValues): CounterpartyShort | null => {
   if (values.counterpartyId == null || values.counterpartyId < 1) {
@@ -87,21 +82,25 @@ export const ClientConditionsStep = ({
   const hasDefaultManager = profileManagerInList;
   const [showManagerOverride, setShowManagerOverride] = useState(!hasDefaultManager);
   const [selected, setSelected] = useState<CounterpartyShort | null>(() => selectedFromDefaults(defaultValues));
+  const [cardInn, setCardInn] = useState<string | null>(() =>
+    defaultValues.counterpartyId == null ? defaultValues.counterpartyInn?.trim() || null : null,
+  );
 
   const form = useForm<ClientConditionsFormValues>({
     resolver: zodResolver(clientConditionsSchema),
     defaultValues: {
       ...defaultValues,
-      counterpartyId: defaultValues.counterpartyId ?? 0,
+      counterpartyId: defaultValues.counterpartyId ?? null,
     },
   });
 
   useEffect(() => {
     form.reset({
       ...defaultValues,
-      counterpartyId: defaultValues.counterpartyId ?? 0,
+      counterpartyId: defaultValues.counterpartyId ?? null,
     });
     setSelected(selectedFromDefaults(defaultValues));
+    setCardInn(defaultValues.counterpartyId == null ? defaultValues.counterpartyInn?.trim() || null : null);
   }, [defaultValues, form]);
 
   useEffect(() => {
@@ -112,26 +111,30 @@ export const ClientConditionsStep = ({
   }, [hasDefaultManager, onManagerChange, profileManagerId, selectedManagerId]);
 
   const conditionsMode = form.watch("conditionsMode");
-  const counterpartyId = form.watch("counterpartyId");
+  const clientName = form.watch("clientName");
   const effectiveManagerId = selectedManagerId ?? (hasDefaultManager ? profileManagerId : null);
   const selectedManager = managers.find((manager) => manager.id === effectiveManagerId) ?? null;
-  const canSubmit = Boolean(effectiveManagerId) && counterpartyId > 0 && !isPending;
+  const canSubmit = Boolean(effectiveManagerId) && clientName.trim().length > 0 && !isPending;
 
   const handleSelect = (item: CounterpartyShort | null) => {
     setSelected(item);
-    form.setValue("counterpartyId", item?.id ?? 0, { shouldValidate: true, shouldDirty: true });
-    form.setValue("clientName", item?.name ?? "", { shouldValidate: true, shouldDirty: true });
+    setCardInn(null);
+    form.setValue("counterpartyId", item?.id ?? null, { shouldValidate: true, shouldDirty: true });
+    if (item) {
+      form.setValue("clientName", item.name, { shouldValidate: true, shouldDirty: true });
+    }
   };
 
   const handleSubmit = form.handleSubmit((payload) => {
-    if (!effectiveManagerId || payload.counterpartyId < 1) {
+    if (!effectiveManagerId || !payload.clientName.trim()) {
       return;
     }
     onSubmit({
       managerId: effectiveManagerId,
       ...payload,
+      counterpartyId: payload.counterpartyId && payload.counterpartyId > 0 ? payload.counterpartyId : null,
       counterpartyCode1c: selected?.code_1c ?? "",
-      counterpartyInn: selected?.inn ?? null,
+      counterpartyInn: selected?.inn ?? cardInn,
       counterpartyKpp: selected?.kpp ?? null,
     });
   });
@@ -213,11 +216,20 @@ export const ClientConditionsStep = ({
 
       <Card title="Основные данные">
         <div style={{ display: "grid", gap: "1rem" }}>
-          <FieldWrapper label="Клиент" error={form.formState.errors.counterpartyId?.message ?? form.formState.errors.clientName?.message}>
+          <FieldWrapper
+            label="Клиент"
+            hint="Без карточки 1С можно сохранить в архив; в производство — только после привязки контрагента."
+            error={form.formState.errors.clientName?.message}
+          >
             <CounterpartyAutocomplete
+              key={`${defaultValues.counterpartyId ?? "none"}:${defaultValues.clientName}`}
               selected={selected}
+              initialName={defaultValues.clientName}
               onSelect={handleSelect}
-              placeholder="Начните вводить название или ИНН"
+              onTextChange={(value) => {
+                form.setValue("clientName", value, { shouldValidate: true, shouldDirty: true });
+                setCardInn(null);
+              }}
             />
           </FieldWrapper>
           {selected ? (
@@ -231,6 +243,18 @@ export const ClientConditionsStep = ({
               }}
             >
               {formatCounterpartyRequisites(selected)} · код 1С {selected.code_1c || "—"}
+            </div>
+          ) : cardInn ? (
+            <div
+              style={{
+                border: "1px solid #e4e7ec",
+                borderRadius: 12,
+                padding: "0.75rem 0.9rem",
+                color: "#475467",
+                background: "#f8fafc",
+              }}
+            >
+              ИНН {cardInn}
             </div>
           ) : null}
         </div>

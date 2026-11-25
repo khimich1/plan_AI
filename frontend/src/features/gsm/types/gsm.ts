@@ -246,6 +246,8 @@ export type FleetOverviewRow = {
   confirmed_count: number;
   exported_count: number;
   fuel_end_last: number | null;
+  tank_volume_liters?: number | null;
+  next_first_fill_liters?: number | null;
   liters_diff: number;
   open_before: number;
   open_before_month: string | null;
@@ -338,4 +340,41 @@ export type GsmResetToAnchorsReport = {
   transactions_deleted: number;
   import_batches_deleted: number;
   anchors: GsmAnchor[];
+};
+
+export type TimesheetUnmatchedRow = {
+  full_name: string;
+  personnel_number: string | null;
+};
+
+export type TimesheetImportReport = {
+  period: string;
+  rows_total: number;
+  matched: number;
+  unmatched: TimesheetUnmatchedRow[];
+  codes_summary: Record<string, number>;
+};
+
+export type TimesheetGridCell = {
+  driver_id: number;
+  full_name: string;
+  personnel_number: string | null;
+  date: string;
+  code: string;
+};
+
+export type TimesheetBatch = {
+  id: number;
+  filename: string;
+  period_from: string;
+  period_to: string;
+  rows_total: number | null;
+  matched: number | null;
+  uploaded_at: string;
+};
+
+export type TimesheetGrid = {
+  period: string;
+  cells: TimesheetGridCell[];
+  batches: TimesheetBatch[];
 };

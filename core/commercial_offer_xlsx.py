@@ -7,6 +7,7 @@
 
 import io
 import logging
+from decimal import Decimal
 from typing import Any, List, Dict, Optional
 
 try:
@@ -26,14 +27,14 @@ try:
     from .cargo_delivery_pricing import (
         cargo_delivery_trips_count,
         delivery_service_charge_rub,
-        total_order_cargo_weight_kg,
+        document_cargo_weight_kg,
     )
     from .kp_plate_weight import resolve_kp_line_weight_kg
 except ImportError:
     from cargo_delivery_pricing import (
         cargo_delivery_trips_count,
         delivery_service_charge_rub,
-        total_order_cargo_weight_kg,
+        document_cargo_weight_kg,
     )
     from kp_plate_weight import resolve_kp_line_weight_kg
 
@@ -93,7 +94,10 @@ from core.commercial_pricing import (  # noqa: E402
     VAT_RATE,
     calculate_total_cost as _calculate_total_cost,
     format_phone,
+    uses_per_line_included_vat,
+    vat_included_from_line_sums,
     is_bridge_pile_order,
+    is_composite_pile_order,
     is_fbs_order,
     is_march_order,
     is_pile_order,
@@ -104,10 +108,6 @@ from core.commercial_pricing import (  # noqa: E402
     lookup_march_price,
     lookup_pile_price,
     lookup_step_price,
-)
-from core.embed_delivery_in_unit_price import (  # noqa: E402
-    EmbedDeliveryResult,
-    embed_delivery_in_unit_prices,
 )
 
 
@@ -121,6 +121,9 @@ def calculate_total_cost(
     pile_catalog_db_path: str | None = None,
     fbs_lm_delivery_enabled: bool = False,
     weight_catalog_db_path: str | None = None,
+    long_pile_delivery_enabled: bool = False,
+    long_pile_delivery: dict | None = None,
+    kp_id: int | None = None,
 ) -> Dict:
     return _calculate_total_cost(
         order_data,
@@ -132,6 +135,9 @@ def calculate_total_cost(
         pile_catalog_db_path=pile_catalog_db_path,
         fbs_lm_delivery_enabled=fbs_lm_delivery_enabled,
         weight_catalog_db_path=weight_catalog_db_path,
+        long_pile_delivery_enabled=long_pile_delivery_enabled,
+        long_pile_delivery=long_pile_delivery,
+        kp_id=kp_id,
     )
 
 
@@ -170,6 +176,114 @@ def _resolve_line_unit_price(item: Dict, *, order_mode: str) -> float:
     return get_plate_price(length_m, width_m, load_class)
 
 
+def _ready_amount(totals: Dict, amount_key: str, ready_key: str) -> float:
+    if not bool(totals.get(ready_key, True)):
+        return 0.0
+    return float(totals.get(amount_key) or 0.0)
+
+
+def _ready_long_pile_amounts(totals: Dict) -> dict[int, float]:
+    """Котлы длинных свай, которые обычный XLSX уже печатает строками."""
+    if not totals.get("long_pile_delivery_enabled"):
+        return {}
+    amounts: dict[int, float] = {}
+    for row in totals.get("long_pile_lengths") or []:
+        if not isinstance(row, dict) or not row.get("ready"):
+            continue
+        amount = float(row.get("amount") or 0.0)
+        if amount <= 0:
+            continue
+        amounts[int(row.get("length_key") or 0)] = amount
+    return amounts
+
+
+def _catalog_lookup(catalog_path: Optional[str]):
+    if not catalog_path:
+        return None
+    from core.pile_catalog import load_pile_catalog, resolve_catalog_for_mark
+
+    entries = load_pile_catalog(catalog_path)
+    return lambda mark: resolve_catalog_for_mark(mark, entries)
+
+
+def _line_length_key(item: Dict, lookup) -> Optional[int]:
+    if line_product_type(item) not in {"piles", "bridge_piles"}:
+        return None
+    from core.pile_catalog import parse_bridge_pile_geometry, parse_pile_mark
+    from core.pile_trip_pricing import LONG_PILE_LENGTH_M_MIN
+
+    mark = str(item.get("mark") or item.get("name") or "").strip()
+    entry = lookup(mark) if lookup is not None and mark else None
+    length_m = getattr(entry, "length_m", None) if entry is not None else None
+    if length_m is None and mark:
+        length_m, _section = parse_bridge_pile_geometry(mark)
+        if length_m is None:
+            length_m, _section = parse_pile_mark(mark)
+    if length_m is None or float(length_m) <= LONG_PILE_LENGTH_M_MIN:
+        return None
+    return int(round(float(length_m) * 10))
+
+
+def _length_keys(
+    order_data: List[Dict],
+    totals: Dict,
+    catalog_path: Optional[str],
+) -> list[Optional[int]]:
+    if not totals.get("long_pile_delivery_enabled"):
+        return [None] * len(order_data)
+    lookup = _catalog_lookup(catalog_path)
+    return [_line_length_key(item, lookup) for item in order_data]
+
+
+def _delivery_shares_for_embed(
+    order_data: List[Dict],
+    totals: Dict,
+    catalog_path: Optional[str],
+) -> list[int]:
+    from core.embed_delivery_in_unit_price import allocate_line_delivery_kopecks
+
+    return allocate_line_delivery_kopecks(
+        qty_by_index=[max(0, int(item.get("qty") or 0)) for item in order_data],
+        product_type_by_index=[line_product_type(item) for item in order_data],
+        plate_delivery_total=float(totals.get("plate_delivery_total") or 0.0),
+        pile_delivery_total=_ready_amount(totals, "pile_delivery_total", "pile_delivery_ready"),
+        fbs_delivery_total=_ready_amount(
+            totals, "fbs_lm_delivery_total", "fbs_lm_delivery_ready"
+        ),
+        long_pile_delivery_by_length=_ready_long_pile_amounts(totals),
+        length_key_by_index=_length_keys(order_data, totals, catalog_path),
+    )
+
+
+def _parity_lines_for_embed(
+    order_data: List[Dict],
+    unit_prices: List[float],
+    discount_percent: float,
+    totals: Dict,
+    catalog_path: Optional[str],
+):
+    """Цели строк — сегодняшний _line_payable. None, если доставки нет."""
+    from core.delivery_invoice_parity import delivery_invoice_lines
+    from core.invoice_export import _line_payable
+
+    shares = _delivery_shares_for_embed(order_data, totals, catalog_path)
+    if sum(shares) <= 0:
+        return None
+    prices = [Decimal(str(price)) for price in unit_prices]
+    counts = [max(0, int(item.get("qty") or 0)) for item in order_data]
+    offer = {"discount_percent": discount_percent}
+    targets = [
+        _line_payable(offer, {"price": price, "qty": count}, kopecks)
+        for price, count, kopecks in zip(prices, counts, shares)
+    ]
+    return delivery_invoice_lines(
+        prices=prices,
+        qty=counts,
+        target_payable=targets,
+        delivery_rub=[Decimal(kopecks) / Decimal(100) for kopecks in shares],
+    )
+
+
 def generate_commercial_offer_xlsx(
     order_data: List[Dict],
     offer_number: str,
@@ -190,6 +304,9 @@ def generate_commercial_offer_xlsx(
     embed_delivery_in_unit_price: bool = False,
     fbs_lm_delivery_enabled: bool = False,
     weight_catalog_db_path: Optional[str] = None,
+    long_pile_delivery_enabled: bool = False,
+    long_pile_delivery: Optional[Dict] = None,
+    suppress_company_contacts: bool = False,
 ) -> io.BytesIO:
     """
     Генерирует коммерческое предложение в формате XLSX с расчётными формулами
@@ -208,6 +325,7 @@ def generate_commercial_offer_xlsx(
         kp_db_id: номер КП из базы данных (если КП сохранен в БД)
         logistics_cost: стоимость одного рейса (без НДС по плитам; итог по формуле рейсов)
         append_batches: metadata заходов (для unified при multi-append одного типа)
+        suppress_company_contacts: не подставлять заводские контакты, если у менеджера пустая пара
     
     Returns:
         BytesIO буфер с XLSX файлом
@@ -236,12 +354,17 @@ def generate_commercial_offer_xlsx(
         date_line = f"от {offer_date}"
     
     # Формируем строку с контактами (МЕНЕДЖЕРА, а не компании!)
-    if manager_phone and manager_email:
-        contacts_line = f"Тел.: {format_phone(manager_phone)}, email: {manager_email}"
-    elif manager_phone:
-        contacts_line = f"Тел.: {format_phone(manager_phone)}"
-    elif manager_email:
-        contacts_line = f"Email: {manager_email}"
+    phone = (manager_phone or "").strip()
+    email = (manager_email or "").strip()
+    if phone and email:
+        contacts_line = f"Тел.: {format_phone(phone)}, email: {email}"
+    elif phone:
+        contacts_line = f"Тел.: {format_phone(phone)}"
+    elif email:
+        contacts_line = f"Email: {email}"
+    elif suppress_company_contacts:
+        # Контактов менеджера нет — завод не подставляем
+        contacts_line = ""
     else:
         # Fallback: контакты компании, если нет контактов менеджера
         contacts_line = f"Тел.: {COMPANY_PHONE}, Email: {COMPANY_EMAIL}"
@@ -266,6 +389,7 @@ def generate_commercial_offer_xlsx(
     unified = is_unified_commercial_document(order_data, append_batches=append_batches)
     pile_order = is_pile_order(order_data)
     bridge_pile_order = is_bridge_pile_order(order_data)
+    composite_pile_order = is_composite_pile_order(order_data)
     fbs_order = is_fbs_order(order_data)
     march_order = is_march_order(order_data)
     step_order = is_step_order(order_data)
@@ -287,7 +411,6 @@ def generate_commercial_offer_xlsx(
     else:
         order_mode = "plates"
 
-    total_weight = 0.0
     resolved_unit_prices: List[float] = []
 
     for idx, item in enumerate(order_data, start=1):
@@ -298,9 +421,6 @@ def generate_commercial_offer_xlsx(
 
         if unified:
             pt = line_product_type(item)
-            if pt == "plates":
-                _, line_kg = resolve_kp_line_weight_kg(item)
-                total_weight += line_kg
             table_data.append({
                 '№': idx,
                 'Тип': product_type_label(pt),
@@ -311,7 +431,7 @@ def generate_commercial_offer_xlsx(
             })
             continue
 
-        if pile_order or bridge_pile_order or fbs_order or march_order:
+        if pile_order or bridge_pile_order or composite_pile_order or fbs_order or march_order:
             table_data.append({
                 '№': idx,
                 'Наименование': str(item.get('mark') or item.get('name') or ''),
@@ -334,7 +454,6 @@ def generate_commercial_offer_xlsx(
 
         name = item.get('name', 'Плиты ПБ')
         _, total_item_weight = resolve_kp_line_weight_kg(item)
-        total_weight += total_item_weight
         table_data.append({
             '№': idx,
             'Наименование': name,
@@ -356,34 +475,32 @@ def generate_commercial_offer_xlsx(
         pile_catalog_db_path=pile_catalog_db_path,
         fbs_lm_delivery_enabled=fbs_lm_delivery_enabled,
         weight_catalog_db_path=weight_catalog_db_path,
+        long_pile_delivery_enabled=long_pile_delivery_enabled,
+        long_pile_delivery=long_pile_delivery,
+        kp_id=kp_db_id,
     )
-    if unified:
-        plates_kg = total_order_cargo_weight_kg(order_data, product_types={"plates"})
-        total_weight = plates_kg
+    total_weight = document_cargo_weight_kg(
+        order_data,
+        pile_catalog_db_path=pile_catalog_db_path,
+        weight_catalog_db_path=weight_catalog_db_path,
+    )
     delivery_export = kp_delivery_export_lines(
         totals, plate_trip_cost=trip_cost, pile_trip_cost=pile_trip
     )
-    embedded_result: EmbedDeliveryResult | None = None
+    parity_lines = None
     if embed_delivery_in_unit_price:
-        embedded_result = embed_delivery_in_unit_prices(
-            qty_by_index=[int(item.get("qty") or 0) for item in order_data],
-            product_type_by_index=[line_product_type(item) for item in order_data],
-            unit_price_by_index=resolved_unit_prices,
-            discount_percent=discount_percent,
-            plate_delivery_total=float(totals.get("plate_delivery_total") or 0.0),
-            pile_delivery_total=float(totals.get("pile_delivery_total") or 0.0),
+        parity_lines = _parity_lines_for_embed(
+            order_data,
+            resolved_unit_prices,
+            discount_percent,
+            totals,
+            pile_catalog_db_path,
         )
-        for i, embedded in enumerate(embedded_result.lines):
-            table_data[i]["Цена"] = embedded.unit_price
-            table_data[i]["Сумма"] = embedded.line_sum
-        delivery_export = [
-            line
-            for line in delivery_export
-            if not (
-                (line["label"] == "Доставка свай" and embedded_result.embedded_pile)
-                or (line["label"] != "Доставка свай" and embedded_result.embedded_plate)
-            )
-        ]
+        if parity_lines is not None:
+            for index, parity in enumerate(parity_lines):
+                table_data[index]["Цена"] = float(parity.invoice_unit_price)
+                table_data[index]["Сумма"] = float(parity.payable)
+        delivery_export = []
     for line in delivery_export:
         row: dict[str, Any] = {
             "№": len(table_data) + 1,
@@ -566,35 +683,25 @@ def generate_commercial_offer_xlsx(
         worksheet[f'A{vat_row}'] = "в том числе НДС (22%)"
         worksheet[f'A{vat_row}'].font = summary_font
         worksheet[f'A{vat_row}'].alignment = left_align
-        worksheet[f'{sum_letter}{vat_row}'] = (
-            f"=SUM({sum_letter}{first_data_row}:{sum_letter}{last_plate_row})*{VAT_RATE}"
-        )
+        if embed_delivery_in_unit_price:
+            if parity_lines is not None:
+                vat_source = [row.payable for row in parity_lines]
+            else:
+                vat_source = [Decimal(str(row["Сумма"])) for row in table_data]
+            vat_cell_value: float | str = float(vat_included_from_line_sums(vat_source))
+        elif uses_per_line_included_vat(kp_db_id):
+            vat_cell_value = float(totals["vat_amount"])
+        else:
+            vat_cell_value = (
+                f"=SUM({sum_letter}{first_data_row}:{sum_letter}{last_plate_row})*{VAT_RATE}"
+            )
+        worksheet[f'{sum_letter}{vat_row}'] = vat_cell_value
         worksheet[f'{sum_letter}{vat_row}'].font = summary_font
         worksheet[f'{sum_letter}{vat_row}'].number_format = '#,##0.00'
         worksheet[f'{sum_letter}{vat_row}'].alignment = right_align
 
-        embed_footnote = False
-        if embedded_result is not None and (
-            embedded_result.embedded_plate or embedded_result.embedded_pile
-        ):
-            n_trips = 0
-            x_amount = 0.0
-            if embedded_result.embedded_plate:
-                n_trips += int(totals.get("plate_trips") or 0)
-                x_amount += float(totals.get("plate_delivery_total") or 0.0)
-            if embedded_result.embedded_pile:
-                n_trips += int(totals.get("pile_trips") or 0)
-                x_amount += float(totals.get("pile_delivery_total") or 0.0)
-            footnote_row = vat_row + 1
-            worksheet[f"A{footnote_row}"] = (
-                f"В стоимость изделий включена доставка {n_trips} рейс(ов) "
-                f"на сумму {x_amount:.2f} ₽. Скидка на доставку не распространяется."
-            )
-            worksheet[f"A{footnote_row}"].font = table_font
-            embed_footnote = True
-
         # Условия
-        conditions_row = vat_row + 3 if embed_footnote else vat_row + 2
+        conditions_row = vat_row + 2
         
         # Условия поставки (строка 28 с учётом смещения)
         if delivery_conditions:
@@ -632,7 +739,7 @@ def generate_commercial_offer_xlsx(
             worksheet.column_dimensions['F'].width = 18
         else:
             worksheet.column_dimensions['B'].width = 45
-            if pile_order or bridge_pile_order or fbs_order or march_order:
+            if pile_order or bridge_pile_order or composite_pile_order or fbs_order or march_order:
                 worksheet.column_dimensions['C'].width = 14
                 worksheet.column_dimensions['D'].width = 8
                 worksheet.column_dimensions['E'].width = 15

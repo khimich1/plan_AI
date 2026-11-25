@@ -52,6 +52,8 @@ class KpRepository:
         customer_inn: str | None = None,
         customer_kpp: str | None = None,
         fbs_lm_delivery_enabled: bool = False,
+        long_pile_delivery_enabled: bool = False,
+        long_pile_delivery: dict | None = None,
     ) -> int:
         return offers_write.save_kp_to_db(
             creation_date=creation_date or datetime.now().strftime("%d.%m.%Y"),
@@ -74,6 +76,8 @@ class KpRepository:
             customer_inn=customer_inn,
             customer_kpp=customer_kpp,
             fbs_lm_delivery_enabled=fbs_lm_delivery_enabled,
+            long_pile_delivery_enabled=long_pile_delivery_enabled,
+            long_pile_delivery=long_pile_delivery,
         )
 
     def update_offer_from_order_data(
@@ -93,6 +97,11 @@ class KpRepository:
         pile_logistics_cost: float | None = None,
         pile_trip_overrides: dict | None = None,
         fbs_lm_delivery_enabled: bool | None = None,
+        long_pile_delivery_enabled: bool | None = None,
+        long_pile_delivery: dict | None = None,
+        _external_conn: sqlite3.Connection | None = None,
+        changed_by: str | None = None,
+        history_source: str = "edit",
     ) -> int:
         """Append/update existing KP by ``line_id`` (same ``kp_id``)."""
         return offers_write.update_kp_from_order_data(
@@ -111,6 +120,11 @@ class KpRepository:
             pile_logistics_cost=pile_logistics_cost,
             pile_trip_overrides=pile_trip_overrides,
             fbs_lm_delivery_enabled=fbs_lm_delivery_enabled,
+            long_pile_delivery_enabled=long_pile_delivery_enabled,
+            long_pile_delivery=long_pile_delivery,
+            _external_conn=_external_conn,
+            changed_by=changed_by,
+            history_source=history_source,
         )
 
     def list_offers_grouped(self, **list_filters) -> dict[str, list[dict]]:
@@ -135,6 +149,24 @@ class KpRepository:
 
     def get_offer(self, kp_id: int) -> dict | None:
         return self._offers.get_by_id(kp_id)
+
+    def update_offer_counterparty(
+        self,
+        kp_id: int,
+        *,
+        counterparty_id: int,
+        customer_name: str,
+        customer_inn: str | None,
+        customer_kpp: str | None,
+    ) -> bool:
+        return offers_write.update_kp_counterparty(
+            kp_id,
+            counterparty_id=counterparty_id,
+            customer_name=customer_name,
+            customer_inn=customer_inn,
+            customer_kpp=customer_kpp,
+            db_path=self.db_path,
+        )
 
     def update_offer_discount(self, kp_id: int, discount_percent: float) -> bool:
         return offers_write.update_kp_discount(kp_id, discount_percent, self.db_path)

@@ -12,6 +12,7 @@ from app.services.commercial_draft_service import CommercialDraftService
 from app.services.commercial_draft_service import _safe_ocr_temp_suffix  # noqa: F401 — tests import from this module
 from app.services.commercial_export_service import CommercialExportService
 from app.services.commercial_bridge_pile_service import CommercialBridgePileService
+from app.services.commercial_composite_pile_service import CommercialCompositePileService
 from app.services.commercial_fbs_service import CommercialFbsService
 from app.services.commercial_march_service import CommercialMarchService
 from app.services.commercial_pile_service import CommercialPileService
@@ -52,6 +53,7 @@ class CommercialWorkflowService:
         self.pile_service = CommercialPileService()
         self.march_service = CommercialMarchService()
         self.bridge_pile_service = CommercialBridgePileService()
+        self.composite_pile_service = CommercialCompositePileService()
         self.fbs_service = CommercialFbsService()
         self.step_service_product = CommercialStepService()
         self.export_service = CommercialExportService(draft_store=self.draft_store)
@@ -185,6 +187,25 @@ class CommercialWorkflowService:
         """Remove one order line and scrub its id from append_batches.line_ids."""
         return self.draft_lifecycle.delete_order_line(draft_id, line_id)
 
+    def update_line_concrete_spec(
+        self,
+        draft_id: str,
+        line_id: str,
+        *,
+        concrete_spec_source: str,
+        concrete_aggregate: str | None = None,
+        frost_resistance: str | None = None,
+        waterproofness: str | None = None,
+    ) -> dict[str, Any]:
+        return self.product_draft_handler.update_line_concrete_spec(
+            draft_id,
+            line_id,
+            concrete_spec_source=concrete_spec_source,
+            concrete_aggregate=concrete_aggregate,
+            frost_resistance=frost_resistance,
+            waterproofness=waterproofness,
+        )
+
     def patch_order_line(
         self,
         draft_id: str,
@@ -193,6 +214,8 @@ class CommercialWorkflowService:
         qty: int | None = None,
         source_text: str | None = None,
         plate_order_ctx: PlateOrderContext | None = None,
+        unit_price: float | None = None,
+        unit_price_set: bool = False,
     ) -> dict[str, Any]:
         return self.draft_lifecycle.patch_order_line(
             draft_id,
@@ -200,6 +223,38 @@ class CommercialWorkflowService:
             qty=qty,
             source_text=source_text,
             plate_order_ctx=plate_order_ctx,
+            unit_price=unit_price,
+            unit_price_set=unit_price_set,
+        )
+
+    def preview_guid_mark(
+        self,
+        draft_id: str,
+        *,
+        product_kind: str,
+        mark: str,
+        target_mark: str,
+    ) -> dict[str, Any]:
+        return self.draft_lifecycle.preview_guid_mark(
+            draft_id,
+            product_kind=product_kind,
+            mark=mark,
+            target_mark=target_mark,
+        )
+
+    def replace_guid_mark(
+        self,
+        draft_id: str,
+        *,
+        product_kind: str,
+        mark: str,
+        target_mark: str,
+    ) -> dict[str, Any]:
+        return self.draft_lifecycle.replace_guid_mark(
+            draft_id,
+            product_kind=product_kind,
+            mark=mark,
+            target_mark=target_mark,
         )
 
     def restore_order_lines(
@@ -377,6 +432,52 @@ class CommercialWorkflowService:
         return self.product_draft_handler.update_grades(
             draft_id,
             product_type="bridge_piles",
+            concrete_grade=concrete_grade,
+        )
+
+    async def update_draft_composite_piles(
+        self,
+        draft_id: str,
+        *,
+        mode: str,
+        text: str | None,
+        image_bytes: bytes | None,
+        image_filename: str | None,
+    ) -> dict[str, Any]:
+        return await self.product_draft_handler.update(
+            draft_id,
+            product_type="composite_piles",
+            mode=mode,
+            text=text,
+            image_bytes=image_bytes,
+            image_filename=image_filename,
+        )
+
+    async def apply_ai_composite_piles_instruction(
+        self,
+        draft_id: str,
+        *,
+        instruction: str,
+        image_bytes: bytes | None,
+        image_filename: str | None,
+    ) -> dict[str, Any]:
+        return await self.product_draft_handler.apply_ai(
+            draft_id,
+            product_type="composite_piles",
+            instruction=instruction,
+            image_bytes=image_bytes,
+            image_filename=image_filename,
+        )
+
+    def update_draft_composite_pile_grades(
+        self,
+        draft_id: str,
+        *,
+        concrete_grade: str,
+    ) -> dict[str, Any]:
+        return self.product_draft_handler.update_grades(
+            draft_id,
+            product_type="composite_piles",
             concrete_grade=concrete_grade,
         )
 
@@ -597,7 +698,9 @@ class CommercialWorkflowService:
         logistics_cost: float | None = None,
         pile_logistics_cost: float | None = None,
         pile_trip_overrides: dict[str, int] | None = None,
+        long_pile_delivery: dict | None = None,
         counterparty_id: int | None = None,
+        client_inn: str | None = None,
     ) -> dict[str, Any]:
         return self.draft_lifecycle.update_draft_meta(
             draft_id,
@@ -610,7 +713,9 @@ class CommercialWorkflowService:
             logistics_cost=logistics_cost,
             pile_logistics_cost=pile_logistics_cost,
             pile_trip_overrides=pile_trip_overrides,
+            long_pile_delivery=long_pile_delivery,
             counterparty_id=counterparty_id,
+            client_inn=client_inn,
         )
 
     def calculate_draft(self, draft_id: str) -> dict[str, Any]:
@@ -671,6 +776,7 @@ class CommercialWorkflowService:
         status: str = "в работе",
         save_mode: str = "database",
         plate_order_ctx: PlateOrderContext | None = None,
+        changed_by: str | None = None,
     ) -> dict[str, Any]:
         return self.draft_lifecycle.save_offer(
             draft_id,
@@ -678,6 +784,7 @@ class CommercialWorkflowService:
             status=status,
             save_mode=save_mode,
             plate_order_ctx=plate_order_ctx,
+            changed_by=changed_by,
         )
 
     def save_draft(
@@ -687,12 +794,14 @@ class CommercialWorkflowService:
         mode: str,
         execution_terms_input: str = "",
         plate_order_ctx: PlateOrderContext | None = None,
+        changed_by: str | None = None,
     ) -> dict[str, Any]:
         return self.draft_lifecycle.save_draft(
             draft_id,
             mode=mode,
             execution_terms_input=execution_terms_input,
             plate_order_ctx=plate_order_ctx,
+            changed_by=changed_by,
         )
 
     def _load_draft_or_raise(self, draft_id: str) -> dict[str, Any]:

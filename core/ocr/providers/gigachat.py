@@ -14,6 +14,7 @@ from core.config.settings import Settings, get_settings
 from core.ocr.parsing import parse_gpt_response, parse_verify_response
 from core.ocr.prompts import get_verification_prompt
 from core.bridge_pile_format_prompt import build_bridge_pile_parser_system_prompt
+from core.composite_pile_format_prompt import build_composite_pile_parser_system_prompt
 from core.fbs_format_prompt import build_fbs_parser_system_prompt
 from core.march_format_prompt import build_march_parser_system_prompt
 from core.pile_format_prompt import build_pile_parser_system_prompt
@@ -207,6 +208,24 @@ def _sync_extract_bridge_piles(
     )
 
 
+def _sync_extract_composite_piles(
+    *,
+    client: "GigaChat",
+    user_text: str,
+    image_base64: str | None,
+    mime_type: str | None,
+    max_tokens: int,
+) -> tuple[List[Dict[str, Any]], float]:
+    return _sync_extract(
+        client=client,
+        system_prompt=build_composite_pile_parser_system_prompt(),
+        user_text=user_text,
+        image_base64=image_base64,
+        mime_type=mime_type,
+        max_tokens=max_tokens,
+    )
+
+
 def _sync_extract_fbs(
     *,
     client: "GigaChat",
@@ -260,6 +279,72 @@ def _sync_verify_plates(
         len(verify_result.get("corrections") or []),
     )
     return verify_result, _estimate_cost_rub(tokens_used)
+
+
+def _parse_json_object(text: str) -> Dict[str, Any]:
+    """Сырой JSON-объект из ответа модели, без парсера марок."""
+    start = text.find("{")
+    end = text.rfind("}")
+    if start < 0 or end <= start:
+        return {}
+    try:
+        payload = json.loads(text[start : end + 1])
+    except json.JSONDecodeError:
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _sync_complete_text_json(
+    *,
+    client: "GigaChat",
+    user_text: str,
+    max_tokens: int,
+) -> tuple[Dict[str, Any], float]:
+    """Текстовый чат без вложения. Картинка не загружается."""
+    response = client.chat(
+        Chat(
+            messages=[
+                Messages(
+                    role=MessagesRole.USER,
+                    content=user_text,
+                ),
+            ],
+            temperature=0,
+            max_tokens=max_tokens,
+        )
+    )
+    result_text = response.choices[0].message.content or "{}"
+    tokens_used = response.usage.total_tokens if response.usage else 0
+    return _parse_json_object(result_text), _estimate_cost_rub(tokens_used)
+
+
+def _sync_complete_vision_json(
+    *,
+    client: "GigaChat",
+    user_text: str,
+    image_base64: str,
+    mime_type: str,
+    max_tokens: int,
+) -> tuple[Dict[str, Any], float]:
+    """Зрение → сырой JSON (карточка договора и т.п.), без parse_gpt_response."""
+    image_bytes = base64.b64decode(image_base64)
+    uploaded = client.upload_file((_upload_filename(mime_type), image_bytes))
+    response = client.chat(
+        Chat(
+            messages=[
+                Messages(
+                    role=MessagesRole.USER,
+                    content=user_text,
+                    attachments=[uploaded.id_],
+                ),
+            ],
+            temperature=0,
+            max_tokens=max_tokens,
+        )
+    )
+    result_text = response.choices[0].message.content or "{}"
+    tokens_used = response.usage.total_tokens if response.usage else 0
+    return _parse_json_object(result_text), _estimate_cost_rub(tokens_used)
 
 
 class GigaChatProvider:
@@ -377,6 +462,22 @@ class GigaChatProvider:
             max_tokens=max_tokens,
         )
 
+    async def extract_composite_piles(
+        self,
+        *,
+        user_text: str,
+        image_base64: str | None = None,
+        mime_type: str | None = None,
+        max_tokens: int = 2500,
+    ) -> tuple[List[Dict[str, Any]], float]:
+        return await self._extract(
+            _sync_extract_composite_piles,
+            user_text=user_text,
+            image_base64=image_base64,
+            mime_type=mime_type,
+            max_tokens=max_tokens,
+        )
+
     async def extract_fbs(
         self,
         *,
@@ -406,4 +507,34 @@ class GigaChatProvider:
             image_base64=image_base64,
             mime_type=mime_type,
             draft_plates=draft_plates,
+        )
+
+    async def complete_text_json(
+        self,
+        *,
+        user_text: str,
+        max_tokens: int = 2000,
+    ) -> tuple[Dict[str, Any], float]:
+        return await asyncio.to_thread(
+            _sync_complete_text_json,
+            client=self._get_client(),
+            user_text=user_text,
+            max_tokens=max_tokens,
+        )
+
+    async def complete_vision_json(
+        self,
+        *,
+        user_text: str,
+        image_base64: str,
+        mime_type: str,
+        max_tokens: int = 2000,
+    ) -> tuple[Dict[str, Any], float]:
+        return await asyncio.to_thread(
+            _sync_complete_vision_json,
+            client=self._get_client(),
+            user_text=user_text,
+            image_base64=image_base64,
+            mime_type=mime_type,
+            max_tokens=max_tokens,
         )

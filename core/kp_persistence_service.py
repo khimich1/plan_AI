@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+import sqlite3
+from datetime import datetime
+from typing import Any, Dict, List, NamedTuple, Optional
 
 from core.domain.enums import KpStatus, PlateStatus
 from core.kp_db_common import DEFAULT_DB, _connect
-from core.pile_trip_pricing import coerce_pile_trip_overrides, dumps_pile_trip_overrides
+from core.pile_trip_pricing import (
+    coerce_pile_trip_overrides,
+    dumps_long_pile_delivery,
+    dumps_pile_trip_overrides,
+)
 
 _VALID_PRODUCT_TYPES = frozenset(
     {
@@ -15,6 +21,7 @@ _VALID_PRODUCT_TYPES = frozenset(
         "steps",
         "marches",
         "bridge_piles",
+        "composite_piles",
         "fbs",
     }
 )
@@ -24,6 +31,7 @@ _PRODUCT_KIND_TO_TYPE = {
     "step": "steps",
     "march": "marches",
     "bridge_pile": "bridge_piles",
+    "composite_pile": "composite_piles",
     "fbs": "fbs",
 }
 
@@ -33,11 +41,31 @@ _LINE_TABLE_BY_TYPE = {
     "steps": "kp_steps",
     "marches": "kp_marches",
     "bridge_piles": "kp_bridge_piles",
+    "composite_piles": "kp_composite_piles",
     "fbs": "kp_fbs",
 }
 
+class _ExistingLine(NamedTuple):
+    line_type: str
+    row_id: int
+    mark: str
+    unit_price: float | None
+
+
+def _mark_text(item: dict[str, Any], line_type: str) -> str:
+    """Plate rows store the mark in ``name``; every other kind stores ``mark``."""
+    if line_type == "plates":
+        return str(item.get("name") or "").strip()
+    return str(item.get("mark") or item.get("name") or "").strip()
+
+
 _STATUS_IN_WORK = KpStatus.IN_WORK.value
 _STATUS_ARCHIVED = KpStatus.ARCHIVED.value
+_STATUS_ON_APPROVAL = "на согласовании"
+_STATUS_AWAITING_PRICE = KpStatus.AWAITING_PRICE.value
+_CONSTRUCTOR_STATUSES = frozenset(
+    {_STATUS_ARCHIVED, _STATUS_ON_APPROVAL, _STATUS_AWAITING_PRICE}
+)
 _PLATE_IN_PLAN = PlateStatus.IN_PLAN.value
 _PLATE_IN_PRODUCTION = PlateStatus.IN_PRODUCTION.value
 _PROTECTED_PLATE_STATUSES = frozenset({_PLATE_IN_PLAN, _PLATE_IN_PRODUCTION})
@@ -103,6 +131,25 @@ def _line_id_value(item: dict[str, Any]) -> str | None:
     return text or None
 
 
+_CONCRETE_SPEC_KEYS = (
+    "frost_resistance",
+    "waterproofness",
+    "concrete_aggregate",
+    "concrete_spec_source",
+)
+
+
+def _concrete_spec_values(item: dict[str, Any]) -> tuple[str | None, str | None, str | None, str | None]:
+    """Отсутствие поля или NULL остаётся NULL. Пустая строка щебня сохраняется."""
+    stored: list[str | None] = []
+    for key in _CONCRETE_SPEC_KEYS:
+        if key not in item or item[key] is None:
+            stored.append(None)
+        else:
+            stored.append(str(item[key]))
+    return (stored[0], stored[1], stored[2], stored[3])
+
+
 class KpPersistenceService:
     """Persists a new commercial offer and its plate lines to SQLite."""
 
@@ -128,12 +175,18 @@ class KpPersistenceService:
         customer_inn: str | None = None,
         customer_kpp: str | None = None,
         fbs_lm_delivery_enabled: bool = False,
+        long_pile_delivery_enabled: bool = False,
+        long_pile_delivery: Any = None,
     ) -> int:
         trip_logistics = max(0.0, float(logistics_cost or 0.0))
         pile_trip = max(0.0, float(pile_logistics_cost or 0.0))
-        from core.commercial_pricing import coerce_fbs_lm_delivery_enabled
+        from core.commercial_pricing import (
+            coerce_fbs_lm_delivery_enabled,
+            coerce_long_pile_delivery_enabled,
+        )
 
         fbs_lm_flag = coerce_fbs_lm_delivery_enabled(fbs_lm_delivery_enabled)
+        long_pile_flag = coerce_long_pile_delivery_enabled(long_pile_delivery_enabled)
         try:
             from core.commercial_pricing import calculate_total_cost
 
@@ -148,6 +201,9 @@ class KpPersistenceService:
                 pile_catalog_db_path=db_path,
                 fbs_lm_delivery_enabled=fbs_lm_flag,
                 weight_catalog_db_path=db_path,
+                long_pile_delivery_enabled=long_pile_flag,
+                long_pile_delivery=long_pile_delivery,
+                kp_id=None,
             )
             subtotal = totals["subtotal"]
             vat_amount = totals["vat_amount"]
@@ -204,6 +260,39 @@ class KpPersistenceService:
                 ),
             )
             kp_id = cur.lastrowid
+            from core.commercial_pricing import VAT_PER_LINE_FROM_KP_ID
+
+            if kp_id is not None and int(kp_id) < VAT_PER_LINE_FROM_KP_ID:
+                from core.commercial_pricing import calculate_total_cost
+
+                totals = calculate_total_cost(
+                    order_data,
+                    discount_percent,
+                    logistics_cost=trip_logistics,
+                    db_path=db_path,
+                    require_all_priced=False,
+                    pile_logistics_cost=pile_trip,
+                    pile_trip_overrides=coerce_pile_trip_overrides(pile_trip_overrides),
+                    pile_catalog_db_path=db_path,
+                    fbs_lm_delivery_enabled=fbs_lm_flag,
+                    weight_catalog_db_path=db_path,
+                    long_pile_delivery_enabled=long_pile_flag,
+                    long_pile_delivery=long_pile_delivery,
+                    kp_id=int(kp_id),
+                )
+                cur.execute(
+                    """
+                    UPDATE KP_offers
+                    SET subtotal = ?, vat_amount = ?, total_amount = ?
+                    WHERE kp_id = ?
+                    """,
+                    (
+                        totals["subtotal"],
+                        totals["vat_amount"],
+                        totals["total_with_vat"],
+                        kp_id,
+                    ),
+                )
 
             for idx, (item, line_type) in enumerate(
                 zip(order_data, line_types), start=1
@@ -236,8 +325,9 @@ class KpPersistenceService:
                 """
                 INSERT INTO kp_meta (
                     kp_id, status, owner_user_id, product_type,
-                    pile_trip_overrides_json, fbs_lm_delivery_enabled
-                ) VALUES (?, ?, ?, ?, ?, ?)
+                    pile_trip_overrides_json, fbs_lm_delivery_enabled,
+                    long_pile_delivery_enabled, long_pile_delivery_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     kp_id,
@@ -246,6 +336,8 @@ class KpPersistenceService:
                     meta_type,
                     dumps_pile_trip_overrides(pile_trip_overrides),
                     1 if fbs_lm_flag else 0,
+                    1 if long_pile_flag else 0,
+                    dumps_long_pile_delivery(long_pile_delivery),
                 ),
             )
             conn.commit()
@@ -270,16 +362,24 @@ class KpPersistenceService:
         pile_logistics_cost: float | None = None,
         pile_trip_overrides: dict | None = None,
         fbs_lm_delivery_enabled: bool | None = None,
+        long_pile_delivery_enabled: bool | None = None,
+        long_pile_delivery: Any = None,
+        _external_conn: Optional[sqlite3.Connection] = None,
+        changed_by: Optional[str] = None,
+        history_source: str = "edit",
     ) -> int:
         """Sync existing KP lines by ``line_id`` (append/update; same ``kp_id``).
 
-        Allowed only when ``kp_meta.status == «в архиве»``. Every incoming line
+        Allowed when ``kp_meta.status`` is «в архиве», «на согласовании» or «ждёт цену». Every incoming line
         must carry a non-empty ``line_id``. Matching ``line_id`` updates in place
         (preserves ``kp_plates.id`` and production fields); new ids INSERT;
         missing ids DELETE (plates «в плане» / «в производстве» or with
         ``plan_id`` are blocked). Does not change ``kp_meta.status``.
+
+        ``_external_conn``: caller owns the transaction (no commit/rollback/close).
         """
-        conn = _connect(db_path)
+        own_conn = _external_conn is None
+        conn = _connect(db_path) if own_conn else _external_conn
         try:
             conn.execute("PRAGMA foreign_keys = ON")
             cur = conn.cursor()
@@ -296,9 +396,10 @@ class KpPersistenceService:
             current_status = (
                 str(meta_row[0]) if meta_row and meta_row[0] is not None else _STATUS_IN_WORK
             )
-            if current_status != _STATUS_ARCHIVED:
+            if current_status not in _CONSTRUCTOR_STATUSES:
                 raise ValueError(
-                    "Обновление КП разрешено только в статусе «в архиве»."
+                    "Обновление КП разрешено только в статусе «в архиве», "
+                    "«на согласовании» или «ждёт цену»."
                 )
 
             cur.execute(
@@ -351,7 +452,11 @@ class KpPersistenceService:
                 execution_terms if execution_terms is not None else offer_row[7]
             )
             cur.execute(
-                "SELECT pile_trip_overrides_json, fbs_lm_delivery_enabled FROM kp_meta WHERE kp_id = ?",
+                """
+                SELECT pile_trip_overrides_json, fbs_lm_delivery_enabled,
+                       long_pile_delivery_enabled, long_pile_delivery_json
+                FROM kp_meta WHERE kp_id = ?
+                """,
                 (kp_id,),
             )
             meta_overrides_row = cur.fetchone()
@@ -363,7 +468,10 @@ class KpPersistenceService:
                 if pile_trip_overrides is not None
                 else existing_overrides
             )
-            from core.commercial_pricing import coerce_fbs_lm_delivery_enabled
+            from core.commercial_pricing import (
+                coerce_fbs_lm_delivery_enabled,
+                coerce_long_pile_delivery_enabled,
+            )
 
             existing_fbs_lm = coerce_fbs_lm_delivery_enabled(
                 meta_overrides_row[1] if meta_overrides_row else None
@@ -372,6 +480,18 @@ class KpPersistenceService:
                 coerce_fbs_lm_delivery_enabled(fbs_lm_delivery_enabled)
                 if fbs_lm_delivery_enabled is not None
                 else existing_fbs_lm
+            )
+            existing_long_pile = coerce_long_pile_delivery_enabled(
+                meta_overrides_row[2] if meta_overrides_row else None
+            )
+            resolved_long_pile = (
+                coerce_long_pile_delivery_enabled(long_pile_delivery_enabled)
+                if long_pile_delivery_enabled is not None
+                else existing_long_pile
+            )
+            existing_long_json = meta_overrides_row[3] if meta_overrides_row else None
+            resolved_long_json = (
+                existing_long_json if long_pile_delivery is None else long_pile_delivery
             )
 
             try:
@@ -388,6 +508,9 @@ class KpPersistenceService:
                     pile_catalog_db_path=db_path,
                     fbs_lm_delivery_enabled=resolved_fbs_lm,
                     weight_catalog_db_path=db_path,
+                    long_pile_delivery_enabled=resolved_long_pile,
+                    long_pile_delivery=resolved_long_json,
+                    kp_id=kp_id,
                 )
                 subtotal = totals["subtotal"]
                 vat_amount = totals["vat_amount"]
@@ -429,7 +552,19 @@ class KpPersistenceService:
                 incoming_line_ids.add(line_id)
                 existing = existing_by_line.get(line_id)
                 if existing is not None:
-                    existing_type, row_id = existing
+                    existing_type, row_id = existing.line_type, existing.row_id
+                    KpPersistenceService._record_mark_change(
+                        cur,
+                        kp_id=kp_id,
+                        line_id=line_id,
+                        product_kind=line_type,
+                        mark_old=existing.mark,
+                        mark_new=_mark_text(item, line_type),
+                        unit_price_old=existing.unit_price,
+                        unit_price_new=float(item.get("unit_price", 0.0) or 0.0),
+                        changed_by=changed_by,
+                        source=history_source,
+                    )
                     if existing_type != line_type:
                         # Type change: delete old row, insert as new type.
                         KpPersistenceService._delete_line_row(
@@ -465,13 +600,13 @@ class KpPersistenceService:
                         discount_percent=resolved_discount,
                     )
 
-            for line_id, (existing_type, row_id) in existing_by_line.items():
+            for line_id, existing in existing_by_line.items():
                 if line_id in incoming_line_ids:
                     continue
                 KpPersistenceService._delete_line_row(
                     cur,
-                    line_type=existing_type,
-                    row_id=row_id,
+                    line_type=existing.line_type,
+                    row_id=existing.row_id,
                     protect_planned_plates=True,
                 )
 
@@ -512,13 +647,16 @@ class KpPersistenceService:
             cur.execute(
                 """
                 UPDATE kp_meta
-                SET pile_trip_overrides_json = ?, product_type = ?, fbs_lm_delivery_enabled = ?
+                SET pile_trip_overrides_json = ?, product_type = ?, fbs_lm_delivery_enabled = ?,
+                    long_pile_delivery_enabled = ?, long_pile_delivery_json = ?
                 WHERE kp_id = ?
                 """,
                 (
                     dumps_pile_trip_overrides(resolved_overrides),
                     meta_type,
                     1 if resolved_fbs_lm else 0,
+                    1 if resolved_long_pile else 0,
+                    dumps_long_pile_delivery(resolved_long_json),
                     kp_id,
                 ),
             )
@@ -552,31 +690,78 @@ class KpPersistenceService:
                             (kp_id, xlsx_blob, str(resolved_xlsx)),
                         )
 
-            conn.commit()
+            if own_conn:
+                conn.commit()
             return kp_id
         except Exception:
-            conn.rollback()
+            if own_conn:
+                conn.rollback()
             raise
         finally:
-            conn.close()
+            if own_conn:
+                conn.close()
 
     @staticmethod
     def _load_existing_lines_by_line_id(
         cur: Any, kp_id: int
-    ) -> dict[str, tuple[str, int]]:
-        """Map ``line_id`` → ``(product_type, row_id)`` across all kp_* tables."""
-        result: dict[str, tuple[str, int]] = {}
+    ) -> dict[str, _ExistingLine]:
+        """Map ``line_id`` → existing row (type, id, mark, unit price)."""
+        result: dict[str, _ExistingLine] = {}
         for line_type, table in _LINE_TABLE_BY_TYPE.items():
+            mark_col = "plate_name" if line_type == "plates" else "mark"
             cur.execute(
-                f"SELECT id, line_id FROM {table} WHERE kp_id = ?",
+                f"SELECT id, line_id, {mark_col}, unit_price FROM {table} WHERE kp_id = ?",
                 (kp_id,),
             )
-            for row_id, line_id in cur.fetchall():
+            for row_id, line_id, mark, unit_price in cur.fetchall():
                 text = str(line_id).strip() if line_id is not None else ""
                 if not text:
                     continue
-                result[text] = (line_type, int(row_id))
+                price = None if unit_price is None else float(unit_price)
+                result[text] = _ExistingLine(
+                    line_type, int(row_id), str(mark or "").strip(), price
+                )
         return result
+
+    @staticmethod
+    def _record_mark_change(
+        cur: Any,
+        *,
+        kp_id: int,
+        line_id: str,
+        product_kind: str,
+        mark_old: str,
+        mark_new: str,
+        unit_price_old: float | None,
+        unit_price_new: float | None,
+        changed_by: str | None,
+        source: str,
+    ) -> None:
+        """Write one history row when the mark/name of a matched line changed."""
+        if mark_old == mark_new:
+            return
+        actor = (changed_by or "").strip() or None
+        src = (source or "").strip() or "edit"
+        cur.execute(
+            """
+            INSERT INTO kp_mark_history (
+                kp_id, line_id, product_kind, mark_old, mark_new,
+                unit_price_old, unit_price_new, changed_by, changed_at, source
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                kp_id,
+                line_id,
+                product_kind,
+                mark_old,
+                mark_new,
+                unit_price_old,
+                unit_price_new,
+                actor,
+                datetime.now().isoformat(timespec="seconds"),
+                src,
+            ),
+        )
 
     @staticmethod
     def _delete_line_row(
@@ -645,7 +830,9 @@ class KpPersistenceService:
                 """
                 UPDATE kp_piles SET
                     position_number = ?, mark = ?, concrete_grade = ?,
-                    qty = ?, unit_price = ?, discounted_price = ?, line_id = ?
+                    qty = ?, unit_price = ?, discounted_price = ?, line_id = ?,
+                    frost_resistance = ?, waterproofness = ?,
+                    concrete_aggregate = ?, concrete_spec_source = ?
                 WHERE id = ?
                 """,
                 (
@@ -656,6 +843,7 @@ class KpPersistenceService:
                     unit_price,
                     discounted_price,
                     line_id,
+                    *_concrete_spec_values(item),
                     row_id,
                 ),
             )
@@ -667,6 +855,32 @@ class KpPersistenceService:
             cur.execute(
                 """
                 UPDATE kp_bridge_piles SET
+                    position_number = ?, mark = ?, concrete_grade = ?,
+                    qty = ?, unit_price = ?, discounted_price = ?, line_id = ?,
+                    frost_resistance = ?, waterproofness = ?,
+                    concrete_aggregate = ?, concrete_spec_source = ?
+                WHERE id = ?
+                """,
+                (
+                    position_number,
+                    mark,
+                    concrete_grade,
+                    qty,
+                    unit_price,
+                    discounted_price,
+                    line_id,
+                    *_concrete_spec_values(item),
+                    row_id,
+                ),
+            )
+            return
+
+        if line_type == "composite_piles":
+            mark = str(item.get("mark") or item.get("name") or "").strip()
+            concrete_grade = str(item.get("concrete_grade") or "B25").strip()
+            cur.execute(
+                """
+                UPDATE kp_composite_piles SET
                     position_number = ?, mark = ?, concrete_grade = ?,
                     qty = ?, unit_price = ?, discounted_price = ?, line_id = ?
                 WHERE id = ?
@@ -691,7 +905,9 @@ class KpPersistenceService:
                 """
                 UPDATE kp_fbs SET
                     position_number = ?, mark = ?, concrete_grade = ?,
-                    qty = ?, unit_price = ?, discounted_price = ?, line_id = ?
+                    qty = ?, unit_price = ?, discounted_price = ?, line_id = ?,
+                    frost_resistance = ?, waterproofness = ?,
+                    concrete_aggregate = ?, concrete_spec_source = ?
                 WHERE id = ?
                 """,
                 (
@@ -702,6 +918,7 @@ class KpPersistenceService:
                     unit_price,
                     discounted_price,
                     line_id,
+                    *_concrete_spec_values(item),
                     row_id,
                 ),
             )
@@ -714,7 +931,9 @@ class KpPersistenceService:
                 """
                 UPDATE kp_marches SET
                     position_number = ?, mark = ?, concrete_grade = ?,
-                    qty = ?, unit_price = ?, discounted_price = ?, line_id = ?
+                    qty = ?, unit_price = ?, discounted_price = ?, line_id = ?,
+                    frost_resistance = ?, waterproofness = ?,
+                    concrete_aggregate = ?, concrete_spec_source = ?
                 WHERE id = ?
                 """,
                 (
@@ -725,6 +944,7 @@ class KpPersistenceService:
                     unit_price,
                     discounted_price,
                     line_id,
+                    *_concrete_spec_values(item),
                     row_id,
                 ),
             )
@@ -784,7 +1004,11 @@ class KpPersistenceService:
                 length_dm_raw = ?,
                 nomenclature_id = ?,
                 concrete_grade = ?,
-                line_id = ?
+                line_id = ?,
+                frost_resistance = ?,
+                waterproofness = ?,
+                concrete_aggregate = ?,
+                concrete_spec_source = ?
             WHERE id = ?
             """,
             (
@@ -802,6 +1026,7 @@ class KpPersistenceService:
                 nomenclature_id,
                 concrete_grade,
                 line_id,
+                *_concrete_spec_values(item),
                 row_id,
             ),
         )
@@ -828,8 +1053,10 @@ class KpPersistenceService:
                 """
                 INSERT INTO kp_piles (
                     kp_id, position_number, mark, concrete_grade,
-                    qty, unit_price, discounted_price, line_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    qty, unit_price, discounted_price, line_id,
+                    frost_resistance, waterproofness,
+                    concrete_aggregate, concrete_spec_source
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     kp_id,
@@ -840,6 +1067,7 @@ class KpPersistenceService:
                     unit_price,
                     discounted_price,
                     line_id,
+                    *_concrete_spec_values(item),
                 ),
             )
             return
@@ -850,6 +1078,32 @@ class KpPersistenceService:
             cur.execute(
                 """
                 INSERT INTO kp_bridge_piles (
+                    kp_id, position_number, mark, concrete_grade,
+                    qty, unit_price, discounted_price, line_id,
+                    frost_resistance, waterproofness,
+                    concrete_aggregate, concrete_spec_source
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    kp_id,
+                    position_number,
+                    mark,
+                    concrete_grade,
+                    qty,
+                    unit_price,
+                    discounted_price,
+                    line_id,
+                    *_concrete_spec_values(item),
+                ),
+            )
+            return
+
+        if line_type == "composite_piles":
+            mark = str(item.get("mark") or item.get("name") or "").strip()
+            concrete_grade = str(item.get("concrete_grade") or "B25").strip()
+            cur.execute(
+                """
+                INSERT INTO kp_composite_piles (
                     kp_id, position_number, mark, concrete_grade,
                     qty, unit_price, discounted_price, line_id
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -874,8 +1128,10 @@ class KpPersistenceService:
                 """
                 INSERT INTO kp_fbs (
                     kp_id, position_number, mark, concrete_grade,
-                    qty, unit_price, discounted_price, line_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    qty, unit_price, discounted_price, line_id,
+                    frost_resistance, waterproofness,
+                    concrete_aggregate, concrete_spec_source
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     kp_id,
@@ -886,6 +1142,7 @@ class KpPersistenceService:
                     unit_price,
                     discounted_price,
                     line_id,
+                    *_concrete_spec_values(item),
                 ),
             )
             return
@@ -897,8 +1154,10 @@ class KpPersistenceService:
                 """
                 INSERT INTO kp_marches (
                     kp_id, position_number, mark, concrete_grade,
-                    qty, unit_price, discounted_price, line_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    qty, unit_price, discounted_price, line_id,
+                    frost_resistance, waterproofness,
+                    concrete_aggregate, concrete_spec_source
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     kp_id,
@@ -909,6 +1168,7 @@ class KpPersistenceService:
                     unit_price,
                     discounted_price,
                     line_id,
+                    *_concrete_spec_values(item),
                 ),
             )
             return
@@ -957,8 +1217,10 @@ class KpPersistenceService:
                 kp_id, position_number, plate_name,
                 length_m, width_m, load_class,
                 qty, unit_weight, total_weight, discounted_price, unit_price,
-                length_dm_raw, nomenclature_id, concrete_grade, line_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                length_dm_raw, nomenclature_id, concrete_grade, line_id,
+                frost_resistance, waterproofness,
+                concrete_aggregate, concrete_spec_source, status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
             """,
             (
                 kp_id,
@@ -976,5 +1238,6 @@ class KpPersistenceService:
                 nomenclature_id,
                 concrete_grade,
                 line_id,
+                *_concrete_spec_values(item),
             ),
         )

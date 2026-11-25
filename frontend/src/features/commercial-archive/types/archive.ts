@@ -1,7 +1,26 @@
-export type ArchiveSection = "archived" | "in_production" | "completed";
+export type ArchiveSection = "archived" | "on_approval" | "in_production" | "completed";
+
+/** Раздел экрана архива. `counterparties` нет в бэкендовом ArchiveSection: список КП с ним ответит 422. */
+export type ArchivePageSection = ArchiveSection | "counterparties";
 export type ArchiveFileKind = "pdf" | "xlsx" | "schema" | "xlsx_delivery_in_unit";
-export type ProductType = "plates" | "piles" | "steps" | "marches" | "bridge_piles" | "fbs" | "mixed";
-export type ArchiveProductTypeFilter = "all" | "plates" | "piles" | "steps" | "marches" | "bridge_piles" | "fbs";
+export type ProductType =
+  | "plates"
+  | "piles"
+  | "steps"
+  | "marches"
+  | "bridge_piles"
+  | "composite_piles"
+  | "fbs"
+  | "mixed";
+export type ArchiveProductTypeFilter =
+  | "all"
+  | "plates"
+  | "piles"
+  | "steps"
+  | "marches"
+  | "bridge_piles"
+  | "composite_piles"
+  | "fbs";
 
 export type ArchiveOfferListItem = {
   kp_id: number;
@@ -21,6 +40,7 @@ export type ArchiveOfferListItem = {
   product_type?: ProductType;
   /** Concrete types for multi badges (Q3); preferred over a single mixed product_type. */
   product_types?: ProductType[];
+  counterparty_id?: number | null;
   /** Optional: backend may omit — list badge skipped when absent. */
   has_delivery_schedule?: boolean;
 };
@@ -39,6 +59,10 @@ export type ArchivePlateItem = {
   unit_weight: number | null;
   total_weight: number | null;
   status: string | null;
+  frost_resistance?: string | null;
+  waterproofness?: string | null;
+  concrete_aggregate?: string | null;
+  concrete_spec_source?: string | null;
 };
 
 export type ArchivePileItem = {
@@ -48,6 +72,10 @@ export type ArchivePileItem = {
   qty: number;
   unit_price: number | null;
   discounted_price: number | null;
+  frost_resistance?: string | null;
+  waterproofness?: string | null;
+  concrete_aggregate?: string | null;
+  concrete_spec_source?: string | null;
 };
 
 export type ArchiveStepItem = {
@@ -65,6 +93,10 @@ export type ArchiveMarchItem = {
   qty: number;
   unit_price: number | null;
   discounted_price: number | null;
+  frost_resistance?: string | null;
+  waterproofness?: string | null;
+  concrete_aggregate?: string | null;
+  concrete_spec_source?: string | null;
 };
 
 export type ArchiveBridgePileItem = {
@@ -74,6 +106,10 @@ export type ArchiveBridgePileItem = {
   qty: number;
   unit_price: number | null;
   discounted_price: number | null;
+  frost_resistance?: string | null;
+  waterproofness?: string | null;
+  concrete_aggregate?: string | null;
+  concrete_spec_source?: string | null;
 };
 
 export type ArchiveOfferFinance = {
@@ -135,6 +171,7 @@ export type ArchiveOfferDetails = {
   customer_name: string | null;
   customer_inn?: string | null;
   customer_kpp?: string | null;
+  counterparty_id?: number | null;
   manager_name: string | null;
   status: string | null;
   execution_terms: string | null;
@@ -156,6 +193,18 @@ export type ArchiveOfferDetails = {
   fbs_lm_delivery_ready?: boolean;
   fbs_lm_pending_marks?: string[];
   fbs_lm_delivery_enabled?: boolean;
+  long_pile_delivery_enabled?: boolean;
+  long_pile_delivery_total?: number;
+  long_pile_lengths?: Array<{
+    length_key: number;
+    trips: number;
+    trip_cost: number | null;
+    pending_marks: string[];
+    ready: boolean;
+    amount: number;
+    qty: number;
+  }>;
+  long_pile_pending_marks?: string[];
   /** Масса груза (кг) по тем же правилам, что PDF/XLSX (resolve_kp_line_weight_kg на бэкенде). */
   total_cargo_weight_kg: number;
   /** Строка «Услуга по доставке грузов» = logistics_cost × число рейсов. */
@@ -166,9 +215,80 @@ export type ArchiveOfferDetails = {
   steps?: ArchiveStepItem[];
   marches?: ArchiveMarchItem[];
   bridge_piles?: ArchiveBridgePileItem[];
+  composite_piles?: ArchiveBridgePileItem[];
   fbs?: ArchiveBridgePileItem[];
   completion_percentage: number | null;
   readiness?: KpReadinessSummary | null;
+  order_number_1c?: string | null;
+  paid_at?: string | null;
+  correction_pending?: boolean;
+  invoice_export_block?: string | null;
+  invoice_warehouse?: string | null;
+  specification_saved?: boolean;
+  specification_stale_custom?: boolean;
+  mark_changes?: MarkChangeNote[];
+};
+
+export type MarkChangeNote = {
+  mark_old: string;
+  mark_new: string;
+  changed_at: string;
+  changed_by?: string | null;
+};
+
+export type SpecificationPaymentKind =
+  | "prepay_100"
+  | "split_50_50"
+  | "split_share"
+  | "deferral"
+  | "custom";
+
+export type SpecificationTermKind = "by_date" | "pile_rhythm" | "after_payment";
+
+export type SpecificationDeliveryKind = "pickup" | "site";
+
+export type SpecificationChoice = {
+  payment: SpecificationPaymentKind | null;
+  term: SpecificationTermKind | null;
+  delivery: SpecificationDeliveryKind | null;
+  payment_date?: string | null;
+  payment_days?: number | null;
+  second_share_percent?: number | null;
+  second_payment_date?: string | null;
+  custom_text?: string | null;
+  term_date?: string | null;
+  pile_count?: number | null;
+  pile_unit?: "week" | "day" | null;
+  term_days?: number | null;
+  delivery_address?: string | null;
+};
+
+export type SpecificationChoicePayload = {
+  payment: SpecificationPaymentKind;
+  term: SpecificationTermKind;
+  delivery: SpecificationDeliveryKind;
+  payment_date?: string | null;
+  payment_days?: number | null;
+  second_share_percent?: number | null;
+  second_payment_date?: string | null;
+  custom_text?: string | null;
+  term_date?: string | null;
+  pile_count?: number | null;
+  pile_unit?: "week" | "day" | null;
+  term_days?: number | null;
+  delivery_address?: string | null;
+};
+
+export type SpecificationView = {
+  saved: boolean;
+  stale_custom: boolean;
+  has_piles: boolean;
+  concrete_grade: string | null;
+  payment_paragraph: string;
+  term_paragraph: string;
+  delivery_paragraph: string;
+  spec_date: string | null;
+  choice: SpecificationChoice | null;
 };
 
 export type ArchiveSearchState =

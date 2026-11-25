@@ -31,6 +31,9 @@ const productTypeBadge = (productType: ProductType | undefined): string => {
   if (productType === "bridge_piles") {
     return "Мостовые сваи";
   }
+  if (productType === "composite_piles") {
+    return "Составные сваи";
+  }
   if (productType === "fbs") {
     return "ФБС";
   }
@@ -49,6 +52,9 @@ const productTypeBadgeStyle = (productType: ProductType | undefined): { backgrou
   }
   if (productType === "bridge_piles") {
     return { background: "#f0f9ff", color: "#026aa2" };
+  }
+  if (productType === "composite_piles") {
+    return { background: "#fdf2fa", color: "#c11574" };
   }
   if (productType === "fbs") {
     return { background: "#eef4ff", color: "#3538cd" };
@@ -87,6 +93,7 @@ const rowStyle: React.CSSProperties = {
 const trailingMeta = (section: ArchiveSection, item: ArchiveOfferListItem): string => {
   switch (section) {
     case "archived":
+    case "on_approval":
       return `${item.discount_percent}%`;
     case "in_production":
       return item.execution_terms ? `⏰ ${item.execution_terms}` : "без срока";
@@ -197,6 +204,21 @@ export const ArchiveOfferList = ({
                     }}
                   >
                     {holdBadgeLabel(holds.get(item.kp_id)?.promised_date)}
+                  </span>
+                )}
+                {item.counterparty_id == null && (
+                  <span
+                    data-testid="no-1c-badge"
+                    style={{
+                      fontSize: "0.75rem",
+                      fontWeight: 600,
+                      padding: "0.15rem 0.5rem",
+                      borderRadius: 999,
+                      background: "#fff6ed",
+                      color: "#b54708",
+                    }}
+                  >
+                    нет 1С
                   </span>
                 )}
               </div>

@@ -3,7 +3,9 @@ from __future__ import annotations
 from enum import Enum
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+
+from core.concrete_spec import GOST_FROST_RESISTANCE, GOST_WATERPROOFNESS
 
 CommercialFileKind = Literal["pdf", "xlsx", "breakdown", "schema"]
 CommercialSourceType = Literal["text", "image", "ai"]
@@ -16,7 +18,9 @@ CommercialWidePlateAction = Literal["confirm", "exclude", "replace"]
 CommercialUnpricedPlateAction = Literal["replace_load", "exclude"]
 CommercialInvalidWidthAction = Literal["replace_width", "exclude"]
 CommercialSaveMode = Literal["database", "archive", "skip"]
-ProductType = Literal["plates", "piles", "steps", "marches", "bridge_piles", "fbs"]
+ProductType = Literal[
+    "plates", "piles", "steps", "marches", "bridge_piles", "composite_piles", "fbs"
+]
 
 
 class WizardStepId(str, Enum):
@@ -27,6 +31,7 @@ class WizardStepId(str, Enum):
     steps = "steps"
     marches = "marches"
     bridge_piles = "bridge_piles"
+    composite_piles = "composite_piles"
     fbs = "fbs"
     client = "client"
     result = "result"
@@ -41,6 +46,7 @@ class WizardNextRequiredAction(str, Enum):
     ingest_steps = "ingest_steps"
     ingest_marches = "ingest_marches"
     ingest_bridge_piles = "ingest_bridge_piles"
+    ingest_composite_piles = "ingest_composite_piles"
     ingest_fbs = "ingest_fbs"
     resolve_wide_plates = "resolve_wide_plates"
     resolve_invalid_widths = "resolve_invalid_widths"
@@ -241,6 +247,7 @@ class CommercialDraftMetadata(BaseModel):
     manager_email: str = ""
     client_name: str = ""
     counterparty_id: int | None = None
+    client_inn: str | None = None
     discount_percent: float = 0.0
     conditions_mode: CommercialConditionsMode = "standard"
     delivery_conditions: str = ""
@@ -274,6 +281,8 @@ class CommercialDraftMetadata(BaseModel):
     logistics_cost: float = 0.0
     pile_logistics_cost: float = 0.0
     pile_trip_overrides: dict[str, int] = Field(default_factory=dict)
+    long_pile_delivery_enabled: bool = False
+    long_pile_delivery: dict[str, Any] = Field(default_factory=dict)
     ocr_recognition_mode: str = ""
     ocr_cost_usd: float = 0.0
     ocr_cost_rub: float = 0.0
@@ -334,14 +343,17 @@ class CommercialDraftMetaUpdateRequest(BaseModel):
     logistics_cost: float | None = None
     pile_logistics_cost: float | None = None
     pile_trip_overrides: dict[str, int] | None = None
+    long_pile_delivery: dict[str, Any] | None = None
     counterparty_id: int | None = None
+    client_inn: str | None = Field(default=None, max_length=32)
 
 
 class CommercialDraftLinePatchRequest(BaseModel):
-    """Partial update of one draft order line: qty and/or source_text (mark-as-in-list)."""
+    """Partial update of one draft order line: qty, source_text, and/or oneoff unit_price."""
 
     qty: int | None = None
     source_text: str | None = None
+    unit_price: float | None = None
 
 
 class CommercialRestoreLinesRequest(BaseModel):
@@ -403,9 +415,45 @@ class CommercialBridgePileGradesUpdateRequest(BaseModel):
     concrete_grade: str = Field(min_length=2)
 
 
+class CommercialCompositePileGradesUpdateRequest(BaseModel):
+    concrete_grade: str = Field(min_length=2)
+
 
 class CommercialFbsGradesUpdateRequest(BaseModel):
     concrete_grade: str = Field(min_length=2)
+
+
+class CommercialConcreteSpecPatchRequest(BaseModel):
+    """Смена пары F/W. Для table сервер сам ставит марки; manual — только ГОСТ."""
+
+    concrete_spec_source: Literal["table", "manual"]
+    concrete_aggregate: Literal["granite", "ordinary"] | None = None
+    frost_resistance: str | None = None
+    waterproofness: str | None = None
+
+    @model_validator(mode="after")
+    def _gost_or_aggregate(self) -> CommercialConcreteSpecPatchRequest:
+        if self.concrete_spec_source == "manual":
+            frost = (self.frost_resistance or "").strip()
+            water = (self.waterproofness or "").strip()
+            if frost not in GOST_FROST_RESISTANCE or water not in GOST_WATERPROOFNESS:
+                raise ValueError(
+                    "Марка морозостойкости или водонепроницаемости вне списка ГОСТ."
+                )
+            return self
+        if self.concrete_aggregate not in {"granite", "ordinary"}:
+            raise ValueError("Укажите щебень таблицы: granite или ordinary.")
+        return self
+
+
+class CommercialPriceCatalogItem(BaseModel):
+    mark: str
+    concrete_grade: str | None = None
+    price: float
+
+
+class CommercialPriceCatalogResponse(BaseModel):
+    items: list[CommercialPriceCatalogItem] = Field(default_factory=list)
 
 
 class CommercialGenerateFilesRequest(BaseModel):
@@ -439,4 +487,16 @@ class CommercialSaveOfferResponse(BaseModel):
     totals: dict[str, Any]
     offer_identity: CommercialOfferIdentity
     result_card: CommercialSaveResultCard
+    file_notice: str | None = None
+
+
+class GuidCheckMissingItem(BaseModel):
+    product_kind: str
+    mark: str
+    reason: str
+    action_hint: str
+
+
+class GuidCheckResponse(BaseModel):
+    missing: list[GuidCheckMissingItem] = Field(default_factory=list)
 

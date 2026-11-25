@@ -55,6 +55,8 @@ pb.db
 # SQLite временные файлы
 *.db-shm
 *.db-wal
+# Снимки вида plita.db.bak-... и их -shm/-wal: маска *.db их не покрывает
+*.db.bak*
 
 # Сгенерированные файлы визуализации
 Визуализация_Раскладки/
@@ -62,6 +64,8 @@ Outputs/
 
 # Банк знаний с клиентскими данными
 банк знаний/
+# Чужие прайсы: код каталог не читает
+закупки/
 
 # Временная папка бота
 bot/tmp/
@@ -87,6 +91,17 @@ dist/
 _spec_snip.txt
 Лехе.md
 
+# Разовые локальные файлы, не часть серверной сборки
+test_kp.pdf
+temp_postfix_analysis.py
+check_prays_plity.py
+compare_order_kp.py
+compare_plates.py
+debug_price_xlsx.py
+inspect_db.py
+view_kp_db.py
+view_raw_material_costs.py
+
 # Локальные дампы pytest
 pytest_out*.txt
 pytest_summary.txt
@@ -100,3 +115,4 @@ agent-skills-main/
 
 #json files
 .app_data/drafts/
+.app_data/supply-contract-scans/

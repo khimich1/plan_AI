@@ -241,6 +241,21 @@ def _init_schema_impl(db_path: str = DEFAULT_DB) -> None:
         # Создаём индекс для plan_id (после того, как колонка точно существует)
         cur.execute('CREATE INDEX IF NOT EXISTS idx_plates_plan_id ON kp_plates(plan_id)')
 
+        # Ложная подпись «в производстве» у плит без плана, пока КП ещё у менеджера.
+        # Вне блока «колонки status ещё нет»: старый NULL → «в производстве» не повторяем.
+        cur.execute(
+            """
+            UPDATE kp_plates
+            SET status = NULL
+            WHERE status = 'в производстве'
+              AND (plan_id IS NULL OR TRIM(plan_id) = '')
+              AND kp_id IN (
+                  SELECT kp_id FROM kp_meta
+                  WHERE status IN ('в архиве', 'на согласовании')
+              )
+            """
+        )
+
         # P5: day_number — день производства, в который попала плита.
         # Записывается mark_plates_as_planned. Нужен, чтобы day_view мог читать
         # plates_info напрямую из БД и держать инвариант с complete_day.
@@ -354,6 +369,23 @@ def _init_schema_impl(db_path: str = DEFAULT_DB) -> None:
             )
             print("[DB] ✅ Колонка fbs_lm_delivery_enabled добавлена в kp_meta")
 
+        if "long_pile_delivery_enabled" not in meta_columns:
+            print("[DB] Миграция: добавляем колонку long_pile_delivery_enabled в kp_meta...")
+            cur.execute(
+                "ALTER TABLE kp_meta ADD COLUMN long_pile_delivery_enabled INTEGER DEFAULT 0"
+            )
+            print("[DB] ✅ Колонка long_pile_delivery_enabled добавлена в kp_meta")
+
+        if "long_pile_delivery_json" not in meta_columns:
+            print("[DB] Миграция: добавляем колонку long_pile_delivery_json в kp_meta...")
+            cur.execute("ALTER TABLE kp_meta ADD COLUMN long_pile_delivery_json TEXT")
+            print("[DB] ✅ Колонка long_pile_delivery_json добавлена в kp_meta")
+
+        if "paid_at" not in meta_columns:
+            print("[DB] Миграция: добавляем колонку paid_at в kp_meta...")
+            cur.execute("ALTER TABLE kp_meta ADD COLUMN paid_at TEXT")
+            print("[DB] ✅ Колонка paid_at добавлена в kp_meta")
+
         # Таблица kp_piles — позиции КП на сваи (отдельно от kp_plates)
         cur.execute('''
             CREATE TABLE IF NOT EXISTS kp_piles (
@@ -429,6 +461,25 @@ def _init_schema_impl(db_path: str = DEFAULT_DB) -> None:
             'CREATE INDEX IF NOT EXISTS idx_kp_id_bridge_piles ON kp_bridge_piles(kp_id)'
         )
 
+        # Таблица kp_composite_piles — позиции КП на составные сваи
+        cur.execute('''
+            CREATE TABLE IF NOT EXISTS kp_composite_piles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kp_id INTEGER NOT NULL,
+                position_number INTEGER NOT NULL,
+                mark TEXT NOT NULL,
+                concrete_grade TEXT NOT NULL,
+                qty INTEGER NOT NULL,
+                unit_price REAL NOT NULL,
+                discounted_price REAL NOT NULL,
+                line_id TEXT,
+                FOREIGN KEY (kp_id) REFERENCES KP_offers(kp_id) ON DELETE CASCADE
+            )
+        ''')
+        cur.execute(
+            'CREATE INDEX IF NOT EXISTS idx_kp_id_composite_piles ON kp_composite_piles(kp_id)'
+        )
+
         # Таблица kp_fbs — позиции КП на ФБС (отдельно от kp_piles / kp_bridge_piles)
         cur.execute('''
             CREATE TABLE IF NOT EXISTS kp_fbs (
@@ -448,9 +499,31 @@ def _init_schema_impl(db_path: str = DEFAULT_DB) -> None:
             'CREATE INDEX IF NOT EXISTS idx_kp_id_fbs ON kp_fbs(kp_id)'
         )
 
+        # История смены марки строки КП (D-history). Аддитивно для старых баз.
+        cur.execute('''
+            CREATE TABLE IF NOT EXISTS kp_mark_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kp_id INTEGER NOT NULL,
+                line_id TEXT NOT NULL,
+                product_kind TEXT,
+                mark_old TEXT,
+                mark_new TEXT,
+                unit_price_old REAL,
+                unit_price_new REAL,
+                changed_by TEXT,
+                changed_at TEXT NOT NULL,
+                source TEXT NOT NULL,
+                FOREIGN KEY (kp_id) REFERENCES KP_offers(kp_id) ON DELETE CASCADE
+            )
+        ''')
+        cur.execute(
+            'CREATE INDEX IF NOT EXISTS idx_kp_mark_history_kp ON kp_mark_history(kp_id)'
+        )
+
         # MNA-301: line_id на всех kp_* line-таблицах (idempotent ALTER для legacy БД).
         # kp_plates уже мигрирована выше (try/except рядом с unit_price); остальные — здесь.
         _ensure_line_id_columns(cur)
+        _ensure_concrete_spec_columns(cur)
 
         # === МИГРАЦИЯ: Добавляем nomenclature_id ===
         if 'nomenclature_id' not in columns:
@@ -475,6 +548,9 @@ def _init_schema_impl(db_path: str = DEFAULT_DB) -> None:
 
         _init_counterparties_schema(cur)
 
+        _init_supply_contract_schema(cur)
+        _remember_kp31_order_ids(conn)
+
         conn.commit()
     finally:
         conn.close()
@@ -493,6 +569,7 @@ def _ensure_line_id_columns(cur: sqlite3.Cursor) -> None:
         "kp_steps",
         "kp_marches",
         "kp_bridge_piles",
+        "kp_composite_piles",
         "kp_fbs",
     )
     for table in line_tables:
@@ -503,6 +580,32 @@ def _ensure_line_id_columns(cur: sqlite3.Cursor) -> None:
         print(f"[DB] Миграция: добавляем колонку line_id в {table}...")
         cur.execute(f"ALTER TABLE {table} ADD COLUMN line_id TEXT")
         print(f"[DB] ✅ Колонка line_id добавлена в {table}")
+
+
+def _ensure_concrete_spec_columns(cur: sqlite3.Cursor) -> None:
+    """Nullable F/W snapshot. kp_steps stays without these columns."""
+    tables = (
+        "kp_plates",
+        "kp_piles",
+        "kp_marches",
+        "kp_bridge_piles",
+        "kp_fbs",
+    )
+    columns_to_add = (
+        "frost_resistance",
+        "waterproofness",
+        "concrete_aggregate",
+        "concrete_spec_source",
+    )
+    for table in tables:
+        cur.execute(f"PRAGMA table_info({table})")
+        existing = {row[1] for row in cur.fetchall()}
+        for column in columns_to_add:
+            if column in existing:
+                continue
+            print(f"[DB] Миграция: добавляем колонку {column} в {table}...")
+            cur.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+            print(f"[DB] ✅ Колонка {column} добавлена в {table}")
 
 
 def _init_counterparties_schema(cur: sqlite3.Cursor) -> None:
@@ -548,6 +651,223 @@ def _init_counterparties_schema(cur: sqlite3.Cursor) -> None:
             cur.execute(sql)
         except sqlite3.OperationalError:
             pass
+
+
+# Дата и реквизиты бланка пустые, пока блок договора не сохранён (CDC-002).
+# number, status, created_at и created_by_user_id остаются обязательными.
+_SUPPLY_CONTRACT_NULLABLE_COLUMNS = frozenset(
+    {
+        "contract_date",
+        "manager_name",
+        "legal_form",
+        "full_name",
+        "short_name",
+        "signatory_name",
+        "signatory_verb",
+        "authority_basis",
+        "inn",
+        "ogrn",
+        "legal_address",
+        "email",
+        "bank_name",
+        "account",
+        "corr_account",
+        "bik",
+    }
+)
+_SUPPLY_CONTRACT_REBUILD_IF_NOTNULL = ("contract_date", "legal_form")
+_SUPPLY_CONTRACT_ONE_ACTIVE_INDEX = """
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_supply_contract_one_active
+    ON supply_contract(counterparty_id)
+    WHERE status != 'отмена не будем работать' AND counterparty_id IS NOT NULL
+"""
+
+
+def _init_supply_contract_schema(cur: sqlite3.Cursor) -> None:
+    """Договор поставки на контрагента. КП хранит только место под ответ 1С.
+
+    Один действующий договор на ``counterparty_id``: частичный уникальный
+    индекс не включает «отмена не будем работать» и строки без связи.
+    Дата и реквизиты бланка могут быть пустыми, пока блок договора не сохранён.
+    """
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS supply_contract (
+            id INTEGER PRIMARY KEY,
+            counterparty_id INTEGER NULL REFERENCES counterparties(id),
+            imported_name TEXT,
+            number TEXT NOT NULL UNIQUE,
+            contract_date TEXT,
+            manager_name TEXT,
+            status TEXT NOT NULL DEFAULT 'нет',
+            scan_note TEXT,
+            scan_path TEXT,
+            legal_form TEXT,
+            full_name TEXT,
+            short_name TEXT,
+            signatory_position TEXT,
+            signatory_name TEXT,
+            signatory_verb TEXT,
+            authority_basis TEXT,
+            poa_number TEXT,
+            poa_date TEXT,
+            inn TEXT,
+            kpp TEXT,
+            ogrn TEXT,
+            legal_address TEXT,
+            postal_address TEXT,
+            phone TEXT,
+            email TEXT,
+            bank_name TEXT,
+            account TEXT,
+            corr_account TEXT,
+            bik TEXT,
+            edo_operator TEXT,
+            edo_id TEXT,
+            okved TEXT,
+            created_at TEXT NOT NULL,
+            created_by_user_id INTEGER NOT NULL
+        )
+        """
+    )
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS supply_contract_event (
+            id INTEGER PRIMARY KEY,
+            contract_id INTEGER NOT NULL REFERENCES supply_contract(id),
+            field TEXT NOT NULL,
+            old_value TEXT,
+            new_value TEXT,
+            user_id INTEGER NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    _migrate_supply_contract_nullable_requisites(cur)
+    cur.execute(_SUPPLY_CONTRACT_ONE_ACTIVE_INDEX)
+    for sql in (
+        "ALTER TABLE KP_offers ADD COLUMN order_number_1c TEXT",
+        "ALTER TABLE KP_offers ADD COLUMN order_status_1c TEXT",
+        "ALTER TABLE KP_offers ADD COLUMN uid_order_1c TEXT",
+        "ALTER TABLE KP_offers ADD COLUMN uid_kp_1c TEXT",
+        "ALTER TABLE KP_offers ADD COLUMN invoice_snapshot_hash TEXT",
+        "ALTER TABLE KP_offers ADD COLUMN invoice_warehouse TEXT",
+        "ALTER TABLE KP_offers ADD COLUMN specification_json TEXT",
+        "ALTER TABLE supply_contract ADD COLUMN okved TEXT",
+    ):
+        try:
+            cur.execute(sql)
+        except sqlite3.OperationalError:
+            pass
+
+
+def _sql_ident(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _supply_contract_columns(cur: sqlite3.Cursor) -> list[tuple]:
+    cur.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'supply_contract'"
+    )
+    if cur.fetchone() is None:
+        return []
+    cur.execute("PRAGMA table_info(supply_contract)")
+    return list(cur.fetchall())
+
+
+def _supply_contract_needs_nullable_rebuild(columns: list[tuple]) -> bool:
+    by_name = {str(row[1]): row for row in columns}
+    return any(
+        int(by_name[name][3] or 0) == 1
+        for name in _SUPPLY_CONTRACT_REBUILD_IF_NOTNULL
+        if name in by_name
+    )
+
+
+def _supply_contract_foreign_keys(cur: sqlite3.Cursor) -> dict[str, str]:
+    cur.execute("PRAGMA foreign_key_list(supply_contract)")
+    clauses: dict[str, str] = {}
+    for row in cur.fetchall():
+        from_col = str(row[3])
+        clause = (
+            f"REFERENCES {_sql_ident(str(row[2]))}({_sql_ident(str(row[4]))})"
+        )
+        on_update = str(row[5] or "")
+        on_delete = str(row[6] or "")
+        if on_update.upper() not in {"", "NO ACTION"}:
+            clause += f" ON UPDATE {on_update}"
+        if on_delete.upper() not in {"", "NO ACTION"}:
+            clause += f" ON DELETE {on_delete}"
+        clauses[from_col] = clause
+    return clauses
+
+
+def _rebuilt_supply_contract_column(row: tuple, foreign_keys: dict[str, str]) -> str:
+    name = str(row[1])
+    col_type = str(row[2] or "").strip()
+    notnull = int(row[3] or 0) == 1
+    default = row[4]
+    parts = [_sql_ident(name)]
+    if col_type:
+        parts.append(col_type)
+    if int(row[5] or 0) == 1:
+        parts.append("PRIMARY KEY")
+    elif notnull and name not in _SUPPLY_CONTRACT_NULLABLE_COLUMNS:
+        parts.append("NOT NULL")
+    if name == "number":
+        parts.append("UNIQUE")
+    if default is not None:
+        parts.append(f"DEFAULT {default}")
+    reference = foreign_keys.get(name)
+    if reference:
+        parts.append(reference)
+    return " ".join(parts)
+
+
+def _rebuild_supply_contract_nullable(
+    cur: sqlite3.Cursor,
+    columns: list[tuple],
+    foreign_keys: dict[str, str],
+) -> None:
+    body = ",\n".join(
+        _rebuilt_supply_contract_column(row, foreign_keys) for row in columns
+    )
+    cur.execute("DROP TABLE IF EXISTS supply_contract_nullable")
+    cur.execute(f"CREATE TABLE supply_contract_nullable (\n{body}\n)")
+    names = ", ".join(_sql_ident(str(row[1])) for row in columns)
+    cur.execute(
+        f"INSERT INTO supply_contract_nullable ({names}) "
+        f"SELECT {names} FROM supply_contract"
+    )
+    cur.execute("DROP TABLE supply_contract")
+    cur.execute("ALTER TABLE supply_contract_nullable RENAME TO supply_contract")
+    cur.execute(_SUPPLY_CONTRACT_ONE_ACTIVE_INDEX)
+
+
+def _migrate_supply_contract_nullable_requisites(cur: sqlite3.Cursor) -> None:
+    """Снимает NOT NULL с даты и реквизитов, если таблица ещё старая.
+
+    SQLite не ослабляет NOT NULL через ALTER COLUMN. Пока ``contract_date``
+    или ``legal_form`` обязательны, таблица пересоздаётся: те же колонки,
+    копия по именам, прежний частичный уникальный индекс.
+    """
+    columns = _supply_contract_columns(cur)
+    if not _supply_contract_needs_nullable_rebuild(columns):
+        return
+    foreign_keys = _supply_contract_foreign_keys(cur)
+    print("[DB] Миграция: пересоздаём supply_contract (пустые реквизиты и дата)...")
+    # PRAGMA foreign_keys внутри открытой транзакции молча не действует.
+    cur.connection.commit()
+    cur.execute("PRAGMA foreign_keys = OFF")
+    try:
+        _rebuild_supply_contract_nullable(cur, columns, foreign_keys)
+        cur.connection.commit()
+    except Exception:
+        cur.connection.rollback()
+        raise
+    finally:
+        cur.execute("PRAGMA foreign_keys = ON")
+    print("[DB] ✅ supply_contract: реквизиты и дата допускают пустое значение")
 
 
 def _init_gsm_schema(cur: sqlite3.Cursor) -> None:
@@ -684,6 +1004,34 @@ def _init_gsm_schema(cur: sqlite3.Cursor) -> None:
     cur.execute(
         'CREATE INDEX IF NOT EXISTS idx_gsm_waybill_vehicle_date '
         'ON gsm_waybill(vehicle_id, date)'
+    )
+
+    # Timesheet history is append-only; days of a period are replaced on reimport.
+    # No UNIQUE(driver_id, date): the 30.06 anchor still has one person on two cars.
+    cur.execute('''
+        CREATE TABLE IF NOT EXISTS gsm_timesheet_batch (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            filename TEXT NOT NULL,
+            period_from TEXT NOT NULL,
+            period_to TEXT NOT NULL,
+            rows_total INTEGER,
+            matched INTEGER,
+            uploaded_by TEXT,
+            uploaded_at TEXT NOT NULL
+        )
+    ''')
+    cur.execute('''
+        CREATE TABLE IF NOT EXISTS gsm_timesheet_day (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            batch_id INTEGER NOT NULL REFERENCES gsm_timesheet_batch(id),
+            driver_id INTEGER NOT NULL REFERENCES gsm_driver(id),
+            date TEXT NOT NULL,
+            code TEXT NOT NULL
+        )
+    ''')
+    cur.execute(
+        'CREATE INDEX IF NOT EXISTS idx_gsm_timesheet_day_driver_date '
+        'ON gsm_timesheet_day(driver_id, date)'
     )
 
 
@@ -1065,6 +1413,86 @@ def _migrate_completed_plates_for_sgp(cur: sqlite3.Cursor) -> None:
     )
     cur.execute("PRAGMA foreign_keys = ON")
     print("[DB] ✅ completed_plates мигрирована под СГП")
+
+class KpOrderIdConflictError(ValueError):
+    """Уже записанный номер или УИД отличается от нового. Строка не меняется."""
+
+
+_ORDER_ID_COLUMNS = ("order_number_1c", "uid_order_1c", "uid_kp_1c")
+_KP31_ORDER_IDS = (
+    "469",
+    "9cfb5882-bd7e-11f1-9e1d-d8bbc1d1be1f",
+    "9cfb5881-bd7e-11f1-9e1d-d8bbc1d1be1f",
+)
+
+
+def _clean_order_id(value: object) -> str:
+    if value is None:
+        return ""
+    return str(value).strip()
+
+
+def record_kp_order_ids(
+    conn: sqlite3.Connection,
+    kp_id: int,
+    *,
+    order_number: str,
+    uid_order: str,
+    uid_kp: str,
+) -> None:
+    """Заполняет пустые идентификаторы заказа.
+
+    Совпадение с уже лежащими значениями ничего не меняет. Отличие хотя бы
+    в одном непустом поле — отказ, строка остаётся как была. Нет строки КП —
+    запись не создаётся.
+    """
+    row = conn.execute(
+        f"SELECT {', '.join(_ORDER_ID_COLUMNS)} FROM KP_offers WHERE kp_id = ?",
+        (int(kp_id),),
+    ).fetchone()
+    if row is None:
+        return
+    incoming = (
+        _clean_order_id(order_number),
+        _clean_order_id(uid_order),
+        _clean_order_id(uid_kp),
+    )
+    stored = tuple(_clean_order_id(value) for value in row)
+    if any(old and old != new for old, new in zip(stored, incoming)):
+        raise KpOrderIdConflictError(
+            "Идентификаторы заказа из 1С уже записаны и отличаются"
+        )
+    updates = {
+        column: new
+        for column, old, new in zip(_ORDER_ID_COLUMNS, stored, incoming)
+        if not old and new
+    }
+    if not updates:
+        return
+    assignments = ", ".join(f"{column} = ?" for column in updates)
+    conn.execute(
+        f"UPDATE KP_offers SET {assignments} WHERE kp_id = ?",
+        (*updates.values(), int(kp_id)),
+    )
+
+
+def _remember_kp31_order_ids(conn: sqlite3.Connection) -> None:
+    """КП 31: пустые колонки получают номер и УИД из уже принятого ответа.
+
+    Отказ на уже заполненной строке не останавливает инициализацию схемы.
+    """
+    number, uid_order, uid_kp = _KP31_ORDER_IDS
+    try:
+        record_kp_order_ids(
+            conn,
+            31,
+            order_number=number,
+            uid_order=uid_order,
+            uid_kp=uid_kp,
+        )
+    except KpOrderIdConflictError:
+        print("[DB] КП 31: идентификаторы заказа уже записаны и отличаются, строка не изменена")
+
 
 def ensure_schema(db_path: str = DEFAULT_DB) -> None:
     """Idempotent schema initialization (once per absolute db path per process)."""

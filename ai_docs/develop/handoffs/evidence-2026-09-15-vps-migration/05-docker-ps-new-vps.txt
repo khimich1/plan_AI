@@ -1,0 +1,18 @@
+# Новый VPS himych / hostname msk-1-vm-vbf8 / IP 5.129.200.30
+# 2026-09-15 после up завода и химии
+
+# завод
+NAME                    IMAGE                     STATUS
+plan_zavod-backend-1    plan-wed-backend:split    Up (health: starting → healthy)
+plan_zavod-frontend-1   plan-wed-frontend:split   Up, 0.0.0.0:80->80, 0.0.0.0:443->443
+
+# химия (обязательно: docker compose -f docker-compose.yml -f docker-compose.prod.yml)
+NAME            IMAGE                    STATUS                    PORTS
+chim-backend    chim_web-backend         Up (healthy)              8000/tcp
+chim-frontend   chim_web-frontend        Up (healthy)              3000/tcp
+chim-nginx      nginx:1.27-alpine        Up                        127.0.0.1:8080->80/tcp
+chim-postgres   pgvector/pgvector:pg16   Up (healthy)              5432/tcp  (без HostPort)
+
+ss: 5432 на хосте не слушает — так и надо.
+Предупреждение Compose: volume chim_web_backend_data already exists but was not created by Docker Compose
+— том создали вручную до up, Compose его использует.

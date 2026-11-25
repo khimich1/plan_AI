@@ -27,14 +27,14 @@ try:
     from .cargo_delivery_pricing import (
         cargo_delivery_trips_count,
         delivery_service_charge_rub,
-        total_order_cargo_weight_kg,
+        document_cargo_weight_kg,
     )
     from .kp_plate_weight import resolve_kp_line_weight_kg
 except ImportError:
     from cargo_delivery_pricing import (
         cargo_delivery_trips_count,
         delivery_service_charge_rub,
-        total_order_cargo_weight_kg,
+        document_cargo_weight_kg,
     )
     from kp_plate_weight import resolve_kp_line_weight_kg
 
@@ -212,12 +212,14 @@ from core.commercial_pricing import (  # noqa: E402
     calculate_total_cost as _calculate_total_cost,
     format_phone,
     is_bridge_pile_order,
+    is_composite_pile_order,
     is_fbs_order,
     is_march_order,
     is_pile_order,
     is_step_order,
     kp_delivery_export_lines,
     lookup_bridge_pile_price,
+    lookup_composite_pile_price,
     lookup_fbs_price,
     lookup_march_price,
     lookup_pile_price,
@@ -235,6 +237,9 @@ def calculate_total_cost(
     pile_catalog_db_path: str | None = None,
     fbs_lm_delivery_enabled: bool = False,
     weight_catalog_db_path: str | None = None,
+    long_pile_delivery_enabled: bool = False,
+    long_pile_delivery: dict | None = None,
+    kp_id: int | None = None,
 ) -> Dict:
     return _calculate_total_cost(
         order_data,
@@ -246,6 +251,9 @@ def calculate_total_cost(
         pile_catalog_db_path=pile_catalog_db_path,
         fbs_lm_delivery_enabled=fbs_lm_delivery_enabled,
         weight_catalog_db_path=weight_catalog_db_path,
+        long_pile_delivery_enabled=long_pile_delivery_enabled,
+        long_pile_delivery=long_pile_delivery,
+        kp_id=kp_id,
     )
 
 
@@ -296,6 +304,8 @@ def _resolve_line_unit_price(item: Dict, *, order_mode: str) -> float:
         return lookup_pile_price(mark, grade, db_path=DB_PATH)
     if pt in ("bridge_piles", "bridge_pile"):
         return lookup_bridge_pile_price(mark, grade, db_path=DB_PATH)
+    if pt in ("composite_piles", "composite_pile"):
+        return lookup_composite_pile_price(mark, grade, db_path=DB_PATH)
     if pt == "fbs":
         return lookup_fbs_price(mark, grade, db_path=DB_PATH)
     if pt in ("marches", "march"):
@@ -337,6 +347,9 @@ def generate_commercial_offer_pdf(
     pile_catalog_db_path: Optional[str] = None,
     fbs_lm_delivery_enabled: bool = False,
     weight_catalog_db_path: Optional[str] = None,
+    long_pile_delivery_enabled: bool = False,
+    long_pile_delivery: Optional[Dict] = None,
+    suppress_company_contacts: bool = False,
 ) -> io.BytesIO:
     """
     Генерирует коммерческое предложение в формате PDF, повторяя фирменное
@@ -356,6 +369,7 @@ def generate_commercial_offer_pdf(
         delivery_conditions: условия поставки (пусто — только заголовок, как в XLSX)
         payment_conditions: условия оплаты (пусто — стандартный текст 100% предоплаты)
         append_batches: metadata заходов (для unified при multi-append одного типа)
+        suppress_company_contacts: не подставлять заводские контакты, если у менеджера пустая пара
     
     Note:
         Детальная разбивка компонентов НЕ включается в PDF.
@@ -498,12 +512,17 @@ def generate_commercial_offer_pdf(
     story.append(Paragraph(COMPANY_ADDRESS, style_header_info))
     
     # 2. Контакты менеджера (отдельной строкой)
-    if manager_phone and manager_email:
-        contacts_text = f"Тел.: {format_phone(manager_phone)}, email: {manager_email}"
-    elif manager_phone:
-        contacts_text = f"Тел.: {format_phone(manager_phone)}"
-    elif manager_email:
-        contacts_text = f"Email: {manager_email}"
+    phone = (manager_phone or "").strip()
+    email = (manager_email or "").strip()
+    if phone and email:
+        contacts_text = f"Тел.: {format_phone(phone)}, email: {email}"
+    elif phone:
+        contacts_text = f"Тел.: {format_phone(phone)}"
+    elif email:
+        contacts_text = f"Email: {email}"
+    elif suppress_company_contacts:
+        # Контактов менеджера нет — завод не подставляем
+        contacts_text = ""
     else:
         # Fallback: контакты компании, если нет контактов менеджера
         contacts_text = f"Тел.: {COMPANY_PHONE}, Email: {COMPANY_EMAIL}"
@@ -541,6 +560,7 @@ def generate_commercial_offer_pdf(
     unified = is_unified_commercial_document(order_data, append_batches=append_batches)
     pile_order = is_pile_order(order_data)
     bridge_pile_order = is_bridge_pile_order(order_data)
+    composite_pile_order = is_composite_pile_order(order_data)
     fbs_order = is_fbs_order(order_data)
     march_order = is_march_order(order_data)
     step_order = is_step_order(order_data)
@@ -559,9 +579,10 @@ def generate_commercial_offer_pdf(
         pile_catalog_db_path=pile_catalog_db_path,
         fbs_lm_delivery_enabled=fbs_lm_delivery_enabled,
         weight_catalog_db_path=weight_catalog_db_path,
+        long_pile_delivery_enabled=long_pile_delivery_enabled,
+        long_pile_delivery=long_pile_delivery,
+        kp_id=kp_db_id,
     )
-    total_weight = 0.0
-
     if unified:
         order_mode = "unified"
     elif pile_order:
@@ -587,9 +608,6 @@ def generate_commercial_offer_pdf(
 
         if unified:
             pt = line_product_type(item)
-            if pt == "plates":
-                _, line_kg = resolve_kp_line_weight_kg(item)
-                total_weight += line_kg
             table_data.append([
                 str(idx),
                 escape(product_type_label(pt)),
@@ -600,7 +618,7 @@ def generate_commercial_offer_pdf(
             ])
             continue
 
-        if pile_order or bridge_pile_order or fbs_order or march_order:
+        if pile_order or bridge_pile_order or composite_pile_order or fbs_order or march_order:
             mark_raw = str(item.get('mark') or item.get('name') or '')
             grade_raw = str(item.get('concrete_grade') or 'B25')
             table_data.append([
@@ -627,7 +645,6 @@ def generate_commercial_offer_pdf(
         name_raw = item.get('name', 'Плиты ПБ')
         name = escape(name_raw)
         _, total_item_weight = resolve_kp_line_weight_kg(item)
-        total_weight += total_item_weight
         weight_str = _format_money_ru(total_item_weight)
         table_data.append([
             str(idx),
@@ -650,7 +667,7 @@ def generate_commercial_offer_pdf(
         idx = str(len(table_data))
         if unified:
             table_data.append([idx, "", label, trips, price, amount])
-        elif pile_order or bridge_pile_order or fbs_order or march_order:
+        elif pile_order or bridge_pile_order or composite_pile_order or fbs_order or march_order:
             table_data.append([idx, label, "", trips, price, amount])
         elif step_order:
             table_data.append([idx, label, trips, price, amount])
@@ -673,7 +690,7 @@ def generate_commercial_offer_pdf(
             col_widths = [content_width * ratio for ratio in ratios]
         else:
             col_widths = [no_width, type_width, name_width, qty_width, price_width, sum_width]
-    elif pile_order or bridge_pile_order or fbs_order or march_order:
+    elif pile_order or bridge_pile_order or composite_pile_order or fbs_order or march_order:
         grade_width = 32 * mm
         fixed_total = no_width + grade_width + qty_width + price_width + sum_width
         name_width = content_width - fixed_total
@@ -752,6 +769,11 @@ def generate_commercial_offer_pdf(
     # Она сохраняется в отдельный Excel файл и отправляется вместе с PDF
     
     total_items = len(table_data) - 1
+    total_weight = document_cargo_weight_kg(
+        order_data,
+        pile_catalog_db_path=pile_catalog_db_path,
+        weight_catalog_db_path=weight_catalog_db_path,
+    )
     weight_summary = f"{total_weight:,.3f}".replace(',', 'X').replace('.', ',').replace('X', ' ')
     subtotal_str = _format_money_ru(totals['subtotal'])
     total_with_vat_str = _format_money_ru(totals['total_with_vat'])

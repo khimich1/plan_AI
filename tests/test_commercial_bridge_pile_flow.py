@@ -125,6 +125,27 @@ def test_create_bridge_pile_draft_with_text(client: TestClient, auth_cookie: dic
         assert row.get("product_type") == "bridge_piles"
 
 
+def test_create_bridge_pile_draft_gost_sht_keeps_display(
+    client: TestClient, auth_cookie: dict[str, str]
+) -> None:
+    factory = client.post(
+        "/api/v1/commercial/drafts",
+        data={"product_type": "bridge_piles", "text": "C8-35T1 2"},
+    )
+    gost = client.post(
+        "/api/v1/commercial/drafts",
+        data={"product_type": "bridge_piles", "text": "C 8.35-T1 2 шт"},
+    )
+    assert gost.status_code == 200, gost.text
+    factory_row = factory.json()["order_data"][0]
+    row = gost.json()["order_data"][0]
+    assert row["qty"] == 2
+    assert row["unit_price"] == pytest.approx(factory_row["unit_price"], rel=1e-6)
+    assert "8.35" in row["mark"]
+    assert "T1" in row["mark"].upper().replace("Т", "T")
+    assert "8.35" in row["name"]
+
+
 def test_bulk_grade_skips_unavailable_with_warning(
     client: TestClient, auth_cookie: dict[str, str]
 ) -> None:
@@ -400,3 +421,31 @@ def test_bridge_tender_trips_pending_c18_then_override_save_archive_patch(
     assert body["pile_trips"] == 47
     assert body["pile_logistics_cost"] == pytest.approx(2000.0)
     assert body["pile_delivery_total"] == pytest.approx(94000.0)
+
+
+def test_new_bridge_pile_grades_get_table_frost_pair(
+    client: TestClient,
+    auth_cookie: dict[str, str],
+) -> None:
+    b25 = client.post(
+        "/api/v1/commercial/drafts",
+        data={"product_type": "bridge_piles", "text": "C8-35В4 B25 2"},
+    )
+    assert b25.status_code == 200, b25.text
+    row = b25.json()["order_data"][0]
+    assert row["frost_resistance"] == "F200"
+    assert row["waterproofness"] == "W8"
+    assert row["concrete_aggregate"] == "granite"
+    assert row["concrete_spec_source"] == "table"
+
+    b30 = client.post(
+        "/api/v1/commercial/drafts",
+        data={"product_type": "bridge_piles", "text": "C13-40T3 B30 1"},
+    )
+    assert b30.status_code == 200, b30.text
+    row30 = b30.json()["order_data"][0]
+    assert row30["concrete_grade"] == "B30"
+    assert row30["frost_resistance"] == "F300"
+    assert row30["waterproofness"] == "W10"
+    assert row30["concrete_aggregate"] == "granite"
+    assert row30["concrete_spec_source"] == "table"

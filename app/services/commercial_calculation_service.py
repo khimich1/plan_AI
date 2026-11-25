@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from core.commercial_offer_xlsx import DB_PATH
-from core.commercial_pricing import calculate_total_cost, ensure_order_priced
+from core.commercial_pricing import calculate_total_cost
 
 # Wizard / calculate prerequisite messages (single source of truth).
 ERR_EMPTY_PLATES = "Список плит пустой."
@@ -11,14 +11,30 @@ ERR_EMPTY_PILES = "Список свай пустой."
 ERR_EMPTY_STEPS = "Список ступеней пустой."
 ERR_EMPTY_MARCHES = "Список маршей пустой."
 ERR_EMPTY_BRIDGE_PILES = "Список мостовых свай пустой."
+ERR_EMPTY_COMPOSITE_PILES = "Список составных свай пустой."
 ERR_EMPTY_FBS = "Список ФБС пустой."
 ERR_WIDE_PLATES = "Сначала примите решение по позициям шире стандартной."
 ERR_INVALID_WIDTHS = "Нестандартная ширина: замените на заводской рез или исключите позицию."
 ERR_UNPRICED_PLATES = "Сначала примите решение по позициям без цены в прайсе."
+ERR_UNPARSED_LINES = "Есть неразобранные строки — исправьте список перед расчётом."
 ERR_NO_MANAGER = "Выберите менеджера."
 ERR_NO_CLIENT = "Укажите клиента."
 ERR_NO_DELIVERY = "Укажите условия поставки."
 ERR_NO_PAYMENT = "Укажите условия оплаты."
+
+
+def _kp_id_from_offer_metadata(metadata: dict[str, Any]) -> int | None:
+    """Сохранённый номер, если визард уже привязан к КП. До первого сохранения — None."""
+    saved = metadata.get("saved_offer") or {}
+    raw = saved.get("kp_id") if isinstance(saved, dict) else None
+    if raw is None:
+        raw = metadata.get("resume_kp_id")
+    if raw is None or raw == "":
+        return None
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
 
 
 class CommercialCalculationService:
@@ -41,6 +57,10 @@ class CommercialCalculationService:
         return str(metadata.get("product_type", "plates") or "plates").lower() == "bridge_piles"
 
     @staticmethod
+    def is_composite_pile_draft(metadata: dict[str, Any]) -> bool:
+        return str(metadata.get("product_type", "plates") or "plates").lower() == "composite_piles"
+
+    @staticmethod
     def is_fbs_draft(metadata: dict[str, Any]) -> bool:
         return str(metadata.get("product_type", "plates") or "plates").lower() == "fbs"
 
@@ -61,6 +81,7 @@ class CommercialCalculationService:
             or self.is_step_draft(metadata)
             or self.is_march_draft(metadata)
             or self.is_bridge_pile_draft(metadata)
+            or self.is_composite_pile_draft(metadata)
             or self.is_fbs_draft(metadata)
         )
 
@@ -124,10 +145,9 @@ class CommercialCalculationService:
             return False
 
     def _client_ready(self, metadata: dict[str, Any]) -> bool:
-        # Archive resume keeps sticky header; create-path needs a catalog pick.
-        if metadata.get("resume_kp_id") is not None:
-            return bool(str(metadata.get("client_name") or "").strip())
-        return self.has_counterparty_id(metadata)
+        if self.has_counterparty_id(metadata):
+            return True
+        return bool(str(metadata.get("client_name") or "").strip())
 
     def _metadata_errors(self, metadata: dict[str, Any]) -> list[str]:
         errors: list[str] = []
@@ -156,15 +176,18 @@ class CommercialCalculationService:
                 errors.append(ERR_EMPTY_MARCHES)
             elif self.is_bridge_pile_draft(metadata):
                 errors.append(ERR_EMPTY_BRIDGE_PILES)
+            elif self.is_composite_pile_draft(metadata):
+                errors.append(ERR_EMPTY_COMPOSITE_PILES)
             elif self.is_fbs_draft(metadata):
                 errors.append(ERR_EMPTY_FBS)
             elif self.is_pile_draft(metadata):
                 errors.append(ERR_EMPTY_PILES)
             else:
                 errors.append(ERR_EMPTY_PLATES)
+        if self.is_composite_pile_draft(metadata) and (metadata.get("unparsed_lines") or []):
+            errors.append(ERR_UNPARSED_LINES)
         errors.extend(self._wide_plate_errors(metadata, order_data=order_data))
         errors.extend(self._invalid_width_errors(metadata, order_data=order_data))
-        errors.extend(self._unpriced_plate_errors(metadata, order_data=order_data))
         errors.extend(self._metadata_errors(metadata))
         return errors
 
@@ -207,7 +230,6 @@ class CommercialCalculationService:
         )
         if errors:
             raise ValueError(errors[0])
-        ensure_order_priced(list(order_data), db_path=str(DB_PATH))
 
     def unpriced_position_labels(self, order_data: list[Any]) -> list[str]:
         from core.commercial_pricing import collect_unpriced_positions
@@ -224,6 +246,9 @@ class CommercialCalculationService:
         pile_logistics_cost: float = 0.0,
         pile_trip_overrides: dict[str, int] | None = None,
         fbs_lm_delivery_enabled: bool = False,
+        long_pile_delivery_enabled: bool = False,
+        long_pile_delivery: dict | None = None,
+        kp_id: int | None = None,
     ) -> dict[str, Any]:
         from core.pile_trip_pricing import coerce_pile_trip_overrides
 
@@ -236,6 +261,9 @@ class CommercialCalculationService:
             pile_logistics_cost=pile_logistics_cost,
             pile_trip_overrides=coerce_pile_trip_overrides(pile_trip_overrides),
             fbs_lm_delivery_enabled=fbs_lm_delivery_enabled,
+            long_pile_delivery_enabled=long_pile_delivery_enabled,
+            long_pile_delivery=long_pile_delivery,
+            kp_id=kp_id,
         )
 
     def compute_totals_from_metadata(
@@ -245,7 +273,10 @@ class CommercialCalculationService:
         *,
         require_all_priced: bool = False,
     ) -> dict[str, Any]:
-        from core.commercial_pricing import coerce_fbs_lm_delivery_enabled
+        from core.commercial_pricing import (
+            coerce_fbs_lm_delivery_enabled,
+            coerce_long_pile_delivery_enabled,
+        )
         from core.pile_trip_pricing import coerce_pile_trip_overrides
 
         return self.compute_totals(
@@ -260,4 +291,9 @@ class CommercialCalculationService:
             fbs_lm_delivery_enabled=coerce_fbs_lm_delivery_enabled(
                 metadata.get("fbs_lm_delivery_enabled")
             ),
+            long_pile_delivery_enabled=coerce_long_pile_delivery_enabled(
+                metadata.get("long_pile_delivery_enabled")
+            ),
+            long_pile_delivery=metadata.get("long_pile_delivery"),
+            kp_id=_kp_id_from_offer_metadata(metadata),
         )

@@ -2,18 +2,28 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from enum import Enum
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.counterparties import (
+    COUNTERPARTY_CODE_1C_MAX_LENGTH,
+    COUNTERPARTY_INN_MAX_LENGTH,
+    COUNTERPARTY_KPP_MAX_LENGTH,
+    COUNTERPARTY_NAME_MAX_LENGTH,
+)
 from app.schemas.sgp import SgpProgress
 from core.production.capacity import TRACKS_PER_DAY_HARD_CAP
 
 
-ArchiveSection = Literal["archived", "in_production", "completed"]
+ArchiveSection = Literal["archived", "on_approval", "in_production", "completed"]
 ArchiveFileKind = Literal["pdf", "xlsx", "schema", "xlsx_delivery_in_unit"]
-ProductType = Literal["plates", "piles", "steps", "marches", "bridge_piles", "fbs", "mixed"]
-ArchiveProductTypeFilter = Literal["all", "plates", "piles", "steps", "marches", "bridge_piles"]
+ProductType = Literal[
+    "plates", "piles", "steps", "marches", "bridge_piles", "composite_piles", "fbs", "mixed"
+]
+ArchiveProductTypeFilter = Literal[
+    "all", "plates", "piles", "steps", "marches", "bridge_piles", "composite_piles"
+]
 
 
 class ArchiveOfferListItem(BaseModel):
@@ -48,6 +58,7 @@ class ArchiveOfferListItem(BaseModel):
         default_factory=list,
         description="Типы номенклатуры в КП для бейджей (Q3: N badges; mixed → concrete types).",
     )
+    counterparty_id: int | None = None
 
 
 class ArchivePileItem(BaseModel):
@@ -57,6 +68,10 @@ class ArchivePileItem(BaseModel):
     qty: int = 0
     unit_price: float | None = None
     discounted_price: float | None = None
+    frost_resistance: str | None = None
+    waterproofness: str | None = None
+    concrete_aggregate: str | None = None
+    concrete_spec_source: str | None = None
 
 
 class ArchiveStepItem(BaseModel):
@@ -74,6 +89,10 @@ class ArchiveMarchItem(BaseModel):
     qty: int = 0
     unit_price: float | None = None
     discounted_price: float | None = None
+    frost_resistance: str | None = None
+    waterproofness: str | None = None
+    concrete_aggregate: str | None = None
+    concrete_spec_source: str | None = None
 
 
 class ArchiveBridgePileItem(BaseModel):
@@ -83,7 +102,19 @@ class ArchiveBridgePileItem(BaseModel):
     qty: int = 0
     unit_price: float | None = None
     discounted_price: float | None = None
+    frost_resistance: str | None = None
+    waterproofness: str | None = None
+    concrete_aggregate: str | None = None
+    concrete_spec_source: str | None = None
 
+
+class ArchiveCompositePileItem(BaseModel):
+    position_number: int | None = None
+    mark: str = ""
+    concrete_grade: str = ""
+    qty: int = 0
+    unit_price: float | None = None
+    discounted_price: float | None = None
 
 
 class ArchiveFbsItem(BaseModel):
@@ -93,6 +124,10 @@ class ArchiveFbsItem(BaseModel):
     qty: int = 0
     unit_price: float | None = None
     discounted_price: float | None = None
+    frost_resistance: str | None = None
+    waterproofness: str | None = None
+    concrete_aggregate: str | None = None
+    concrete_spec_source: str | None = None
 
 
 class ArchivePlateItem(BaseModel):
@@ -108,6 +143,10 @@ class ArchivePlateItem(BaseModel):
     unit_weight: float | None = None
     total_weight: float | None = None
     status: str | None = None
+    frost_resistance: str | None = None
+    waterproofness: str | None = None
+    concrete_aggregate: str | None = None
+    concrete_spec_source: str | None = None
 
 
 class ArchiveOfferFinance(BaseModel):
@@ -169,6 +208,15 @@ class KpReadinessPositionsResponse(BaseModel):
     count: int
 
 
+class MarkChangeNote(BaseModel):
+    """Последняя замена марки в истории КП."""
+
+    mark_old: str
+    mark_new: str
+    changed_at: str
+    changed_by: str | None = None
+
+
 class ArchiveOfferDetails(BaseModel):
     """Полная карточка КП для страницы архива."""
 
@@ -177,6 +225,7 @@ class ArchiveOfferDetails(BaseModel):
     customer_name: str | None = None
     customer_inn: str | None = None
     customer_kpp: str | None = None
+    counterparty_id: int | None = None
     manager_name: str | None = None
     status: str | None = None
     execution_terms: str | None = None
@@ -197,6 +246,10 @@ class ArchiveOfferDetails(BaseModel):
     fbs_lm_delivery_ready: bool = True
     fbs_lm_pending_marks: list[str] = Field(default_factory=list)
     fbs_lm_delivery_enabled: bool = False
+    long_pile_delivery_enabled: bool = False
+    long_pile_delivery_total: float = 0.0
+    long_pile_lengths: list[dict] = Field(default_factory=list)
+    long_pile_pending_marks: list[str] = Field(default_factory=list)
     total_cargo_weight_kg: float = Field(default=0.0, description="Суммарная масса по строкам через resolve_kp_line_weight_kg (как PDF/XLSX).")
     delivery_service_total_rub: float = Field(
         default=0.0,
@@ -208,9 +261,29 @@ class ArchiveOfferDetails(BaseModel):
     steps: list[ArchiveStepItem] = Field(default_factory=list)
     marches: list[ArchiveMarchItem] = Field(default_factory=list)
     bridge_piles: list[ArchiveBridgePileItem] = Field(default_factory=list)
+    composite_piles: list[ArchiveCompositePileItem] = Field(default_factory=list)
     fbs: list[ArchiveFbsItem] = Field(default_factory=list)
     completion_percentage: float | None = None
     readiness: KpReadinessSummary | None = None
+    order_number_1c: str | None = None
+    paid_at: str | None = None
+    correction_pending: bool = False
+    invoice_export_block: str | None = None
+    invoice_warehouse: str | None = None
+    specification_saved: bool = False
+    specification_stale_custom: bool = False
+    mark_changes: list[MarkChangeNote] = Field(default_factory=list)
+
+
+class BindCounterpartyRequest(BaseModel):
+    counterparty_id: int = Field(ge=1)
+
+
+class CreateAndBindCounterpartyRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=COUNTERPARTY_NAME_MAX_LENGTH)
+    code_1c: str = Field(min_length=1, max_length=COUNTERPARTY_CODE_1C_MAX_LENGTH)
+    inn: str | None = Field(default=None, max_length=COUNTERPARTY_INN_MAX_LENGTH)
+    kpp: str | None = Field(default=None, max_length=COUNTERPARTY_KPP_MAX_LENGTH)
 
 
 class UpdateDiscountRequest(BaseModel):
@@ -221,10 +294,63 @@ class UpdateLogisticsCostRequest(BaseModel):
     logistics_cost: float = Field(ge=0, description="Новая стоимость одного рейса плит.")
     pile_logistics_cost: float | None = Field(default=None, ge=0)
     pile_trip_overrides: dict[str, int] | None = None
+    long_pile_delivery: dict[str, Any] | None = None
 
 
 class MoveToProductionRequest(BaseModel):
     execution_terms: str = Field(min_length=1, max_length=128)
+
+
+class ArchivePaymentRequest(BaseModel):
+    paid: bool
+
+
+class SpecificationChoiceIn(BaseModel):
+    payment: Literal["prepay_100", "split_50_50", "split_share", "deferral", "custom"]
+    term: Literal["by_date", "pile_rhythm", "after_payment"]
+    delivery: Literal["pickup", "site"]
+    payment_date: str | None = None
+    payment_days: int | None = None
+    second_share_percent: int | None = None
+    second_payment_date: str | None = None
+    custom_text: str | None = None
+    term_date: str | None = None
+    pile_count: int | None = None
+    pile_unit: Literal["week", "day"] | None = None
+    term_days: int | None = None
+    delivery_address: str | None = None
+
+
+class SpecificationChoiceOut(BaseModel):
+    payment: str | None = None
+    term: str | None = None
+    delivery: str | None = None
+    payment_date: str | None = None
+    payment_days: int | None = None
+    second_share_percent: int | None = None
+    second_payment_date: str | None = None
+    custom_text: str | None = None
+    term_date: str | None = None
+    pile_count: int | None = None
+    pile_unit: str | None = None
+    term_days: int | None = None
+    delivery_address: str | None = None
+
+
+class SpecificationView(BaseModel):
+    saved: bool
+    stale_custom: bool = False
+    has_piles: bool = False
+    concrete_grade: str | None = None
+    payment_paragraph: str = ""
+    term_paragraph: str = ""
+    delivery_paragraph: str = ""
+    spec_date: str | None = None
+    choice: SpecificationChoiceOut | None = None
+
+
+class InvoiceExportRequest(BaseModel):
+    warehouse: str | None = None
 
 
 class CapacityDayInfo(BaseModel):
@@ -331,6 +457,40 @@ class PromiseTracksPerDayRequest(BaseModel):
     """PUT body: factory knob, 1..TRACKS_PER_DAY_HARD_CAP."""
 
     tracks_per_day: int = Field(ge=1, le=TRACKS_PER_DAY_HARD_CAP)
+
+
+class DirectoryContractRef(BaseModel):
+    """Действующий или привязываемый договор в строке справочника."""
+
+    id: int
+    number: str
+
+
+class DirectoryContractLink(BaseModel):
+    """Старый номер текстом или id свободной карточки. Пустое тело номер не выдаёт."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    number: str | None = None
+    contract_id: int | None = Field(default=None, ge=1)
+
+
+class DirectoryClientOut(BaseModel):
+    """Клиент 1С и пометка договора. Код в поиск не входит, только в ответ."""
+
+    id: int
+    name: str
+    inn: str | None = None
+    kpp: str | None = None
+    code: str
+    contract: DirectoryContractRef | None = None
+    linkable: DirectoryContractRef | None = None
+    candidates: list[DirectoryContractRef] = Field(default_factory=list)
+
+
+class DirectoryListOut(BaseModel):
+    items: list[DirectoryClientOut]
+    count: int
 
 
 class PromiseTracksPerDayResponse(BaseModel):

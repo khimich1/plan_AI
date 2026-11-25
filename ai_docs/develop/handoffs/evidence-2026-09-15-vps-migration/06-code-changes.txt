@@ -1,0 +1,20 @@
+Файлы plan_web, изменённые в сессии миграции (на ноутбуке → rsync на himweb:/opt/plan_zavod).
+Коммита не было.
+
+docker-compose.split.yml
+  - env_file: .env
+  - APP_SECRET_KEY: ${APP_SECRET_KEY}  (иначе backend падал: ключ был только в файле на хосте)
+  - volumes frontend: letsencrypt, certbot, nginx.himych.conf
+
+frontend/nginx.himych.conf  (новый; на старом сервере жил только на диске)
+  - vhost himych.ru → proxy chim-nginx:80
+  - resolver 127.0.0.11 + set $chim_edge  (иначе nginx завода не стартует без химии)
+
+frontend/nginx.docker.conf
+frontend/nginx.app.locations.conf
+  - убран hard upstream backend:8000
+  - delayed DNS через resolver / set $api  (иначе frontend crashloop, пока backend мёртв)
+
+docker/entrypoint.sh
+  - CRLF → LF
+  - симптом: exec /entrypoint.sh: no such file or directory (ядро искало /bin/sh\r)

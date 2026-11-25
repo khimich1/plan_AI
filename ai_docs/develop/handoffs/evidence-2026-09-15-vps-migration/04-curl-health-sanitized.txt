@@ -1,0 +1,21 @@
+# Снято с root@msk-1-vm-vbf8 2026-09-15 ~13:39 MSK
+# Set-Cookie вырезан.
+
+$ curl -skI --resolve zavodstart.ru:443:127.0.0.1 https://zavodstart.ru/health
+HTTP/2 405
+server: nginx/1.26.3
+content-type: application/json
+allow: GET
+# HEAD не поддерживается — ожидаемо. GET ниже.
+
+$ curl -sk --resolve zavodstart.ru:443:127.0.0.1 https://zavodstart.ru/health
+{"status":"ok"}
+
+$ curl -skI --resolve himych.ru:443:127.0.0.1 https://himych.ru/
+HTTP/2 200
+server: nginx/1.26.3
+content-type: text/html; charset=utf-8
+x-powered-by: Next.js
+
+$ curl -sf http://127.0.0.1:8080/health
+{"status":"ok","content_databases":{"ege":{"path":"/app/test_ege.db","exists":true},"oge":{"path":"/app/test_oge.db","exists":true},"lectures":{"path":"/app/prepared_lectures.db","exists":true}}}

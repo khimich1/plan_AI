@@ -1,0 +1,23 @@
+# Реестр security-находок завода (серия S) — снимок 2026-09-04 из FINDINGS.md
+
+Полный реестр A/S/Q: `ai_docs/develop/audits/FINDINGS.md`.
+Агент-аудит кода: `/audit auth` (skill `audit-workflow` + `security-auditor`).
+
+| ID | Scope | Sev | Status | P | Summary |
+|----|-------|-----|--------|---|---------|
+| S1 | kp | High | by-design | — | Менеджер видит чужие КП — общий архив (не IDOR для fix) |
+| S2 | platform | High | resolved | — | CVE Starlette/FastAPI |
+| S3 | platform | High | open | P1 | Rate limiting in-process |
+| S4 | platform | High | resolved | — | npm audit high |
+| S5 | kp | Medium | open | — | OCR шлёт изображения во внешние LLM |
+| S6 | platform | Medium | open | — | SQLite без шифрования at rest |
+| S7 | auth | Medium | open | — | CSP Report-Only + unsafe-inline |
+| S8 | platform | Medium | open | — | Утечка деталей ошибок в HTTP |
+| S9 | auth | Medium | open | — | CSRF парсит multipart до проверки токена |
+| S10 | auth | Medium | open | — | Сессия 12ч без refresh-ротации |
+| S11 | auth | Low | by-design | — | CSRF-cookie не HttpOnly (double-submit) |
+| S12 | auth | Low | open | — | Password policy messages на английском |
+| S13 | auth | Low | open | — | `/health` метаданные вне production |
+| S14 | bot | Low | open | — | Legacy bot auth bypass при BOT_AUTH_ENABLED=false |
+| S15 | kp | Low | open | — | Draft в sessionStorage (XSS-вектор черновика) |
+| S16 | gsm | High | open | P1 | Импорт без лимита файлов (DoS) |

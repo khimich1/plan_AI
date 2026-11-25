@@ -13,15 +13,21 @@ from app.core.http_errors import (
     raise_parse_client_error,
     raise_unexpected_server_error,
     raise_unpriced_plates_error,
+    raise_unprocessable_client_error,
     raise_validation_client_error,
 )
 from app.services.counterparties_service import CounterpartyValidationError
 from app.dependencies.auth import REQUIRE_ADMIN_OR_MANAGER
 from app.dependencies.commercial_draft import check_draft_ownership, verify_draft_ownership
 from app.dependencies.plate_context import get_plate_order_context
-from app.dependencies.services import get_commercial_service, get_commercial_workflow_service
+from app.dependencies.services import (
+    get_commercial_service,
+    get_commercial_workflow_service,
+    get_guid_explain_service,
+)
 from app.schemas.commercial import (
     CommercialAppendStartRequest, CommercialBridgePileGradesUpdateRequest,
+    CommercialCompositePileGradesUpdateRequest,
     CommercialCreateFromFormResponse, CommercialDraftBreakdownResponse,
     CommercialDraftDetailsResponse, CommercialDraftMetaUpdateRequest,
     CommercialFbsGradesUpdateRequest, CommercialGenerateFilesRequest,
@@ -29,11 +35,20 @@ from app.schemas.commercial import (
     CommercialOcrPageResponse, CommercialParseLine, CommercialParseRequest,
     CommercialPileGradesUpdateRequest,
     CommercialPreviewRequest, CommercialRestoreLinesRequest, CommercialSaveDraftRequest,
-    CommercialDraftLinePatchRequest, CommercialSaveOfferResponse,
+    CommercialConcreteSpecPatchRequest, CommercialDraftLinePatchRequest,
+    CommercialPriceCatalogResponse, CommercialSaveOfferResponse,
     CommercialInvalidWidthsResolveRequest, CommercialUnpricedPlatesResolveRequest,
     CommercialWidePlatesResolveRequest,
+    GuidCheckResponse,
+)
+from app.schemas.guid_explain import (
+    DraftGuidReplaceRequest,
+    GuidExplainResponse,
+    GuidReplacePreviewResponse,
+    GuidSearchResponse,
 )
 from app.services.commercial_draft_service import CommercialDraftService
+from app.services.guid_explain_service import GuidExplainError, GuidExplainService
 from app.services.commercial_line_lint import LineLint, lint_source_lines, unparsed_line_texts
 from app.services.commercial_service import CommercialService
 from app.services.commercial_upload_validation import (
@@ -41,6 +56,7 @@ from app.services.commercial_upload_validation import (
 )
 from app.services.commercial_workflow_service import CommercialWorkflowService
 from core.exceptions import PlateParseError, UnpricedPlatesError
+from core.guid_explain import ROLE_MANAGER
 from core.plate_order_context import PlateOrderContext
 
 router = APIRouter(prefix="/commercial", tags=["commercial"])
@@ -61,6 +77,12 @@ class _ProductAiForm:
         self.instruction, self.image = instruction, image
 
 
+# Class dependencies have no __globals__. The installed FastAPI then leaves
+# `UploadFile | None` unresolved and refuses to build the route.
+_ProductUpdateForm.__globals__ = globals()  # type: ignore[attr-defined]
+_ProductAiForm.__globals__ = globals()  # type: ignore[attr-defined]
+
+
 def _details(result: dict[str, Any]) -> CommercialDraftDetailsResponse:
     return CommercialDraftDetailsResponse.model_validate(result)
 
@@ -74,6 +96,7 @@ def _raise_draft_http(
     unpriced: bool = False,
     validation: bool = True,
     ai_provider: bool = False,
+    client_detail: bool = False,
     not_found_detail: str = "Черновик не найден.",
 ) -> NoReturn:
     if not_found and isinstance(exc, FileNotFoundError):
@@ -87,6 +110,10 @@ def _raise_draft_http(
     if unpriced and isinstance(exc, UnpricedPlatesError):
         raise_unpriced_plates_error(exc, where=where)
     if validation and isinstance(exc, ValueError):
+        if client_detail:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+            ) from exc
         raise_validation_client_error(exc, where=where, detail=str(exc))
     if ai_provider and is_ai_provider_error(exc):
         raise_ai_provider_unavailable_error(exc, where=where)
@@ -157,6 +184,22 @@ def _serialize_line_lint(line: LineLint) -> dict:
         ok=line.ok,
         reason_text=line.reason_text,
     ).model_dump()
+
+
+@router.get("/price-catalog", response_model=CommercialPriceCatalogResponse)
+def get_price_catalog(
+    product_type: str = Query(..., min_length=1),
+    q: str = Query(default=""),
+    _user: dict = Depends(REQUIRE_ADMIN_OR_MANAGER),
+) -> CommercialPriceCatalogResponse:
+    from core.price_catalog_query import list_price_catalog
+    from core.price_db import DEFAULT_DB
+
+    try:
+        items = list_price_catalog(product_type, q=q, db_path=DEFAULT_DB)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return CommercialPriceCatalogResponse.model_validate({"items": items})
 
 
 @router.post("/parse")
@@ -283,6 +326,29 @@ def update_draft_bridge_pile_grades(
     workflow: CommercialWorkflowService = Depends(get_commercial_workflow_service),
 ) -> CommercialDraftDetailsResponse:
     return _run_product_grades(draft_id, payload.concrete_grade, workflow.update_draft_bridge_pile_grades, "update_draft_bridge_pile_grades")
+
+@router.patch("/drafts/{draft_id}/composite-piles", response_model=CommercialDraftDetailsResponse)
+async def update_commercial_draft_composite_piles(
+    body: _ProductUpdateForm = Depends(), draft_id: str = Depends(verify_draft_ownership),
+    user: dict = Depends(REQUIRE_ADMIN_OR_MANAGER),
+    workflow: CommercialWorkflowService = Depends(get_commercial_workflow_service),
+) -> CommercialDraftDetailsResponse:
+    return await _run_product_update(draft_id, user, body, workflow.update_draft_composite_piles, "update_commercial_draft_composite_piles")
+
+@router.post("/drafts/{draft_id}/composite-piles/ai", response_model=CommercialDraftDetailsResponse)
+async def apply_ai_composite_piles_to_draft(
+    body: _ProductAiForm = Depends(), draft_id: str = Depends(verify_draft_ownership),
+    user: dict = Depends(REQUIRE_ADMIN_OR_MANAGER),
+    workflow: CommercialWorkflowService = Depends(get_commercial_workflow_service),
+) -> CommercialDraftDetailsResponse:
+    return await _run_product_ai(draft_id, user, body, workflow.apply_ai_composite_piles_instruction, "apply_ai_composite_piles_to_draft")
+
+@router.patch("/drafts/{draft_id}/composite-piles/grades", response_model=CommercialDraftDetailsResponse)
+def update_draft_composite_pile_grades(
+    payload: CommercialCompositePileGradesUpdateRequest, draft_id: str = Depends(verify_draft_ownership),
+    workflow: CommercialWorkflowService = Depends(get_commercial_workflow_service),
+) -> CommercialDraftDetailsResponse:
+    return _run_product_grades(draft_id, payload.concrete_grade, workflow.update_draft_composite_pile_grades, "update_draft_composite_pile_grades")
 
 @router.patch("/drafts/{draft_id}/fbs", response_model=CommercialDraftDetailsResponse)
 async def update_commercial_draft_fbs(
@@ -427,7 +493,9 @@ def update_draft_meta(
         logistics_cost=payload.logistics_cost,
         pile_logistics_cost=payload.pile_logistics_cost,
         pile_trip_overrides=payload.pile_trip_overrides,
+        long_pile_delivery=payload.long_pile_delivery,
         counterparty_id=payload.counterparty_id,
+        client_inn=payload.client_inn,
     )))
 
 @router.post("/drafts/{draft_id}/calculate", response_model=CommercialDraftDetailsResponse)
@@ -476,6 +544,36 @@ def restore_draft_lines(
     ))
 
 
+@router.patch(
+    "/drafts/{draft_id}/lines/{line_id}/concrete-spec",
+    response_model=CommercialDraftDetailsResponse,
+)
+def patch_line_concrete_spec(
+    line_id: str,
+    payload: CommercialConcreteSpecPatchRequest,
+    draft_id: str = Depends(verify_draft_ownership),
+    workflow: CommercialWorkflowService = Depends(get_commercial_workflow_service),
+) -> CommercialDraftDetailsResponse:
+    try:
+        result = workflow.update_line_concrete_spec(
+            draft_id,
+            line_id,
+            concrete_spec_source=payload.concrete_spec_source,
+            concrete_aggregate=payload.concrete_aggregate,
+            frost_resistance=payload.frost_resistance,
+            waterproofness=payload.waterproofness,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Строка не найдена."
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    return _details(result)
+
+
 @router.patch("/drafts/{draft_id}/lines/{line_id}", response_model=CommercialDraftDetailsResponse)
 def patch_draft_line(
     line_id: str,
@@ -484,6 +582,10 @@ def patch_draft_line(
     plate_order_ctx: PlateOrderContext = Depends(get_plate_order_context),
     workflow: CommercialWorkflowService = Depends(get_commercial_workflow_service),
 ) -> CommercialDraftDetailsResponse:
+    unit_price_kwargs: dict[str, Any] = {}
+    if "unit_price" in payload.model_fields_set:
+        unit_price_kwargs["unit_price"] = payload.unit_price
+        unit_price_kwargs["unit_price_set"] = True
     return _details(_sync_draft(
         "patch_draft_line",
         lambda: workflow.patch_order_line(
@@ -492,8 +594,10 @@ def patch_draft_line(
             qty=payload.qty,
             source_text=payload.source_text,
             plate_order_ctx=plate_order_ctx,
+            **unit_price_kwargs,
         ),
         plate_parse=True,
+        client_detail=True,
         not_found_detail="Строка не найдена.",
     ))
 
@@ -563,11 +667,18 @@ def generate_draft_files(
 @router.post("/drafts/{draft_id}/save", response_model=CommercialSaveOfferResponse)
 def save_draft_offer(
     payload: CommercialSaveDraftRequest, draft_id: str = Depends(verify_draft_ownership),
+    user: dict = Depends(REQUIRE_ADMIN_OR_MANAGER),
     workflow: CommercialWorkflowService = Depends(get_commercial_workflow_service),
 ) -> CommercialSaveOfferResponse:
+    actor = str(user.get("username") or "").strip() or None
     result = _sync_draft(
         "save_draft_offer",
-        lambda: workflow.save_draft(draft_id, mode=payload.mode, execution_terms_input=payload.execution_terms_input),
+        lambda: workflow.save_draft(
+            draft_id,
+            mode=payload.mode,
+            execution_terms_input=payload.execution_terms_input,
+            changed_by=actor,
+        ),
         unpriced=True,
     )
     return CommercialSaveOfferResponse(draft_id=draft_id, **result)
@@ -586,6 +697,120 @@ def download_generated_file(
     except FileNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     return FileResponse(path=target_file, filename=target_file.name)
+
+@router.get("/drafts/{draft_id}/guid-check", response_model=GuidCheckResponse)
+def check_draft_guids(
+    draft_id: str = Depends(verify_draft_ownership),
+    workflow: CommercialWorkflowService = Depends(get_commercial_workflow_service),
+) -> GuidCheckResponse:
+    from app.core.settings import get_settings
+    from app.schemas.commercial import GuidCheckMissingItem
+    from core.guid_gate import check_invoice_guids, order_lines_from_order_data
+    import sqlite3
+
+    details = _sync_draft(
+        "check_draft_guids",
+        lambda: workflow.get_draft_details(draft_id),
+        validation=False,
+    )
+    order_data = details.get("order_data") or []
+    lines = order_lines_from_order_data(order_data)
+    conn = sqlite3.connect(str(get_settings().pb_db_path))
+    try:
+        report = check_invoice_guids(lines, conn)
+    finally:
+        conn.close()
+    return GuidCheckResponse(
+        missing=[
+            GuidCheckMissingItem(
+                product_kind=item.line.product_kind,
+                mark=item.line.mark,
+                reason=item.reason,
+                action_hint=item.action_hint,
+            )
+            for item in report.missing
+        ]
+    )
+
+
+@router.get("/drafts/{draft_id}/guid-explain", response_model=GuidExplainResponse)
+def explain_draft_guid(
+    product_kind: str = Query(..., min_length=1),
+    mark: str = Query(..., min_length=1),
+    draft_id: str = Depends(verify_draft_ownership),
+    service: GuidExplainService = Depends(get_guid_explain_service),
+) -> GuidExplainResponse:
+    """Почему нет GUID у строки черновика. Роль — менеджер: выбор только при одном номере."""
+    del draft_id
+    try:
+        return service.explain(product_kind, mark, role=ROLE_MANAGER)
+    except GuidExplainError as exc:
+        raise_unprocessable_client_error(
+            exc, where="commercial.explain_draft_guid", detail=str(exc)
+        )
+
+
+@router.get("/drafts/{draft_id}/guid-search", response_model=GuidSearchResponse)
+def search_draft_guid(
+    product_kind: str = Query(..., min_length=1),
+    q: str = Query(default=""),
+    draft_id: str = Depends(verify_draft_ownership),
+    service: GuidExplainService = Depends(get_guid_explain_service),
+) -> GuidSearchResponse:
+    """Поиск марки своего вида для менеджера: выбор только при одном номере."""
+    del draft_id
+    try:
+        return service.search(product_kind, q, role=ROLE_MANAGER)
+    except GuidExplainError as exc:
+        raise_unprocessable_client_error(
+            exc, where="commercial.search_draft_guid", detail=str(exc)
+        )
+
+
+@router.post(
+    "/drafts/{draft_id}/guid-replace/preview",
+    response_model=GuidReplacePreviewResponse,
+)
+def preview_draft_guid_replace(
+    payload: DraftGuidReplaceRequest,
+    draft_id: str = Depends(verify_draft_ownership),
+    workflow: CommercialWorkflowService = Depends(get_commercial_workflow_service),
+) -> GuidReplacePreviewResponse:
+    """Деньги черновика до и после замены. Записи нет."""
+    result = _sync_draft(
+        "preview_draft_guid_replace",
+        lambda: workflow.preview_guid_mark(
+            draft_id,
+            product_kind=payload.product_kind,
+            mark=payload.mark,
+            target_mark=payload.target_mark,
+        ),
+        client_detail=True,
+    )
+    return GuidReplacePreviewResponse.model_validate(result)
+
+
+@router.post(
+    "/drafts/{draft_id}/guid-replace",
+    response_model=CommercialDraftDetailsResponse,
+)
+def replace_draft_guid(
+    payload: DraftGuidReplaceRequest,
+    draft_id: str = Depends(verify_draft_ownership),
+    workflow: CommercialWorkflowService = Depends(get_commercial_workflow_service),
+) -> CommercialDraftDetailsResponse:
+    """Замена марки во всех строках черновика. Очередь не трогается."""
+    return _details(_sync_draft(
+        "replace_draft_guid",
+        lambda: workflow.replace_guid_mark(
+            draft_id,
+            product_kind=payload.product_kind,
+            mark=payload.mark,
+            target_mark=payload.target_mark,
+        ),
+        client_detail=True,
+    ))
+
 
 @router.get("/drafts/{draft_id}", response_model=CommercialDraftDetailsResponse)
 def get_preview_draft(

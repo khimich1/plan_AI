@@ -1,13 +1,58 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OfferDetailsDrawer } from "@/features/commercial-archive/components/OfferDetailsDrawer";
 import type { ArchiveOfferDetails, KpReadinessSummary } from "@/features/commercial-archive/types/archive";
 
+const { mockLogisticsMutateAsync } = vi.hoisted(() => ({
+  mockLogisticsMutateAsync: vi.fn(),
+}));
+
 const mockUseArchiveOfferQuery = vi.fn();
+const mockSpecificationQuery = vi.fn(() => ({
+  data: undefined,
+  isPending: false,
+  isError: false,
+  error: null,
+}));
+const mockSaveSpecification = vi.fn();
+const mockDownloadSpecification = vi.fn();
+const mockExportInvoice = vi.fn();
+const mockExportCorrection = vi.fn();
+const mockSetPayment = vi.fn();
 const mockUsePromiseHoldQuery = vi.fn(() => ({ data: null, isPending: false, isError: false }));
 const mockResume = vi.fn();
 const mockNavigate = vi.fn();
 const mockDispatch = vi.fn();
+const { mockEnsureDirectoryContract, mockUseDirectoryQuery, mockSaveDirectoryBlank, mockParseContractCardFile } =
+  vi.hoisted(() => ({
+    mockEnsureDirectoryContract: vi.fn().mockResolvedValue({ id: 1, number: "0001/11/26" }),
+    mockUseDirectoryQuery: vi.fn(() => ({
+      data: { items: [], count: 0 },
+      isPending: false,
+      isError: false,
+      error: null,
+    })),
+    mockSaveDirectoryBlank: vi.fn(),
+    mockParseContractCardFile: vi.fn(),
+  }));
+
+const { mockBindMutateAsync, mockBindMutation, mockCreateMutateAsync, mockCreateMutation } = vi.hoisted(() => {
+  const mockBindMutateAsync = vi.fn();
+  const mockBindMutation = vi.fn(() => ({
+    mutateAsync: mockBindMutateAsync,
+    isPending: false,
+    isError: false,
+    error: null,
+  }));
+  const mockCreateMutateAsync = vi.fn();
+  const mockCreateMutation = vi.fn(() => ({
+    mutateAsync: mockCreateMutateAsync,
+    isPending: false,
+    isError: false,
+    error: null,
+  }));
+  return { mockBindMutateAsync, mockBindMutation, mockCreateMutateAsync, mockCreateMutation };
+});
 
 vi.mock("react-router", async () => {
   const actual = await vi.importActual<typeof import("react-router")>("react-router");
@@ -28,7 +73,102 @@ vi.mock("@/features/commercial-archive/hooks/useArchiveQueries", () => ({
   useArchiveOfferQuery: (...args: unknown[]) => mockUseArchiveOfferQuery(...args),
   useArchiveDocumentMutation: () => ({ mutate: vi.fn(), isPending: false, isError: false, error: null }),
   useUpdateDiscountMutation: () => ({ mutateAsync: vi.fn(), isPending: false, isError: false, error: null }),
-  useUpdateLogisticsCostMutation: () => ({ mutateAsync: vi.fn(), isPending: false, isError: false, error: null }),
+  useUpdateLogisticsCostMutation: () => ({
+    mutateAsync: mockLogisticsMutateAsync,
+    isPending: false,
+    isError: false,
+    error: null,
+  }),
+  useBindCounterpartyMutation: () => mockBindMutation(),
+  useCreateAndBindCounterpartyMutation: () => mockCreateMutation(),
+  useEnsureDirectoryContractMutation: () => ({
+    mutateAsync: mockEnsureDirectoryContract,
+    isPending: false,
+    isError: false,
+    error: null,
+  }),
+  useDirectoryQuery: (...args: unknown[]) => mockUseDirectoryQuery(...args),
+  usePatchContractCardMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  usePatchSupplyContractMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useSaveContractRequisitesMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useSaveDirectoryBlankMutation: () => ({ mutateAsync: mockSaveDirectoryBlank, isPending: false }),
+  useDeleteContractCardMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useParseContractCardMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useParseContractCardFileMutation: () => ({ mutateAsync: mockParseContractCardFile, isPending: false }),
+  useDownloadContractDocumentMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useDownloadContractEdoAgreementMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useExportInvoiceMutation: () => ({
+    mutateAsync: mockExportInvoice,
+    isPending: false,
+    isError: false,
+    error: null,
+  }),
+  useExportInvoiceCorrectionMutation: () => ({
+    mutateAsync: mockExportCorrection,
+    isPending: false,
+    isError: false,
+    error: null,
+  }),
+  useSetArchivePaymentMutation: () => ({
+    mutateAsync: mockSetPayment,
+    isPending: false,
+    isError: false,
+    error: null,
+  }),
+  useSpecificationQuery: (...args: unknown[]) => mockSpecificationQuery(...args),
+  useSaveSpecificationMutation: () => ({
+    mutateAsync: mockSaveSpecification,
+    isPending: false,
+    isError: false,
+    error: null,
+  }),
+  useDownloadSpecificationMutation: () => ({
+    mutateAsync: mockDownloadSpecification,
+    isPending: false,
+    isError: false,
+    error: null,
+  }),
+}));
+
+const { renderedAutocompleteProps } = vi.hoisted(() => ({
+  renderedAutocompleteProps: [] as Array<{ searchSource?: string }>,
+}));
+
+vi.mock("@/features/commercial-offer/components/CounterpartyAutocomplete", () => ({
+  formatCounterpartyRequisites: (item: { inn?: string | null; kpp?: string | null }) =>
+    `ИНН ${item.inn ?? "—"} · КПП ${item.kpp ?? "—"}`,
+  CounterpartyAutocomplete: ({
+    onSelect,
+    searchSource,
+  }: {
+    searchSource?: string;
+    onSelect: (item: {
+      id: number;
+      name: string;
+      code_1c: string;
+      inn: string | null;
+      kpp: string | null;
+    } | null) => void;
+  }) => {
+    renderedAutocompleteProps.push({ searchSource });
+    return (
+    <button
+      type="button"
+      data-testid="pick-counterparty"
+      onClick={() =>
+        onSelect({
+          id: 7,
+          name: "ООО Ромашка",
+          code_1c: "00-00000007",
+          inn: "7701234567",
+          kpp: "770101001",
+        })
+      }
+    >
+      выбрать из теста
+    </button>
+  );
+  },
 }));
 
 vi.mock("@/features/factory-capacity/api/promiseQuote", async () => {
@@ -116,6 +256,7 @@ function makeOffer(
     customer_name: "ООО Тест",
     manager_name: "Иван Иванов",
     status,
+    counterparty_id: 15,
     execution_terms: null,
     delivery_conditions: null,
     payment_conditions: null,
@@ -146,6 +287,22 @@ function makePileOffer(status = "в архиве"): ArchiveOfferDetails {
         qty: 10,
         unit_price: 5000,
         discounted_price: 4750,
+      },
+    ],
+  });
+}
+
+function makeCompositePileOffer(status = "в архиве"): ArchiveOfferDetails {
+  return makeOffer(status, null, {
+    product_type: "composite_piles",
+    composite_piles: [
+      {
+        position_number: 1,
+        mark: "С60.30-ВС.1",
+        concrete_grade: "B25",
+        qty: 5,
+        unit_price: 13000,
+        discounted_price: 12350,
       },
     ],
   });
@@ -218,6 +375,40 @@ describe("OfferDetailsDrawer readiness visibility", () => {
     expect(screen.getByTestId("kp-readiness-block")).toBeInTheDocument();
   });
 
+  it("shows the last mark replacement and hides the block when history is empty", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве", null, {
+        mark_changes: [
+          {
+            mark_old: "Плиты ПБ 22,80-12-8п",
+            mark_new: "Плиты ПБ 22,8-12-8п",
+            changed_at: "2026-11-12T10:00:00",
+            changed_by: "иванова",
+          },
+        ],
+      }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    expect(screen.getByTestId("mark-changes")).toHaveTextContent(
+      "марка Плиты ПБ 22,80-12-8п заменена на Плиты ПБ 22,8-12-8п, 2026-11-12T10:00:00, иванова",
+    );
+
+    cleanup();
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве"),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+    expect(screen.queryByTestId("mark-changes")).not.toBeInTheDocument();
+  });
+
   it("shows editable delivery schedule button for в работе", () => {
     mockUseArchiveOfferQuery.mockReturnValue({
       data: makeOffer("в работе", makeReadiness()),
@@ -271,6 +462,18 @@ describe("OfferDetailsDrawer readiness visibility", () => {
     render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
     expect(screen.queryByRole("button", { name: "График поставки" })).not.toBeInTheDocument();
   });
+
+  it("hides delivery schedule and readiness when status is на согласовании", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("на согласовании", makeReadiness()),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "График поставки" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("kp-readiness-block")).not.toBeInTheDocument();
+  });
 });
 
 describe("OfferDetailsDrawer pile offers", () => {
@@ -317,6 +520,22 @@ describe("OfferDetailsDrawer pile offers", () => {
     expect(screen.getByText("B25")).toBeInTheDocument();
   });
 
+  it("renders composite pile section rows and hides readiness", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeCompositePileOffer("в работе"),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    expect(screen.queryByTestId("kp-readiness-block")).not.toBeInTheDocument();
+    expect(screen.getByText("Марка")).toBeInTheDocument();
+    expect(screen.getByText("С60.30-ВС.1")).toBeInTheDocument();
+    expect(screen.getByText("B25")).toBeInTheDocument();
+  });
+
   it("hides schema button for pile offers", () => {
     mockUseArchiveOfferQuery.mockReturnValue({
       data: makePileOffer(),
@@ -330,7 +549,7 @@ describe("OfferDetailsDrawer pile offers", () => {
     expect(screen.queryByRole("button", { name: /Схема/i })).not.toBeInTheDocument();
   });
 
-  it("disables move to production for archived pile offers", () => {
+  it("keeps production disabled for pile offers even after payment", () => {
     mockUseArchiveOfferQuery.mockReturnValue({
       data: makePileOffer("в архиве"),
       isPending: false,
@@ -338,8 +557,22 @@ describe("OfferDetailsDrawer pile offers", () => {
       error: null,
     });
 
-    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+    const { unmount } = render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: /В производство/i })).not.toBeInTheDocument();
+    unmount();
 
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: {
+        ...makePileOffer("на согласовании"),
+        paid_at: "2026-09-28T10:00:00",
+        order_number_1c: "ЯР-1",
+      },
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
     const moveButton = screen.getByRole("button", { name: /В производство/i });
     expect(moveButton).toBeDisabled();
     expect(moveButton).toHaveAttribute("title", "скоро");
@@ -363,6 +596,39 @@ describe("OfferDetailsDrawer archive constructor CTAs", () => {
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
+  });
+
+  it("renders dual constructor CTAs when status is на согласовании", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("на согласовании"),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    expect(screen.getByRole("button", { name: "(+ Добавить)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Редактировать" })).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("Например, 5")).not.toBeInTheDocument();
+  });
+
+  it("renders constructor CTAs for a KP waiting on a price", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("ждёт цену"),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    expect(screen.getByText(/⏳/)).toBeInTheDocument();
+    expect(screen.getByText(/ждёт цену/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "(+ Добавить)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Редактировать" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /В производство/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "График поставки" })).not.toBeInTheDocument();
   });
 
   it("renders dual constructor CTAs when status is в архиве", () => {
@@ -655,6 +921,21 @@ describe("OfferDetailsDrawer counterparty requisites", () => {
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
+    renderedAutocompleteProps.length = 0;
+  });
+
+  it("does not switch Занести контрагента to contract-card search", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве", null, { counterparty_id: null }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    expect(screen.getAllByText("Занести контрагента").length).toBeGreaterThan(0);
+    expect(renderedAutocompleteProps.at(-1)?.searchSource).not.toBe("contract-cards");
   });
 
   it("does not show INN/KPP when the offer has no requisites", () => {
@@ -685,6 +966,280 @@ describe("OfferDetailsDrawer counterparty requisites", () => {
     render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
 
     expect(screen.getByText("ИНН 7701234567 / КПП 770101001")).toBeInTheDocument();
+  });
+
+  it("shows нет 1С badge and disables production without counterparty_id", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве", null, { counterparty_id: null }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    expect(screen.getByTestId("no-1c-badge")).toHaveTextContent("нет 1С");
+    expect(screen.queryByText("в реестре договора нет")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /В производство/i })).not.toBeInTheDocument();
+    const sendButton = screen.getByRole("button", { name: "Отправить в 1С" });
+    expect(sendButton).toBeDisabled();
+    expect(sendButton).toHaveAttribute("title", "Сначала занесите контрагента");
+  });
+
+  it("links a typed number from в реестре договора нет without closing the offer", async () => {
+    const onClose = vi.fn();
+    mockEnsureDirectoryContract.mockResolvedValue({ id: 4, number: "0882/09/25" });
+    mockUseDirectoryQuery.mockReturnValue({
+      data: {
+        items: [
+          {
+            id: 15,
+            name: "ООО Тест",
+            inn: "7701000001",
+            kpp: null,
+            code: "00-1",
+            contract: null,
+            linkable: null,
+            candidates: [
+              { id: 4, number: "0100/01/24" },
+              { id: 5, number: "0882/09/25" },
+            ],
+          },
+        ],
+        count: 1,
+      },
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве", null, {
+        counterparty_id: 15,
+        customer_inn: "7701000001",
+        invoice_export_block: "Нет действующего договора поставки",
+      }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={onClose} />);
+    fireEvent.click(screen.getByRole("button", { name: "в реестре договора нет" }));
+
+    expect(mockEnsureDirectoryContract).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    const sendBefore = screen.getByRole("button", { name: "Отправить в 1С" });
+    expect(sendBefore).toBeDisabled();
+    expect(sendBefore).toHaveAttribute("title", "Нет действующего договора поставки");
+
+    fireEvent.submit(screen.getByRole("form", { name: "Старый номер" }));
+    expect(mockEnsureDirectoryContract).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Привязать № 0882/09/25" }));
+
+    await waitFor(() => {
+      expect(mockEnsureDirectoryContract).toHaveBeenCalledWith({
+        counterpartyId: 15,
+        contractId: 5,
+      });
+    });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("no-1c-badge")).not.toBeInTheDocument();
+    expect(screen.queryByText("Занести контрагента")).not.toBeInTheDocument();
+    const sendButton = screen.getByRole("button", { name: "Отправить в 1С" });
+    expect(sendButton).toBeEnabled();
+    expect(sendButton).not.toHaveAttribute("title", "Нет действующего договора поставки");
+    mockUseDirectoryQuery.mockReturnValue({
+      data: { items: [], count: 0 },
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+  });
+
+  it("sends a typed number without closing the offer or clearing the block first", async () => {
+    const onClose = vi.fn();
+    mockEnsureDirectoryContract.mockResolvedValue({ id: 8, number: "0882/09/25" });
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве", null, {
+        counterparty_id: 15,
+        invoice_export_block: "Нет действующего договора поставки",
+      }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={onClose} />);
+    fireEvent.click(screen.getByRole("button", { name: "в реестре договора нет" }));
+    fireEvent.change(screen.getByLabelText("Номер договора"), { target: { value: "0882/09/25" } });
+    fireEvent.click(screen.getByRole("button", { name: "Привязать" }));
+
+    await waitFor(() => {
+      expect(mockEnsureDirectoryContract).toHaveBeenCalledWith({
+        counterpartyId: 15,
+        number: "0882/09/25",
+      });
+    });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Отправить в 1С" })).toBeEnabled();
+  });
+
+  it("opens Собрать договор without closing the offer or clearing the contract block", () => {
+    const onClose = vi.fn();
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве", null, {
+        counterparty_id: 15,
+        customer_name: "ООО Тест",
+        customer_inn: "7701000001",
+        invoice_export_block: "Нет действующего договора поставки",
+      }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={onClose} />);
+    fireEvent.click(screen.getByRole("button", { name: "в реестре договора нет" }));
+    fireEvent.click(screen.getByRole("button", { name: "Собрать договор" }));
+
+    expect(screen.getByRole("form", { name: "Реквизиты договора" })).toBeInTheDocument();
+    expect(screen.getByText("ООО Тест")).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(mockEnsureDirectoryContract).not.toHaveBeenCalled();
+    expect(mockSaveDirectoryBlank).not.toHaveBeenCalled();
+    expect(mockParseContractCardFile).not.toHaveBeenCalled();
+    const sendButton = screen.getByRole("button", { name: "Отправить в 1С" });
+    expect(sendButton).toBeDisabled();
+    expect(sendButton).toHaveAttribute("title", "Нет действующего договора поставки");
+    expect(screen.queryByTestId("no-1c-badge")).not.toBeInTheDocument();
+    expect(screen.queryByText("Занести контрагента")).not.toBeInTheDocument();
+  });
+
+  it("shows в реестре договора нет beside a 1C client without an active contract", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве", null, {
+        counterparty_id: 15,
+        invoice_export_block: "Нет действующего договора поставки",
+      }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    expect(screen.getByText("в реестре договора нет")).toBeInTheDocument();
+    expect(screen.queryByTestId("no-1c-badge")).not.toBeInTheDocument();
+    const sendButton = screen.getByRole("button", { name: "Отправить в 1С" });
+    expect(sendButton).toBeDisabled();
+    expect(sendButton).toHaveAttribute("title", "Нет действующего договора поставки");
+  });
+
+  it("enables invoice send when counterparty_id is set", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве"),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    expect(screen.queryByTestId("no-1c-badge")).not.toBeInTheDocument();
+    expect(screen.queryByText("в реестре договора нет")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /В производство/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Отправить в 1С" })).toBeEnabled();
+    expect(screen.getByText("КП · ещё не в 1С")).toBeInTheDocument();
+  });
+
+  it("binds a counterparty via PATCH and does not open a create dialog", async () => {
+    mockBindMutateAsync.mockResolvedValue(
+      makeOffer("в архиве", null, {
+        counterparty_id: 7,
+        customer_name: "ООО Ромашка",
+        customer_inn: "7701234567",
+        customer_kpp: "770101001",
+      }),
+    );
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве", null, { counterparty_id: null }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    fireEvent.click(screen.getByTestId("pick-counterparty"));
+    await waitFor(() => {
+      expect(screen.getByTestId("bind-counterparty-submit")).toBeEnabled();
+    });
+    fireEvent.click(screen.getByTestId("bind-counterparty-submit"));
+
+    await waitFor(() => {
+      expect(mockBindMutateAsync).toHaveBeenCalledWith({ kpId: 42, counterpartyId: 7 });
+    });
+    expect(mockCreateMutateAsync).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: /добавить/i })).not.toBeInTheDocument();
+  });
+
+  it("disables the bind button without a pick and without a 1C code", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве", null, { counterparty_id: null }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    expect(screen.getByTestId("bind-counterparty-submit")).toBeDisabled();
+    expect(screen.getByTestId("bind-counterparty-code-1c")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: /добавить/i })).not.toBeInTheDocument();
+  });
+
+  it("POSTs create-and-bind when a 1C code is entered without a pick", async () => {
+    mockCreateMutateAsync.mockResolvedValue(
+      makeOffer("в архиве", null, {
+        counterparty_id: 11,
+        customer_name: "ООО Тест",
+      }),
+    );
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве", null, { counterparty_id: null }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    fireEvent.change(screen.getByTestId("bind-counterparty-code-1c"), {
+      target: { value: "00-BARM" },
+    });
+    fireEvent.change(screen.getByTestId("bind-counterparty-inn"), {
+      target: { value: "7701000001" },
+    });
+    fireEvent.change(screen.getByTestId("bind-counterparty-kpp"), {
+      target: { value: "770101001" },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("bind-counterparty-submit")).toBeEnabled();
+    });
+    fireEvent.click(screen.getByTestId("bind-counterparty-submit"));
+
+    await waitFor(() => {
+      expect(mockCreateMutateAsync).toHaveBeenCalledWith({
+        kpId: 42,
+        name: "ООО Тест",
+        code_1c: "00-BARM",
+        inn: "7701000001",
+        kpp: "770101001",
+      });
+    });
+    expect(mockBindMutateAsync).not.toHaveBeenCalled();
   });
 });
 
@@ -832,5 +1387,616 @@ describe("OfferDetailsDrawer FBS/LM delivery boiler", () => {
     expect(screen.queryByText("Рейсов ФБС/ЛС/ЛМ")).not.toBeInTheDocument();
     expect(screen.queryByText(/Нет веса в справочнике/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "XLSX (доставка в цене)" })).toBeDisabled();
+  });
+});
+
+describe("OfferDetailsDrawer concrete spec", () => {
+  beforeEach(() => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: undefined,
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("shows a saved pile pair and a dash for an empty snapshot", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве", null, {
+        product_type: "piles",
+        piles: [
+          {
+            position_number: 1,
+            mark: "С110.35-12",
+            concrete_grade: "B25",
+            qty: 2,
+            unit_price: 1000,
+            discounted_price: 1000,
+            frost_resistance: "F200",
+            waterproofness: "W8",
+            concrete_aggregate: "granite",
+            concrete_spec_source: "table",
+          },
+          {
+            position_number: 2,
+            mark: "С80.30",
+            concrete_grade: "B25",
+            qty: 1,
+            unit_price: 500,
+            discounted_price: 500,
+            frost_resistance: null,
+            waterproofness: null,
+            concrete_aggregate: null,
+            concrete_spec_source: null,
+          },
+        ],
+      }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    const headers = screen.getAllByRole("columnheader").map((cell) => cell.textContent);
+    expect(headers.indexOf("F / W")).toBe(headers.indexOf("Класс") + 1);
+    expect(screen.getByText("F200 · W8")).toBeInTheDocument();
+    const emptyRow = screen.getByText("С80.30").closest("tr");
+    expect(emptyRow).not.toBeNull();
+    expect(within(emptyRow as HTMLElement).getByText("—")).toBeInTheDocument();
+  });
+
+  it("shows a saved plate pair and no concrete grade column", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве", null, {
+        product_type: "plates",
+        plates: [
+          {
+            id: 1,
+            position_number: 1,
+            plate_name: "Плиты ПБ 78-12-8п",
+            length_m: 7.8,
+            width_m: 1.2,
+            load_class: 800,
+            qty: 1,
+            unit_price: 1000,
+            discounted_price: 1000,
+            unit_weight: 500,
+            total_weight: 500,
+            status: null,
+            concrete_grade: "М500",
+            frost_resistance: "F300",
+            waterproofness: "W12",
+            concrete_aggregate: "granite",
+            concrete_spec_source: "table",
+          },
+        ],
+      }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    expect(screen.getByRole("columnheader", { name: "F / W" })).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Класс" })).not.toBeInTheDocument();
+    expect(screen.getByText("F300 · W12")).toBeInTheDocument();
+  });
+
+  it("does not add the column for steps", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве", null, {
+        product_type: "steps",
+        steps: [
+          {
+            position_number: 1,
+            mark: "ЛС11",
+            qty: 2,
+            unit_price: 1000,
+            discounted_price: 1000,
+          },
+        ],
+      }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    expect(screen.queryByRole("columnheader", { name: "F / W" })).not.toBeInTheDocument();
+    expect(screen.getByText("ЛС11")).toBeInTheDocument();
+  });
+});
+
+function clickLogisticsOk() {
+  const input = screen.getByPlaceholderText("Стоимость одного рейса");
+  const label = input.closest("label");
+  if (!label) {
+    throw new Error("logistics field has no label");
+  }
+  fireEvent.click(within(label).getByRole("button", { name: "OK" }));
+}
+
+describe("OfferDetailsDrawer long pile delivery", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  const lengthRow = (
+    lengthKey: number,
+    tripCost: number | null,
+    trips: number,
+  ) => ({
+    length_key: lengthKey,
+    trips,
+    trip_cost: tripCost,
+    pending_marks: [] as string[],
+    ready: tripCost !== null,
+    amount: tripCost === null ? 0 : tripCost * trips,
+    qty: 1,
+  });
+
+  function renderLongOffer(overrides: Partial<ArchiveOfferDetails> = {}) {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в работе", null, {
+        product_type: "piles",
+        piles: [
+          {
+            position_number: 1,
+            mark: "С140.35",
+            concrete_grade: "B25",
+            qty: 4,
+            unit_price: 1000,
+            discounted_price: 1000,
+          },
+        ],
+        logistics_cost: 0,
+        pile_logistics_cost: 1000,
+        long_pile_delivery_enabled: true,
+        long_pile_lengths: [lengthRow(140, 5000, 1), lengthRow(160, 7000, 2)],
+        long_pile_pending_marks: [],
+        ...overrides,
+      }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+  }
+
+  it("does not render length tariffs when the flag is off", () => {
+    renderLongOffer({
+      long_pile_delivery_enabled: false,
+      long_pile_lengths: [lengthRow(140, 5000, 1)],
+    });
+
+    expect(screen.queryByLabelText("Тариф рейса 14,0 м")).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Стоимость одного рейса")).toBeInTheDocument();
+  });
+
+  it("keeps the 16 m tariff when the 14 m tariff changes", () => {
+    mockLogisticsMutateAsync.mockResolvedValue(undefined);
+    renderLongOffer();
+
+    fireEvent.change(screen.getByLabelText("Тариф рейса 14,0 м"), { target: { value: "9000" } });
+    clickLogisticsOk();
+
+    expect(mockLogisticsMutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kpId: 42,
+        longPileDelivery: {
+          "140": { trip_cost: 9000 },
+          "160": { trip_cost: 7000 },
+        },
+      }),
+    );
+  });
+
+  it("saves an explicit zero and does not wipe a tariff left empty", () => {
+    mockLogisticsMutateAsync.mockResolvedValue(undefined);
+    renderLongOffer();
+
+    fireEvent.change(screen.getByLabelText("Тариф рейса 14,0 м"), { target: { value: "0" } });
+    fireEvent.change(screen.getByLabelText("Тариф рейса 16,0 м"), { target: { value: "" } });
+    clickLogisticsOk();
+
+    expect(mockLogisticsMutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        longPileDelivery: {
+          "140": { trip_cost: 0 },
+          "160": { trip_cost: 7000 },
+        },
+      }),
+    );
+  });
+});
+
+describe("OfferDetailsDrawer order card shelves", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("keeps documents away from the send button and delete", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве"),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    const documents = screen.getByRole("region", { name: "Документы" });
+    expect(within(documents).getByRole("button", { name: /PDF/ })).toBeInTheDocument();
+    expect(within(documents).getByRole("button", { name: /XLSX \(доставка в цене\)/ })).toBeInTheDocument();
+    expect(within(documents).queryByRole("button", { name: "Договор" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Договор" })).not.toBeInTheDocument();
+    expect(within(documents).queryByRole("button", { name: "Отправить в 1С" })).not.toBeInTheDocument();
+    expect(within(documents).queryByRole("button", { name: "Удалить КП" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Удалить КП" })).toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
+  it("shows a waiting invoice header without a number field", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("на согласовании", null, { correction_pending: true }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    expect(screen.getByText("Счёт · номер ещё не пришёл из 1С")).toBeInTheDocument();
+    expect(screen.getByText("Исправление отправится, когда номер будет известен")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    const moveButton = screen.getByRole("button", { name: /В производство/i });
+    expect(moveButton).toBeDisabled();
+    expect(moveButton).toHaveAttribute("title", "нужен номер счёта");
+    expect(screen.queryByRole("button", { name: "Отправить исправление" })).not.toBeInTheDocument();
+  });
+
+  it("shows invoice 469 and does not render 1C uids", () => {
+    const uidOrder = "9cfb5882-bd7e-11f1-9e1d-d8bbc1d1be1f";
+    const uidKp = "9cfb5881-bd7e-11f1-9e1d-d8bbc1d1be1f";
+    const offer = {
+      ...makeOffer("на согласовании", null, {
+        order_number_1c: "469",
+        correction_pending: true,
+      }),
+      uid_order_1c: uidOrder,
+      uid_kp_1c: uidKp,
+    };
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: offer,
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    expect(screen.getByText("Счёт 469")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Отправить исправление" })).toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(uidOrder);
+    expect(document.body).not.toHaveTextContent(uidKp);
+  });
+
+  it("asks for payment when the invoice number is already stored", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("на согласовании", null, { order_number_1c: "ЯР-15" }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    expect(screen.getByText("Счёт ЯР-15")).toBeInTheDocument();
+    expect(screen.getByText("В 1С ушло без правок")).toBeInTheDocument();
+    const moveButton = screen.getByRole("button", { name: /В производство/i });
+    expect(moveButton).toBeDisabled();
+    expect(moveButton).toHaveAttribute("title", "после оплаты");
+  });
+
+  it("sends a correction and marks payment without a number field", () => {
+    mockExportCorrection.mockResolvedValue(undefined);
+    mockSetPayment.mockResolvedValue(undefined);
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("на согласовании", null, {
+        order_number_1c: "ЯР-15",
+        correction_pending: true,
+        invoice_warehouse: "Склад Готовой Продукции",
+      }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.getByTestId("invoice-warehouse")).toHaveTextContent("Склад Готовой Продукции");
+    fireEvent.click(screen.getByRole("button", { name: "Отправить исправление" }));
+    expect(mockExportCorrection).toHaveBeenCalledWith({ kpId: 42 });
+    expect(screen.queryByRole("heading", { name: "Склад" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Оплачен" }));
+    expect(mockSetPayment).toHaveBeenCalledWith({ kpId: 42, paid: true });
+    expect(screen.getByRole("button", { name: /В производство/i })).toBeDisabled();
+  });
+
+  it("enables production only when the invoice is numbered and paid", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("на согласовании", null, {
+        order_number_1c: "ЯР-15",
+        paid_at: "2026-09-28T10:00:00",
+        specification_saved: true,
+      }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    expect(screen.getByRole("button", { name: /В производство/i })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Снять оплату" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Договор" })).not.toBeInTheDocument();
+  });
+
+  it("keeps production grey until the specification is saved", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("на согласовании", null, {
+        order_number_1c: "ЯР-15",
+        paid_at: "2026-09-28T10:00:00",
+      }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    const moveButton = screen.getByRole("button", { name: /В производство/i });
+    expect(moveButton).toBeDisabled();
+    expect(moveButton).toHaveAttribute("title", "сначала спецификация");
+  });
+
+  it("asks to resave a stale custom specification before production", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("на согласовании", null, {
+        order_number_1c: "ЯР-15",
+        paid_at: "2026-09-28T10:00:00",
+        specification_saved: true,
+        specification_stale_custom: true,
+      }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    const moveButton = screen.getByRole("button", { name: /В производство/i });
+    expect(moveButton).toBeDisabled();
+    expect(moveButton).toHaveAttribute(
+      "title",
+      "Условия оплаты в спецификации устарели: откройте спецификацию и сохраните их снова",
+    );
+  });
+
+  it("opens the specification panel only while the order is on approval", () => {
+    mockSpecificationQuery.mockReturnValue({
+      data: {
+        saved: false,
+        stale_custom: false,
+        has_piles: false,
+        concrete_grade: null,
+        payment_paragraph: "1 000,00 (одна тысяча) рублей — предварительная оплата в размере 100%.",
+        term_paragraph: "",
+        delivery_paragraph: "",
+        spec_date: null,
+        choice: { payment: "prepay_100", term: null, delivery: null },
+      },
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("на согласовании", null, { order_number_1c: "ЯР-15" }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    const { unmount } = render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Спецификация" }));
+    expect(screen.getByText(/предварительная оплата в размере 100%/)).toBeInTheDocument();
+    expect(document.querySelector("textarea")).toBeNull();
+    unmount();
+
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в работе", null, { specification_saved: true, order_number_1c: "ЯР-15" }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    expect(screen.queryByRole("button", { name: "Спецификация" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "100% предоплата" })).not.toBeInTheDocument();
+  });
+
+  it("downloads a saved specification from the documents shelf without opening the editor", async () => {
+    mockDownloadSpecification.mockResolvedValue(undefined);
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в работе", null, { specification_saved: true }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Скачать спецификацию" }));
+
+    await waitFor(() => {
+      expect(mockDownloadSpecification).toHaveBeenCalledWith({ kpId: 42, format: "xlsx" });
+    });
+    expect(mockSaveSpecification).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "100% предоплата" })).not.toBeInTheDocument();
+  });
+
+  it("saves the specification and then downloads the file", async () => {
+    mockSaveSpecification.mockResolvedValue({
+      saved: true,
+      stale_custom: false,
+      has_piles: false,
+      concrete_grade: null,
+      payment_paragraph: "1 000,00 (одна тысяча) рублей — предварительная оплата в размере 100%.",
+      term_paragraph: "Поставщик обязуется поставить товар не позднее 1 октября 2026 года.",
+      delivery_paragraph: "Самовывоз со склада готовой продукции.",
+      spec_date: "2026-09-18",
+      choice: {
+        payment: "prepay_100",
+        term: "by_date",
+        delivery: "pickup",
+        term_date: "2026-10-01",
+      },
+    });
+    mockDownloadSpecification.mockResolvedValue(undefined);
+    mockSpecificationQuery.mockReturnValue({
+      data: {
+        saved: true,
+        stale_custom: false,
+        has_piles: false,
+        concrete_grade: null,
+        payment_paragraph: "1 000,00 (одна тысяча) рублей — предварительная оплата в размере 100%.",
+        term_paragraph: "Поставщик обязуется поставить товар не позднее 1 октября 2026 года.",
+        delivery_paragraph: "Самовывоз со склада готовой продукции.",
+        spec_date: "2026-09-18",
+        choice: {
+          payment: "prepay_100",
+          term: "by_date",
+          delivery: "pickup",
+          term_date: "2026-10-01",
+        },
+      },
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("на согласовании"),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Спецификация" }));
+    fireEvent.click(screen.getByRole("button", { name: "Скачать Excel" }));
+
+    await waitFor(() => {
+      expect(mockDownloadSpecification).toHaveBeenCalledWith({ kpId: 42, format: "xlsx" });
+    });
+    expect(mockSaveSpecification).toHaveBeenCalled();
+    expect(mockSaveSpecification.mock.invocationCallOrder[0]).toBeLessThan(
+      mockDownloadSpecification.mock.invocationCallOrder[0],
+    );
+  });
+});
+
+describe("OfferDetailsDrawer invoice warehouse", () => {
+  const warehouses = [
+    "Склад Готовой Продукции",
+    "Склад покупных товаров (для перепродажи)",
+    "БСУ склад",
+    "Сырье склад производства",
+    "Полуфабрикаты склад производства",
+  ];
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("does not open the warehouse list from a grey send button", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве", null, {
+        invoice_export_block: "Нет действующего договора поставки",
+      }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Отправить в 1С" }));
+
+    expect(screen.queryByRole("heading", { name: "Склад" })).not.toBeInTheDocument();
+    expect(mockExportInvoice).not.toHaveBeenCalled();
+  });
+
+  it("opens five warehouses and cancel does not send", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве"),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Отправить в 1С" }));
+
+    expect(screen.getByRole("heading", { name: "Склад" })).toBeInTheDocument();
+    for (const name of warehouses) {
+      expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Отмена" }));
+
+    expect(mockExportInvoice).not.toHaveBeenCalled();
+    expect(screen.queryByRole("heading", { name: "Склад" })).not.toBeInTheDocument();
+  });
+
+  it("sends the chosen warehouse name", () => {
+    mockExportInvoice.mockResolvedValue(undefined);
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве"),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Отправить в 1С" }));
+    fireEvent.click(screen.getByRole("button", { name: "БСУ склад" }));
+
+    expect(mockExportInvoice).toHaveBeenCalledWith({ kpId: 42, warehouse: "БСУ склад" });
+  });
+
+  it("asks for a warehouse once when a correction has none stored", () => {
+    mockExportCorrection.mockResolvedValue(undefined);
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("на согласовании", null, {
+        order_number_1c: "ЯР-15",
+        correction_pending: true,
+        invoice_warehouse: null,
+      }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Отправить исправление" }));
+    expect(mockExportCorrection).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Сырье склад производства" }));
+
+    expect(mockExportCorrection).toHaveBeenCalledWith({
+      kpId: 42,
+      warehouse: "Сырье склад производства",
+    });
   });
 });

@@ -1,6 +1,12 @@
 import { httpClient } from "@/shared/api/httpClient";
 import { getProductTypeConfig } from "@/features/commercial-offer/lib/productTypeConfig";
 import type {
+  GuidExplainResponse,
+  GuidReplaceBody,
+  GuidReplacePreview,
+  GuidSearchResponse,
+} from "@/features/nomenclature/types/nomenclature";
+import type {
   BreakdownResponse,
   CommercialDraftDetails,
   CommercialGeneratedFile,
@@ -15,6 +21,9 @@ import type {
   UnpricedPlateAction,
   WidePlateAction,
   OcrCorrection,
+  PriceCatalogResponse,
+  SimpleKpProductType,
+  GuidCheckResponse,
 } from "@/features/commercial-offer/types/commercialOffer";
 
 export type CommercialOcrPageResult = {
@@ -39,6 +48,7 @@ type UpdateDraftMetaPayload = {
   managerId?: number | null;
   clientName?: string;
   counterpartyId?: number | null;
+  clientInn?: string | null;
   discountPercent?: number;
   conditionsMode?: ConditionsMode;
   deliveryConditions?: string;
@@ -46,6 +56,7 @@ type UpdateDraftMetaPayload = {
   logisticsCost?: number;
   pileLogisticsCost?: number;
   pileTripOverrides?: Record<string, number>;
+  longPileDelivery?: Record<string, { trip_cost: number }>;
 };
 
 type WidePlateDecisionPayload = {
@@ -112,6 +123,16 @@ const createAiMultipartPayload = ({ instruction, image }: ApplyAiPlatesPayload) 
 
 export const commercialOfferApi = {
   getManagers: () => httpClient.get<ManagersResponse>("/api/v1/managers"),
+
+  getPriceCatalog: (payload: { productType: SimpleKpProductType; q?: string }) => {
+    const params = new URLSearchParams({ product_type: payload.productType });
+    if (payload.q) {
+      params.set("q", payload.q);
+    }
+    return httpClient.get<PriceCatalogResponse>(
+      `/api/v1/commercial/price-catalog?${params.toString()}`,
+    );
+  },
 
   parseSource: (
     payload: { text: string; productType: ProductType },
@@ -208,6 +229,7 @@ export const commercialOfferApi = {
         manager_id: payload.managerId,
         client_name: payload.clientName,
         counterparty_id: payload.counterpartyId,
+        client_inn: payload.clientInn,
         discount_percent: payload.discountPercent,
         conditions_mode: payload.conditionsMode,
         delivery_conditions: payload.deliveryConditions,
@@ -215,6 +237,7 @@ export const commercialOfferApi = {
         logistics_cost: payload.logisticsCost,
         pile_logistics_cost: payload.pileLogisticsCost,
         pile_trip_overrides: payload.pileTripOverrides,
+        long_pile_delivery: payload.longPileDelivery,
       }),
       { "Content-Type": "application/json" },
     ),
@@ -264,10 +287,23 @@ export const commercialOfferApi = {
   deleteDraftLine: (draftId: string, lineId: string) =>
     httpClient.delete<CommercialDraftDetails>(`/api/v1/commercial/drafts/${draftId}/lines/${lineId}`),
 
+  updateConcreteSpec: (
+    draftId: string,
+    lineId: string,
+    payload:
+      | { concrete_spec_source: "table"; concrete_aggregate: "granite" | "ordinary" }
+      | { concrete_spec_source: "manual"; frost_resistance: string; waterproofness: string },
+  ) =>
+    httpClient.patch<CommercialDraftDetails>(
+      `/api/v1/commercial/drafts/${draftId}/lines/${lineId}/concrete-spec`,
+      JSON.stringify(payload),
+      { "Content-Type": "application/json" },
+    ),
+
   patchDraftLine: (
     draftId: string,
     lineId: string,
-    payload: { qty?: number; source_text?: string },
+    payload: { qty?: number; source_text?: string; unit_price?: number | null },
   ) =>
     httpClient.patch<CommercialDraftDetails>(
       `/api/v1/commercial/drafts/${draftId}/lines/${lineId}`,
@@ -286,6 +322,33 @@ export const commercialOfferApi = {
         lines: payload.lines,
         replace_line_ids: payload.replace_line_ids ?? [],
       }),
+      { "Content-Type": "application/json" },
+    ),
+
+  checkGuids: (draftId: string) =>
+    httpClient.get<GuidCheckResponse>(`/api/v1/commercial/drafts/${draftId}/guid-check`),
+
+  explainGuid: (draftId: string, productKind: string, mark: string) =>
+    httpClient.get<GuidExplainResponse>(
+      `/api/v1/commercial/drafts/${draftId}/guid-explain?${new URLSearchParams({ product_kind: productKind, mark })}`,
+    ),
+
+  searchGuid: (draftId: string, productKind: string, query: string) =>
+    httpClient.get<GuidSearchResponse>(
+      `/api/v1/commercial/drafts/${draftId}/guid-search?${new URLSearchParams({ product_kind: productKind, q: query })}`,
+    ),
+
+  previewGuidReplace: (draftId: string, body: GuidReplaceBody) =>
+    httpClient.post<GuidReplacePreview>(
+      `/api/v1/commercial/drafts/${draftId}/guid-replace/preview`,
+      JSON.stringify(body),
+      { "Content-Type": "application/json" },
+    ),
+
+  replaceGuid: (draftId: string, body: GuidReplaceBody) =>
+    httpClient.post<CommercialDraftDetails>(
+      `/api/v1/commercial/drafts/${draftId}/guid-replace`,
+      JSON.stringify(body),
       { "Content-Type": "application/json" },
     ),
 };

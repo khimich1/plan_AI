@@ -16,7 +16,9 @@ from app.dependencies.auth import get_auth_repository
 from app.repositories.auth_repository import AuthRepository
 from app.services.admin_service import AdminService
 from app.services.auth_service import AuthService
+from app.core.settings import get_settings
 from app.services.archive_service import ArchiveService
+from app.services.supply_contract_service import SupplyContractService
 from app.services.commercial_calculation_service import CommercialCalculationService
 from app.services.commercial_service import CommercialService
 from app.services.commercial_wizard_step_service import CommercialWizardStepService
@@ -30,7 +32,13 @@ from app.services.gsm_overview_service import GsmOverviewService
 from app.services.gsm_registry_service import GsmRegistryService
 from app.services.gsm_reset_service import GsmResetService
 from app.services.gsm_transaction_service import GsmTransactionService
+from app.services.nomenclature_import_service import NomenclatureImportService
+from app.services.guid_explain_service import GuidExplainService
+from app.services.guid_replace_service import GuidReplaceService
+from app.services.nomenclature_queue_service import NomenclatureQueueService
 from app.services.offers_service import OffersService
+from app.services.pile_cost_service import PileCostService
+from app.services.price_desk_service import PriceDeskService
 from app.services.production_capacity_service import ProductionCapacityService
 from app.services.production_planning_service import ProductionPlanningService
 from app.services.production_service import ProductionService
@@ -112,10 +120,47 @@ def get_archive_service() -> ArchiveService:
     return ArchiveService()
 
 
+def get_supply_contract_service() -> SupplyContractService:
+    return SupplyContractService(db_path=str(get_settings().plita_db_path))
+
+
+def get_nomenclature_import_service() -> NomenclatureImportService:
+    return NomenclatureImportService()
+
+
+def get_nomenclature_queue_service() -> NomenclatureQueueService:
+    return NomenclatureQueueService()
+
+
+def get_guid_explain_service() -> GuidExplainService:
+    return GuidExplainService()
+
+
+def get_guid_replace_service() -> GuidReplaceService:
+    settings = get_settings()
+    return GuidReplaceService(str(settings.plita_db_path), str(settings.pb_db_path))
+
+
+def get_price_desk_service() -> PriceDeskService:
+    return PriceDeskService()
+
+
+def get_pile_cost_service() -> PileCostService:
+    return PileCostService()
+
+
 def get_delivery_schedule_service() -> DeliveryScheduleService:
     from app.repositories.kp_repository import KpRepository
 
     return DeliveryScheduleService(db_path=KpRepository().db_path)
+
+
+def get_gsm_timesheet_service():
+    from app.repositories.gsm_repository import GsmRepository
+    from app.repositories.kp_repository import KpRepository
+    from app.services.gsm_timesheet_service import GsmTimesheetService
+
+    return GsmTimesheetService(repo=GsmRepository(db_path=KpRepository().db_path))
 
 
 def get_gsm_transaction_service() -> GsmTransactionService:

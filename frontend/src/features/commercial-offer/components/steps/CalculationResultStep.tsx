@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   BreakdownTable,
   CommercialDraftDetails,
@@ -9,8 +9,9 @@ import type {
 import { DownloadFilesSection } from "@/features/commercial-offer/components/DownloadFilesSection";
 import { SaveOfferSection } from "@/features/commercial-offer/components/SaveOfferSection";
 import { PlatePriceBreakdownModal } from "@/features/commercial-offer/components/PlatePriceBreakdownModal";
-import { findBreakdownTable } from "@/features/commercial-offer/lib/findBreakdownTable";
+import { formatFrostPair } from "@/features/commercial-offer/lib/concreteSpec";
 import { filterCompositionWarnings } from "@/features/commercial-offer/lib/compositionWarnings";
+import { findBreakdownTable } from "@/features/commercial-offer/lib/findBreakdownTable";
 import {
   baseProductsTotal,
   discountPercentFromTargetSum,
@@ -38,6 +39,15 @@ import { getProductTypeConfig, PRODUCT_TYPE_CONFIG } from "@/features/commercial
 import { estimateFromLengthM } from "@/features/production/lib/productionEstimate";
 import { ProductionEstimateAlert } from "@/shared/ui/ProductionEstimateAlert";
 import { StepLayout } from "@/shared/ui/StepLayout";
+import { useDraftGuidExplainSource } from "@/features/commercial-offer/hooks/useDraftGuidExplainSource";
+import { useGuidCheckQuery } from "@/features/commercial-offer/hooks/useGuidCheckQuery";
+import { GuidExplainPanel } from "@/features/nomenclature/components/GuidExplainPanel";
+import {
+  collectLongPileTariffs,
+  formatLongPileMeters,
+  uniqueMarks,
+} from "@/features/commercial-offer/lib/longPileDelivery";
+import type { LongPileLengthQuote } from "@/features/commercial-offer/types/commercialOffer";
 
 /** Default factory knob; days are approximate until archive quote. Tracks ignore this. */
 const DEFAULT_TRACKS_PER_DAY = 3;
@@ -69,6 +79,9 @@ function plateTotalLengthM(
     return acc + length * qty;
   }, 0);
 }
+
+const isOneoffPriceSource = (item: Record<string, unknown>): boolean =>
+  String(item.price_source ?? "").trim() === "oneoff";
 
 const formatProductTypeLabel = (productType: unknown): string => {
   if (typeof productType !== "string" || productType.length === 0) {
@@ -106,13 +119,27 @@ type CalculationResultStepProps = {
   onPileDeliverySubmit?: (payload: {
     pileLogisticsCost?: number;
     pileTripOverrides?: Record<string, number>;
+    longPileDelivery?: Record<string, { trip_cost: number }>;
   }) => Promise<void>;
   onAddOtherNomenclature?: () => void;
   onUndoLastBatch?: () => Promise<void> | void;
   onDeleteLine?: (lineId: string) => Promise<void> | void;
   onSaveLine?: (lineId: string, payload: LineSavePayload) => Promise<void> | void;
+  onGuidReplaced?: () => void;
   lineUndoToast?: LineUndoToastState | null;
   lineRowError?: LineRowErrorState | null;
+};
+
+const lineHasPositiveUnitPrice = (item: Record<string, unknown>): boolean => {
+  const price = item.unit_price;
+  if (typeof price === "number") {
+    return Number.isFinite(price) && price > 0;
+  }
+  if (typeof price === "string" && price.trim() !== "") {
+    const numeric = Number(price.replace(/\s/g, "").replace(",", "."));
+    return Number.isFinite(numeric) && numeric > 0;
+  }
+  return false;
 };
 
 export const CalculationResultStep = ({
@@ -139,6 +166,7 @@ export const CalculationResultStep = ({
   onUndoLastBatch,
   onDeleteLine,
   onSaveLine,
+  onGuidReplaced,
   lineUndoToast = null,
   lineRowError = null,
 }: CalculationResultStepProps) => {
@@ -149,15 +177,23 @@ export const CalculationResultStep = ({
     String(draft.metadata.pile_logistics_cost ?? 0),
   );
   const [pileOverrideDrafts, setPileOverrideDrafts] = useState<Record<string, string>>({});
+  const [longTariffDrafts, setLongTariffDrafts] = useState<Record<string, string>>({});
+  const [longTariffError, setLongTariffError] = useState<string | null>(null);
   const [logisticsError, setLogisticsError] = useState<string | null>(null);
   const [pileLogisticsError, setPileLogisticsError] = useState<string | null>(null);
   const [discountError, setDiscountError] = useState<string | null>(null);
   const [targetSumError, setTargetSumError] = useState<string | null>(null);
   const [selectedPlateName, setSelectedPlateName] = useState<string | null>(null);
   const [pendingDiscountPercent, setPendingDiscountPercent] = useState<number | null>(null);
+  const pendingSaveRef = useRef<{ mode: SaveMode; executionTermsInput: string } | null>(null);
+  const guidCheck = useGuidCheckQuery(draft.draft_id);
+  const guidMissing = guidCheck.data?.missing ?? [];
+  const guidExplainSource = useDraftGuidExplainSource(draft.draft_id);
   const draftConfig = getProductTypeConfig(draftProductType ?? draft.metadata.product_type);
   const isGradeSimpleDraft = draftConfig.supportsGrades;
   const isStepsProduct = draftConfig.productType === "steps";
+  const totalExcludesUnpriced = draft.order_data.some((item) => !lineHasPositiveUnitPrice(item));
+  const unpricedSumNote = totalExcludesUnpriced ? " (сумма без позиций без цены)" : "";
   // Prefer live query rows: after line mutate draft.metadata.breakdown_tables_count is 0 until
   // draft refetch catches up, while GET /breakdown may already have regenerated tables.
   const breakdownAvailable =
@@ -203,9 +239,14 @@ export const CalculationResultStep = ({
   });
   const mixedDelivery = hasPlateLines && hasPileLines;
   const tripCostDisabled = !hasPlateLines && !hasPileLines && !hasFbsLmLines;
-  const pendingPileMarks = (draft.totals.pile_trip_pending_marks ?? []).filter(
-    (mark): mark is string => typeof mark === "string" && mark.length > 0,
+  const longPileLengths: LongPileLengthQuote[] = (draft.totals.long_pile_lengths ?? []).filter(
+    (row): row is LongPileLengthQuote =>
+      Boolean(row) && typeof row.length_key === "number" && Number.isFinite(row.length_key),
   );
+  const pendingPileMarks = uniqueMarks([
+    ...(draft.totals.pile_trip_pending_marks ?? []),
+    ...(draft.totals.long_pile_pending_marks ?? []),
+  ]);
   const pendingFbsLmMarks = (draft.totals.fbs_lm_pending_marks ?? []).filter(
     (mark): mark is string => typeof mark === "string" && mark.length > 0,
   );
@@ -260,6 +301,23 @@ export const CalculationResultStep = ({
     setPileOverrideDrafts(next);
   }, [draft.metadata.pile_trip_overrides, pendingPileMarks.join("|")]);
 
+  const longTariffSeed = longPileLengths
+    .map((row) => `${row.length_key}:${row.trip_cost ?? ""}`)
+    .join("|");
+
+  useEffect(() => {
+    const next: Record<string, string> = {};
+    const saved = draft.metadata.long_pile_delivery ?? {};
+    for (const row of longPileLengths) {
+      const key = String(row.length_key);
+      const fromMeta = saved[key]?.trip_cost;
+      const cost = fromMeta ?? row.trip_cost;
+      next[key] = cost === null || cost === undefined ? "" : String(cost).replace(".", ",");
+    }
+    setLongTariffDrafts(next);
+    setLongTariffError(null);
+  }, [longTariffSeed, draft.metadata.long_pile_delivery]);
+
   const restoreDiscountDrafts = () => {
     setDiscountDraft(String(savedDiscountPercent));
     setTargetSumDraft(savedTargetSum === null ? "" : String(savedTargetSum).replace(".", ","));
@@ -267,9 +325,28 @@ export const CalculationResultStep = ({
     setTargetSumError(null);
   };
 
+  const discardPendingSave = () => {
+    pendingSaveRef.current = null;
+  };
+
   const applyDiscount = async (discountPercent: number) => {
     setPendingDiscountPercent(null);
-    await onDiscountSubmit(discountPercent);
+    const pendingSave = pendingSaveRef.current;
+    try {
+      await onDiscountSubmit(discountPercent);
+    } catch {
+      if (pendingSaveRef.current === pendingSave) {
+        discardPendingSave();
+      }
+      return;
+    }
+    if (pendingSaveRef.current !== pendingSave) {
+      return;
+    }
+    discardPendingSave();
+    if (pendingSave) {
+      await onSave(pendingSave);
+    }
   };
 
   const requestDiscountApply = (discountPercent: number) => {
@@ -283,11 +360,13 @@ export const CalculationResultStep = ({
   const handleDiscountSave = () => {
     const parsed = toNumber(discountDraft);
     if (parsed === null || parsed < 0 || parsed > 100) {
+      discardPendingSave();
       setDiscountError("Скидка должна быть числом от 0 до 100.");
       return;
     }
     setDiscountError(null);
     if (derivedDelivery === null || baseProducts <= 0) {
+      discardPendingSave();
       setDiscountError("Не удалось определить стоимость доставки для расчёта целевой суммы.");
       return;
     }
@@ -297,11 +376,23 @@ export const CalculationResultStep = ({
       deliveryTotal: derivedDelivery,
     });
     if (target === null) {
+      discardPendingSave();
       setDiscountError("Скидка должна быть числом от 0 до 100.");
       return;
     }
     setTargetSumDraft(String(target).replace(".", ","));
     requestDiscountApply(parsed);
+  };
+
+  const handleSaveWithDiscount = async (payload: { mode: SaveMode; executionTermsInput: string }) => {
+    const parsed = toNumber(discountDraft);
+    if (parsed === null || Math.abs(parsed - savedDiscountPercent) < 0.0000001) {
+      discardPendingSave();
+      await onSave(payload);
+      return;
+    }
+    pendingSaveRef.current = payload;
+    handleDiscountSave();
   };
 
   const handleTargetSumChange = (value: string) => {
@@ -389,6 +480,16 @@ export const CalculationResultStep = ({
     await onPileDeliverySubmit?.({ pileTripOverrides: merged });
   };
 
+  const handleApplyLongTariffs = async () => {
+    const collected = collectLongPileTariffs(longPileLengths, longTariffDrafts);
+    if (!collected.ok) {
+      setLongTariffError(collected.error);
+      return;
+    }
+    setLongTariffError(null);
+    await onPileDeliverySubmit?.({ longPileDelivery: collected.tariffs });
+  };
+
   const totalWithVat = formatTotalsMoney(serverTotalWithVat);
   const readinessWarnings = filterCompositionWarnings(draft.metadata.warnings);
 
@@ -413,6 +514,29 @@ export const CalculationResultStep = ({
   >
     {errorMessage && <Alert tone="error">{errorMessage}</Alert>}
 
+    {guidMissing.length > 0 ? (
+      <Alert tone="warning">
+        <div data-testid="guid-missing-alert">
+          <div>
+            Счёт в 1С не уйдёт; экономист будет уведомлён при сохранении в архив.
+          </div>
+          <ul style={{ margin: "0.45rem 0 0", paddingLeft: "1.25rem" }}>
+            {guidMissing.map((item) => (
+              <li key={`${item.product_kind}-${item.mark}`}>
+                {item.mark} — {item.reason}
+                <GuidExplainPanel
+                  source={guidExplainSource}
+                  productKind={item.product_kind}
+                  mark={item.mark}
+                  onCommitted={onGuidReplaced}
+                />
+              </li>
+            ))}
+          </ul>
+        </div>
+      </Alert>
+    ) : null}
+
     {plateEstimate ? (
       <div data-testid="result-tracks-estimate">
         <ProductionEstimateAlert
@@ -428,7 +552,7 @@ export const CalculationResultStep = ({
         <li>✓ {draft.order_data.length} позиций в заказе</li>
         <li>✓ {draft.totals.total_qty ?? 0} {getProductTypeConfig(draft.metadata.product_type).labels.nounGenitivePlural} в заказе</li>
         <li>✓ Клиент: {draft.metadata.client_name || "не указан"}</li>
-        <li>✓ Сумма с НДС: {totalWithVat}</li>
+        <li>✓ Сумма с НДС: {totalWithVat}{unpricedSumNote}</li>
         {readinessWarnings.length > 0 && (
           <li style={{ color: "#b54708" }}>
             ⚠ {readinessWarnings.length} предупреждени{readinessWarnings.length === 1 ? "е" : readinessWarnings.length < 5 ? "я" : "й"}:
@@ -457,7 +581,10 @@ export const CalculationResultStep = ({
         <SummaryCell label="Количество" value={String(draft.totals.total_qty ?? 0)} />
         <SummaryCell label="Сумма без НДС" value={formatTotalsMoney(serverSubtotal)} />
         <SummaryCell label="НДС" value={formatTotalsMoney(serverVat)} />
-        <SummaryCell label="Сумма с НДС" value={formatTotalsMoney(serverTotalWithVat)} />
+        <SummaryCell
+          label="Сумма с НДС"
+          value={`${formatTotalsMoney(serverTotalWithVat)}${unpricedSumNote}`}
+        />
       </div>
     </Card>
 
@@ -473,8 +600,8 @@ export const CalculationResultStep = ({
               {(isStepsProduct
                 ? ["№", "Марка", "Кол-во", "Цена", "Сумма"]
                 : isGradeSimpleDraft
-                  ? ["№", "Марка", "Класс", "Кол-во", "Цена", "Сумма"]
-                  : ["№", "Наименование", "Кол-во", "Ед.", "Вес(кг)", "Цена", "Сумма"]
+                  ? ["№", "Марка", "Класс", "F / W", "Кол-во", "Цена", "Сумма"]
+                  : ["№", "Наименование", "F / W", "Кол-во", "Ед.", "Вес(кг)", "Цена", "Сумма"]
               )
                 .flatMap((column, columnIndex) =>
                   columnIndex === 1 && showTypeColumn ? ["Тип", column] : [column],
@@ -521,7 +648,14 @@ export const CalculationResultStep = ({
                     {typeCell}
                     <td style={tdStyle}>{itemName}</td>
                     <td style={tdStyle}>{String(item.qty ?? "")}</td>
-                    <td style={tdStyle}>{formatOfferNumber(displayUnitPrice)}</td>
+                    <td style={tdStyle}>
+                      <div>
+                        {formatOfferNumber(displayUnitPrice)}
+                        {isOneoffPriceSource(item) ? (
+                          <div style={{ color: "#667085", fontSize: "0.8rem" }}>договорная</div>
+                        ) : null}
+                      </div>
+                    </td>
                     <td style={tdStyle}>{formatOfferSum(item.qty, displayUnitPrice)}</td>
                     {actionCell}
                   </tr>
@@ -535,8 +669,21 @@ export const CalculationResultStep = ({
                     {typeCell}
                     <td style={tdStyle}>{itemName}</td>
                     <td style={tdStyle}>{String(item.concrete_grade ?? "—")}</td>
+                    <td style={tdStyle}>
+                      {formatFrostPair(
+                        typeof item.frost_resistance === "string" ? item.frost_resistance : null,
+                        typeof item.waterproofness === "string" ? item.waterproofness : null,
+                      )}
+                    </td>
                     <td style={tdStyle}>{String(item.qty ?? "")}</td>
-                    <td style={tdStyle}>{formatOfferNumber(displayUnitPrice)}</td>
+                    <td style={tdStyle}>
+                      <div>
+                        {formatOfferNumber(displayUnitPrice)}
+                        {isOneoffPriceSource(item) ? (
+                          <div style={{ color: "#667085", fontSize: "0.8rem" }}>договорная</div>
+                        ) : null}
+                      </div>
+                    </td>
                     <td style={tdStyle}>{formatOfferSum(item.qty, displayUnitPrice)}</td>
                     {actionCell}
                   </tr>
@@ -569,6 +716,12 @@ export const CalculationResultStep = ({
                       </button>
                     ) : (
                       plateName
+                    )}
+                  </td>
+                  <td style={tdStyle}>
+                    {formatFrostPair(
+                      typeof item.frost_resistance === "string" ? item.frost_resistance : null,
+                      typeof item.waterproofness === "string" ? item.waterproofness : null,
                     )}
                   </td>
                   <td style={tdStyle}>{String(item.qty ?? "")}</td>
@@ -718,6 +871,39 @@ export const CalculationResultStep = ({
               </FieldWrapper>
             </div>
           )}
+          {longPileLengths.length > 0 && (
+            <div style={{ border: "1px solid #e4e7ec", borderRadius: 12, padding: "0.9rem", background: "#f8fafc", display: "grid", gap: "0.75rem" }}>
+              {longPileLengths.map((row) => {
+                const meters = formatLongPileMeters(row.length_key);
+                const key = String(row.length_key);
+                const lengthPending = (row.pending_marks ?? []).length > 0;
+                return (
+                  <div key={key} style={{ display: "grid", gap: "0.35rem" }}>
+                    <FieldWrapper label={`Тариф рейса ${meters}`} error={null}>
+                      <Input
+                        value={longTariffDrafts[key] ?? ""}
+                        onChange={(event) =>
+                          setLongTariffDrafts((prev) => ({ ...prev, [key]: event.target.value }))
+                        }
+                        inputMode="decimal"
+                        placeholder="Стоимость рейса"
+                      />
+                    </FieldWrapper>
+                    {!lengthPending && <div>Рейсов {meters}: {row.trips}</div>}
+                  </div>
+                );
+              })}
+              {longTariffError && <div style={{ color: "#b42318" }}>{longTariffError}</div>}
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => void handleApplyLongTariffs()}
+                disabled={isUpdatingDiscount}
+              >
+                Применить тарифы
+              </Button>
+            </div>
+          )}
           {pendingFbsLmMarks.length > 0 && (
             <div style={{ border: "1px solid #f5d0a8", borderRadius: 12, padding: "0.9rem", background: "#fff7ed" }}>
               <div style={{ color: "#9a3412", fontWeight: 600, marginBottom: "0.35rem" }}>
@@ -819,7 +1005,7 @@ export const CalculationResultStep = ({
       draft={draft}
       lastSaveResult={lastSaveResult}
       isPending={isSaving}
-      onSave={onSave}
+      onSave={handleSaveWithDiscount}
     />
 
     {!isSimpleKpDraft && (
@@ -837,6 +1023,7 @@ export const CalculationResultStep = ({
       isPending={isUpdatingDiscount}
       onConfirm={() => pendingDiscountPercent !== null && void applyDiscount(pendingDiscountPercent)}
       onCancel={() => {
+        discardPendingSave();
         setPendingDiscountPercent(null);
         restoreDiscountDrafts();
       }}

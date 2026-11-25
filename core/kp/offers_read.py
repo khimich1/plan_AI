@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Dict, List, Optional
 
+from core.domain.enums import KpStatus
 from core.kp.plates_resolve import resolve_plates_for_kp_documents
 from core.kp_db_common import DEFAULT_DB, _connect
 
@@ -15,6 +16,7 @@ _KP_LINE_TABLES: tuple[tuple[str, str], ...] = (
     ("steps", "kp_steps"),
     ("marches", "kp_marches"),
     ("bridge_piles", "kp_bridge_piles"),
+    ("composite_piles", "kp_composite_piles"),
     ("fbs", "kp_fbs"),
 )
 
@@ -59,15 +61,40 @@ def _empty_typed_arrays() -> Dict[str, List]:
     return {key: [] for key, _ in _KP_LINE_TABLES}
 
 
-def get_kp_by_id(kp_id: int, db_path: str = DEFAULT_DB) -> Optional[Dict]:
+def get_specification_json(kp_id: int, db_path: str = DEFAULT_DB) -> Optional[str]:
+    """JSON спецификации или None, если колонка пустая."""
+    conn = _connect(db_path)
+    try:
+        row = conn.execute(
+            "SELECT specification_json FROM KP_offers WHERE kp_id = ?",
+            (kp_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None or row[0] is None:
+        return None
+    text = str(row[0]).strip()
+    return text or None
+
+
+def get_kp_by_id(
+    kp_id: int,
+    db_path: str = DEFAULT_DB,
+    conn: Optional[sqlite3.Connection] = None,
+) -> Optional[Dict]:
     """
     Получает информацию о КП по порядковому номеру.
 
     Возвращает словарь с информацией о КП или None, если не найдено.
     Для product_type=mixed загружает все kp_* таблицы и проставляет product_type
     на каждой строке (сквозной порядок — по position_number).
+
+    ``conn`` — чужое соединение той же базы: его не закрывать и не коммитить.
+    Без него поведение прежнее: своё соединение открывается и закрывается здесь.
     """
-    conn = _connect(db_path)
+    own_conn = conn is None
+    if conn is None:
+        conn = _connect(db_path)
     try:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.row_factory = sqlite3.Row
@@ -81,8 +108,10 @@ def get_kp_by_id(kp_id: int, db_path: str = DEFAULT_DB) -> Optional[Dict]:
         kp_data = dict(row)
 
         cur.execute(
-            "SELECT status, owner_user_id, COALESCE(product_type, 'plates') AS product_type, "
-            "pile_trip_overrides_json, fbs_lm_delivery_enabled "
+            "SELECT status, owner_user_id, paid_at, "
+            "COALESCE(product_type, 'plates') AS product_type, "
+            "pile_trip_overrides_json, fbs_lm_delivery_enabled, "
+            "long_pile_delivery_enabled, long_pile_delivery_json "
             "FROM kp_meta WHERE kp_id = ?",
             (kp_id,),
         )
@@ -90,12 +119,18 @@ def get_kp_by_id(kp_id: int, db_path: str = DEFAULT_DB) -> Optional[Dict]:
         if meta_row:
             kp_data["status"] = meta_row["status"]
             kp_data["owner_user_id"] = meta_row["owner_user_id"]
+            kp_data["paid_at"] = meta_row["paid_at"]
             kp_data["product_type"] = meta_row["product_type"] or "plates"
             kp_data["pile_trip_overrides_json"] = meta_row["pile_trip_overrides_json"]
             kp_data["fbs_lm_delivery_enabled"] = meta_row["fbs_lm_delivery_enabled"]
+            kp_data["long_pile_delivery_enabled"] = meta_row["long_pile_delivery_enabled"]
+            kp_data["long_pile_delivery_json"] = meta_row["long_pile_delivery_json"]
         else:
+            kp_data["paid_at"] = None
             kp_data["product_type"] = "plates"
             kp_data["fbs_lm_delivery_enabled"] = 0
+            kp_data["long_pile_delivery_enabled"] = 0
+            kp_data["long_pile_delivery_json"] = None
 
         product_type = str(kp_data.get("product_type") or "plates").lower()
         if product_type == "mixed":
@@ -112,6 +147,9 @@ def get_kp_by_id(kp_id: int, db_path: str = DEFAULT_DB) -> Optional[Dict]:
         elif product_type == "bridge_piles":
             kp_data.update(_empty_typed_arrays())
             kp_data["bridge_piles"] = _fetch_typed_rows(cur, "kp_bridge_piles", kp_id)
+        elif product_type == "composite_piles":
+            kp_data.update(_empty_typed_arrays())
+            kp_data["composite_piles"] = _fetch_typed_rows(cur, "kp_composite_piles", kp_id)
         elif product_type == "fbs":
             kp_data.update(_empty_typed_arrays())
             kp_data["fbs"] = _fetch_typed_rows(cur, "kp_fbs", kp_id)
@@ -133,7 +171,8 @@ def get_kp_by_id(kp_id: int, db_path: str = DEFAULT_DB) -> Optional[Dict]:
         return kp_data
 
     finally:
-        conn.close()
+        if own_conn:
+            conn.close()
 
 
 def get_all_kp_by_status(status: str, db_path: str = DEFAULT_DB) -> List[Dict]:
@@ -370,7 +409,7 @@ def get_all_kp_list(
             FROM KP_offers ko
             LEFT JOIN kp_meta m ON ko.kp_id = m.kp_id
             WHERE 1 = 1{access_sql}{product_sql}
-            ORDER BY ko.kp_id ASC
+            ORDER BY ko.kp_id DESC
             """,
             (*access_params, *product_params),
         )
@@ -380,6 +419,7 @@ def get_all_kp_list(
 
         result: Dict[str, List[Dict]] = {
             "archived": [],
+            "on_approval": [],
             "in_production": [],
             "completed": [],
         }
@@ -387,8 +427,10 @@ def get_all_kp_list(
         for kp in all_kp:
             status = kp.get("status", "в работе")
 
-            if status == "в архиве":
+            if status in (KpStatus.ARCHIVED.value, KpStatus.AWAITING_PRICE.value):
                 result["archived"].append(kp)
+            elif status == "на согласовании":
+                result["on_approval"].append(kp)
             elif status in ("в работе", "На СГП"):
                 result["in_production"].append(kp)
             elif status == "выполнено":

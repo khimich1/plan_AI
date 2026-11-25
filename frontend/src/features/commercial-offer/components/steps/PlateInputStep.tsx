@@ -1,6 +1,7 @@
 import { useEffect, useState, type WheelEvent } from "react";
 
 import { filterDraftForBatchReview } from "@/features/commercial-offer/lib/batchReview";
+import type { ConcreteSpecPatch } from "@/features/commercial-offer/lib/concreteSpec";
 import { PRODUCT_TYPE_CONFIG } from "@/features/commercial-offer/lib/productTypeConfig";
 import type {
   CommercialDraftDetails,
@@ -98,6 +99,7 @@ type PlateInputStepProps = {
   ) => void;
   onApplyInvalidWidths?: () => void;
   onReset: () => void;
+  onConcreteSpecChange?: (lineId: string, patch: ConcreteSpecPatch) => void;
   lineRowHandlers?: LineRowHandlers;
 };
 
@@ -184,6 +186,7 @@ export const PlateInputStep = ({
   onInvalidWidthDecisionChange,
   onApplyInvalidWidths,
   onReset,
+  onConcreteSpecChange,
   lineRowHandlers,
 }: PlateInputStepProps) => {
   const [showSourceInput, setShowSourceInput] = useState(false);
@@ -250,8 +253,6 @@ export const PlateInputStep = ({
     Boolean(liveWideDraft?.metadata.wide_plate_lines?.length) && !liveWideDraft?.metadata.wide_plates_resolved;
   const hasUnresolvedInvalidWidths =
     Boolean(draft?.metadata.invalid_width_lines?.length) && !draft?.metadata.invalid_widths_resolved;
-  const hasUnresolvedUnpricedPlates =
-    Boolean(draft?.metadata.unpriced_plate_lines?.length) && !draft?.metadata.unpriced_plates_resolved;
 
   const canConfirmBatch =
     isBatchReviewMode && canConfirmActivePage && !isRecognizing && !isAiProcessing && !isConfirmingBatch;
@@ -260,7 +261,6 @@ export const PlateInputStep = ({
     !pendingBatchReview &&
     !hasUnresolvedWidePlates &&
     !hasUnresolvedInvalidWidths &&
-    !hasUnresolvedUnpricedPlates &&
     !isRecognizing &&
     !isAiProcessing &&
     !isProceeding;
@@ -346,9 +346,7 @@ export const PlateInputStep = ({
                         ? "Сначала примите решение по позициям шире стандартной"
                         : hasUnresolvedInvalidWidths
                           ? "Нестандартная ширина: замените на заводской рез или исключите позицию"
-                          : hasUnresolvedUnpricedPlates
-                            ? "Сначала примите решение по позициям без цены в прайсе"
-                            : undefined
+                          : undefined
                   }
                 >
                   {isProceeding ? "Переход..." : "Готово, далее"}
@@ -365,9 +363,7 @@ export const PlateInputStep = ({
                         ? "Сначала примите решение по позициям шире стандартной"
                         : hasUnresolvedInvalidWidths
                           ? "Нестандартная ширина: замените на заводской рез или исключите позицию"
-                          : hasUnresolvedUnpricedPlates
-                            ? "Сначала примите решение по позициям без цены в прайсе"
-                            : undefined
+                          : undefined
                     }
                   >
                     {isProceeding ? "Переход..." : "Готово, далее"}
@@ -611,6 +607,7 @@ export const PlateInputStep = ({
                 draft={draft}
                 normalizedText={normalizedText}
                 lineRowHandlers={lineRowHandlers}
+                onConcreteSpecChange={onConcreteSpecChange}
               />
             </>
           )}

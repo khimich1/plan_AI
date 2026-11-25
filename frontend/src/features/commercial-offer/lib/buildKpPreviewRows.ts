@@ -4,6 +4,7 @@ import {
   isSealedOrderLine,
 } from "@/features/commercial-offer/lib/currentCycleOrderData";
 import { formatLineSourceText } from "@/features/commercial-offer/lib/formatLineSourceText";
+import { readConcreteSpec } from "@/features/commercial-offer/lib/concreteSpec";
 import { toNumber } from "@/features/commercial-offer/lib/formatOfferNumbers";
 
 export type KpPreviewFlag = "wide_direct" | "wide_split";
@@ -13,10 +14,16 @@ export type KpPreviewRow = {
   name: string;
   qty: number;
   unitPrice: number | null;
+  priceNotice: string | null;
   flag: KpPreviewFlag | null;
   sourceLine?: string;
   sourceText: string;
   sealed: boolean;
+  concrete_grade: string | null;
+  frost_resistance: string | null;
+  waterproofness: string | null;
+  concrete_aggregate: string | null;
+  concrete_spec_source: string | null;
 };
 
 const WIDE_WIDTH_M = 1.2;
@@ -147,10 +154,19 @@ export const buildKpPreviewRows = (draft: CommercialDraftDetails): KpPreviewRow[
       name: String(item.name ?? ""),
       qty: toNumber(item.qty) ?? 0,
       unitPrice: toNumber(item.unit_price),
+      priceNotice:
+        typeof item.price_notice === "string" && item.price_notice.trim()
+          ? item.price_notice.trim()
+          : null,
       flag,
       sourceLine,
       sourceText: formatLineSourceText(item),
       sealed,
+      concrete_grade:
+        item.concrete_grade == null || String(item.concrete_grade).trim() === ""
+          ? null
+          : String(item.concrete_grade).trim(),
+      ...readConcreteSpec(item),
     };
   });
 };
