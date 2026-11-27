@@ -124,6 +124,8 @@ def calculate_total_cost(
     long_pile_delivery_enabled: bool = False,
     long_pile_delivery: dict | None = None,
     kp_id: int | None = None,
+    delivery_sum_enabled: bool = False,
+    delivery_sum_rub: float = 0,
 ) -> Dict:
     return _calculate_total_cost(
         order_data,
@@ -138,6 +140,8 @@ def calculate_total_cost(
         long_pile_delivery_enabled=long_pile_delivery_enabled,
         long_pile_delivery=long_pile_delivery,
         kp_id=kp_id,
+        delivery_sum_enabled=delivery_sum_enabled,
+        delivery_sum_rub=delivery_sum_rub,
     )
 
 
@@ -242,16 +246,32 @@ def _delivery_shares_for_embed(
 ) -> list[int]:
     from core.embed_delivery_in_unit_price import allocate_line_delivery_kopecks
 
+    enabled = bool(totals.get("delivery_sum_enabled"))
+    order_total = float(totals.get("delivery_sum_rub") or 0.0) if enabled else 0.0
+    if enabled:
+        boilers = {
+            "plate_delivery_total": 0.0,
+            "pile_delivery_total": 0.0,
+            "fbs_delivery_total": 0.0,
+            "long_pile_delivery_by_length": {},
+            "order_delivery_total": order_total,
+        }
+    else:
+        boilers = {
+            "plate_delivery_total": float(totals.get("plate_delivery_total") or 0.0),
+            "pile_delivery_total": _ready_amount(
+                totals, "pile_delivery_total", "pile_delivery_ready"
+            ),
+            "fbs_delivery_total": _ready_amount(
+                totals, "fbs_lm_delivery_total", "fbs_lm_delivery_ready"
+            ),
+            "long_pile_delivery_by_length": _ready_long_pile_amounts(totals),
+        }
     return allocate_line_delivery_kopecks(
         qty_by_index=[max(0, int(item.get("qty") or 0)) for item in order_data],
         product_type_by_index=[line_product_type(item) for item in order_data],
-        plate_delivery_total=float(totals.get("plate_delivery_total") or 0.0),
-        pile_delivery_total=_ready_amount(totals, "pile_delivery_total", "pile_delivery_ready"),
-        fbs_delivery_total=_ready_amount(
-            totals, "fbs_lm_delivery_total", "fbs_lm_delivery_ready"
-        ),
-        long_pile_delivery_by_length=_ready_long_pile_amounts(totals),
         length_key_by_index=_length_keys(order_data, totals, catalog_path),
+        **boilers,
     )
 
 
@@ -306,6 +326,8 @@ def generate_commercial_offer_xlsx(
     weight_catalog_db_path: Optional[str] = None,
     long_pile_delivery_enabled: bool = False,
     long_pile_delivery: Optional[Dict] = None,
+    delivery_sum_enabled: bool = False,
+    delivery_sum_rub: float = 0,
     suppress_company_contacts: bool = False,
 ) -> io.BytesIO:
     """
@@ -478,6 +500,8 @@ def generate_commercial_offer_xlsx(
         long_pile_delivery_enabled=long_pile_delivery_enabled,
         long_pile_delivery=long_pile_delivery,
         kp_id=kp_db_id,
+        delivery_sum_enabled=delivery_sum_enabled,
+        delivery_sum_rub=delivery_sum_rub,
     )
     total_weight = document_cargo_weight_kg(
         order_data,
@@ -512,7 +536,7 @@ def generate_commercial_offer_xlsx(
         if unified:
             row["Тип"] = ""
         elif not pile_order and not bridge_pile_order and not fbs_order and not march_order and not step_order:
-            row["Ед."] = "рейс"
+            row["Ед."] = line["unit"] if "unit" in line else "рейс"
             row["Вес(кг)"] = 0.0
         table_data.append(row)
 

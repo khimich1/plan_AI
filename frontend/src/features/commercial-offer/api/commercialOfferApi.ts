@@ -55,6 +55,8 @@ type UpdateDraftMetaPayload = {
   paymentConditions?: string;
   logisticsCost?: number;
   pileLogisticsCost?: number;
+  deliverySumEnabled?: boolean;
+  deliverySumRub?: number;
   pileTripOverrides?: Record<string, number>;
   longPileDelivery?: Record<string, { trip_cost: number }>;
 };
@@ -236,6 +238,8 @@ export const commercialOfferApi = {
         payment_conditions: payload.paymentConditions,
         logistics_cost: payload.logisticsCost,
         pile_logistics_cost: payload.pileLogisticsCost,
+        delivery_sum_enabled: payload.deliverySumEnabled,
+        delivery_sum_rub: payload.deliverySumRub,
         pile_trip_overrides: payload.pileTripOverrides,
         long_pile_delivery: payload.longPileDelivery,
       }),

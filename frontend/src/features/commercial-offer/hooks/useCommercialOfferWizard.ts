@@ -221,6 +221,8 @@ export const useCommercialOfferWizard = () => {
       pileLogisticsCost,
       pileTripOverrides,
       longPileDelivery,
+      deliverySumEnabled,
+      deliverySumRub,
     }: {
       draftId: string;
       managerId?: number | null;
@@ -235,6 +237,8 @@ export const useCommercialOfferWizard = () => {
       pileLogisticsCost?: number;
       pileTripOverrides?: Record<string, number>;
       longPileDelivery?: Record<string, { trip_cost: number }>;
+      deliverySumEnabled?: boolean;
+      deliverySumRub?: number;
     }) =>
       commercialOfferApi.updateDraftMeta(draftId, {
         managerId,
@@ -249,6 +253,8 @@ export const useCommercialOfferWizard = () => {
         pileLogisticsCost,
         pileTripOverrides,
         longPileDelivery,
+        ...(deliverySumEnabled !== undefined ? { deliverySumEnabled } : {}),
+        ...(deliverySumRub !== undefined ? { deliverySumRub } : {}),
       }),
     onSuccess: (draft, variables) => {
       setDraftCache(variables.draftId, draft);

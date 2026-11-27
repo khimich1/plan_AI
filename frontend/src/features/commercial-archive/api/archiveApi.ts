@@ -104,6 +104,8 @@ export const archiveApi = {
       pileLogisticsCost?: number;
       pileTripOverrides?: Record<string, number>;
       longPileDelivery?: Record<string, { trip_cost: number }>;
+      deliverySumEnabled?: boolean;
+      deliverySumRub?: number;
     },
   ) =>
     httpClient.patch<ArchiveOfferDetails>(
@@ -113,6 +115,8 @@ export const archiveApi = {
         pile_logistics_cost: payload.pileLogisticsCost,
         pile_trip_overrides: payload.pileTripOverrides,
         long_pile_delivery: payload.longPileDelivery,
+        delivery_sum_enabled: payload.deliverySumEnabled,
+        delivery_sum_rub: payload.deliverySumRub,
       }),
       { "Content-Type": "application/json" },
     ),

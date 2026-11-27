@@ -185,18 +185,24 @@ export const useUpdateLogisticsCostMutation = () => {
       pileLogisticsCost,
       pileTripOverrides,
       longPileDelivery,
+      deliverySumEnabled,
+      deliverySumRub,
     }: {
       kpId: number;
       logisticsCost: number;
       pileLogisticsCost?: number;
       pileTripOverrides?: Record<string, number>;
       longPileDelivery?: Record<string, { trip_cost: number }>;
+      deliverySumEnabled?: boolean;
+      deliverySumRub?: number;
     }) =>
       archiveApi.updateLogisticsCost(kpId, {
         logisticsCost,
         pileLogisticsCost,
         pileTripOverrides,
         longPileDelivery,
+        ...(deliverySumEnabled !== undefined ? { deliverySumEnabled } : {}),
+        ...(deliverySumRub !== undefined ? { deliverySumRub } : {}),
       }),
     onSuccess: (offer) => {
       queryClient.setQueryData(archiveKeys.detail(offer.kp_id), offer);

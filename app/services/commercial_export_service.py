@@ -79,6 +79,7 @@ class CommercialExportService:
         logistics_cost = float(metadata.get("logistics_cost", 0.0) or 0.0)
         pile_logistics_cost = float(metadata.get("pile_logistics_cost", 0.0) or 0.0)
         from core.commercial_pricing import (
+            coerce_delivery_sum_enabled,
             coerce_fbs_lm_delivery_enabled,
             coerce_long_pile_delivery_enabled,
         )
@@ -92,6 +93,10 @@ class CommercialExportService:
             metadata.get("long_pile_delivery_enabled")
         )
         long_pile_delivery = metadata.get("long_pile_delivery")
+        delivery_sum_enabled = coerce_delivery_sum_enabled(
+            metadata.get("delivery_sum_enabled")
+        )
+        delivery_sum_rub = float(metadata.get("delivery_sum_rub") or 0.0)
         append_batches = metadata.get("append_batches")
         offer_number, offer_date, file_stem = self.build_offer_identity(draft_id, metadata)
 
@@ -126,6 +131,8 @@ class CommercialExportService:
                     fbs_lm_delivery_enabled=fbs_lm_delivery_enabled,
                     long_pile_delivery_enabled=long_pile_delivery_enabled,
                     long_pile_delivery=long_pile_delivery,
+                    delivery_sum_enabled=delivery_sum_enabled,
+                    delivery_sum_rub=delivery_sum_rub,
                     kp_db_id=_resolved_kp_id(metadata),
                 )
                 files_by_kind[file_type] = self.build_generated_file(draft_id, file_type, output_path)
@@ -150,6 +157,8 @@ class CommercialExportService:
                     fbs_lm_delivery_enabled=fbs_lm_delivery_enabled,
                     long_pile_delivery_enabled=long_pile_delivery_enabled,
                     long_pile_delivery=long_pile_delivery,
+                    delivery_sum_enabled=delivery_sum_enabled,
+                    delivery_sum_rub=delivery_sum_rub,
                     kp_db_id=_resolved_kp_id(metadata),
                 )
                 files_by_kind[file_type] = self.build_generated_file(draft_id, file_type, output_path)

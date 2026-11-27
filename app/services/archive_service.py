@@ -276,6 +276,8 @@ class ArchiveService:
         pile_logistics_cost: float | None = None,
         pile_trip_overrides: dict | None = None,
         long_pile_delivery: dict | None = None,
+        delivery_sum_enabled: bool | None = None,
+        delivery_sum_rub: float | None = None,
     ) -> ArchiveOfferDetails:
         """Обновляет тарифы рейсов и суммы заказа (без авто-PDF)."""
         raw = self.repository.get_by_id(kp_id)
@@ -289,6 +291,10 @@ class ArchiveService:
         }
         if long_pile_delivery is not None:
             logistics_kwargs["long_pile_delivery"] = long_pile_delivery
+        if delivery_sum_enabled is not None:
+            logistics_kwargs["delivery_sum_enabled"] = delivery_sum_enabled
+        if delivery_sum_rub is not None:
+            logistics_kwargs["delivery_sum_rub"] = delivery_sum_rub
         if not self.repository.update_logistics_cost(
             kp_id,
             trip,
@@ -475,9 +481,11 @@ class ArchiveService:
 
     def _invoice_delivery_kopecks(self, raw: dict, offer: dict) -> list[int]:
         totals = self._calculate_delivery_totals(raw)
-        reason = _unready_delivery_reason(totals)
-        if reason:
-            raise ArchiveValidationError(reason)
+        manual = bool(totals.get("delivery_sum_enabled"))
+        if not manual:
+            reason = _unready_delivery_reason(totals)
+            if reason:
+                raise ArchiveValidationError(reason)
         long_enabled = bool(totals.get("long_pile_delivery_enabled"))
         lookup = self._pile_catalog_lookup() if long_enabled else None
         qtys, types, length_keys = _allocation_rows(
@@ -486,14 +494,26 @@ class ArchiveService:
         if len(qtys) != len(offer.get("lines") or []):
             raise ArchiveValidationError("Не удалось разложить доставку по строкам счёта")
         long_amounts = _ready_long_pile_amounts(totals)
+        if manual:
+            boilers = {
+                "plate_delivery_total": 0.0,
+                "pile_delivery_total": 0.0,
+                "fbs_delivery_total": 0.0,
+                "long_pile_delivery_by_length": {},
+                "order_delivery_total": float(totals.get("delivery_sum_rub") or 0.0),
+            }
+        else:
+            boilers = {
+                "plate_delivery_total": float(totals.get("plate_delivery_total") or 0.0),
+                "pile_delivery_total": float(totals.get("pile_delivery_total") or 0.0),
+                "fbs_delivery_total": float(totals.get("fbs_lm_delivery_total") or 0.0),
+                "long_pile_delivery_by_length": long_amounts,
+            }
         kopecks = allocate_line_delivery_kopecks(
             qty_by_index=qtys,
             product_type_by_index=types,
-            plate_delivery_total=float(totals.get("plate_delivery_total") or 0.0),
-            pile_delivery_total=float(totals.get("pile_delivery_total") or 0.0),
-            fbs_delivery_total=float(totals.get("fbs_lm_delivery_total") or 0.0),
-            long_pile_delivery_by_length=long_amounts,
             length_key_by_index=length_keys,
+            **boilers,
         )
         if sum(kopecks) != _expected_delivery_kopecks(totals, long_amounts):
             raise ArchiveValidationError("Не удалось разложить доставку по строкам счёта")
@@ -502,6 +522,7 @@ class ArchiveService:
     def _calculate_delivery_totals(self, raw: dict) -> dict[str, Any]:
         from core.commercial_pricing import (
             calculate_total_cost,
+            coerce_delivery_sum_enabled,
             coerce_fbs_lm_delivery_enabled,
             coerce_long_pile_delivery_enabled,
         )
@@ -525,6 +546,8 @@ class ArchiveService:
                 raw.get("long_pile_delivery_enabled")
             ),
             long_pile_delivery=raw.get("long_pile_delivery_json"),
+            delivery_sum_enabled=coerce_delivery_sum_enabled(raw.get("delivery_sum_enabled")),
+            delivery_sum_rub=float(raw.get("delivery_sum_rub") or 0.0),
             kp_id=int(kp_id) if kp_id is not None else None,
         )
 
@@ -1044,13 +1067,18 @@ class ArchiveService:
         fbs_lm_delivery_enabled = coerce_fbs_lm_delivery_enabled(
             raw.get("fbs_lm_delivery_enabled")
         )
-        from core.commercial_pricing import coerce_long_pile_delivery_enabled
+        from core.commercial_pricing import (
+            coerce_delivery_sum_enabled,
+            coerce_long_pile_delivery_enabled,
+        )
         from core.pile_trip_pricing import coerce_long_pile_delivery
 
         long_pile_delivery_enabled = coerce_long_pile_delivery_enabled(
             raw.get("long_pile_delivery_enabled")
         )
         long_pile_delivery = coerce_long_pile_delivery(raw.get("long_pile_delivery_json"))
+        delivery_sum_enabled = coerce_delivery_sum_enabled(raw.get("delivery_sum_enabled"))
+        delivery_sum_rub = float(raw.get("delivery_sum_rub") or 0.0)
         append_batches = raw.get("append_batches")
         manager_phone, manager_email, suppress_company_contacts = (
             header_contacts_for_archive(
@@ -1083,6 +1111,8 @@ class ArchiveService:
                 weight_catalog_db_path=self.repository.db_path,
                 long_pile_delivery_enabled=long_pile_delivery_enabled,
                 long_pile_delivery=long_pile_delivery,
+                delivery_sum_enabled=delivery_sum_enabled,
+                delivery_sum_rub=delivery_sum_rub,
             )
             filename = f"КП_{kp_id}.pdf"
         elif kind in {"xlsx", "xlsx_delivery_in_unit"}:
@@ -1110,6 +1140,8 @@ class ArchiveService:
                 weight_catalog_db_path=self.repository.db_path,
                 long_pile_delivery_enabled=long_pile_delivery_enabled,
                 long_pile_delivery=long_pile_delivery,
+                delivery_sum_enabled=delivery_sum_enabled,
+                delivery_sum_rub=delivery_sum_rub,
             )
             filename = (
                 f"КП_{kp_id}_с_доставкой_в_цене.xlsx"
@@ -1324,6 +1356,7 @@ class ArchiveService:
         pile_logistics_cost = max(0.0, float(raw.get("pile_logistics_cost") or 0.0))
         from core.commercial_pricing import (
             calculate_total_cost,
+            coerce_delivery_sum_enabled,
             coerce_fbs_lm_delivery_enabled,
             coerce_long_pile_delivery_enabled,
         )
@@ -1348,6 +1381,8 @@ class ArchiveService:
             weight_catalog_db_path=self.repository.db_path,
             long_pile_delivery_enabled=long_pile_enabled,
             long_pile_delivery=raw.get("long_pile_delivery_json"),
+            delivery_sum_enabled=coerce_delivery_sum_enabled(raw.get("delivery_sum_enabled")),
+            delivery_sum_rub=float(raw.get("delivery_sum_rub") or 0.0),
             kp_id=kp_id,
         )
         # Delivery / cargo for archive details: plates 18600 + piles hybrid + ФБС/ЛС/ЛМ.
@@ -1358,12 +1393,17 @@ class ArchiveService:
         pile_delivery_total = float(totals.get("pile_delivery_total") or 0.0)
         fbs_lm_delivery_total = float(totals.get("fbs_lm_delivery_total") or 0.0)
         long_pile_delivery_total = float(totals.get("long_pile_delivery_total") or 0.0)
-        delivery_total = (
-            plate_delivery_total
-            + pile_delivery_total
-            + fbs_lm_delivery_total
-            + long_pile_delivery_total
-        )
+        delivery_sum_enabled = bool(totals.get("delivery_sum_enabled"))
+        delivery_sum_rub = float(totals.get("delivery_sum_rub") or 0.0)
+        if delivery_sum_enabled:
+            delivery_total = delivery_sum_rub
+        else:
+            delivery_total = (
+                plate_delivery_total
+                + pile_delivery_total
+                + fbs_lm_delivery_total
+                + long_pile_delivery_total
+            )
 
         readiness = None
         status = raw.get("status") or ""
@@ -1414,6 +1454,8 @@ class ArchiveService:
             fbs_lm_delivery_enabled=fbs_lm_enabled,
             long_pile_delivery_enabled=long_pile_enabled,
             long_pile_delivery_total=long_pile_delivery_total,
+            delivery_sum_enabled=delivery_sum_enabled,
+            delivery_sum_rub=delivery_sum_rub,
             long_pile_lengths=list(totals.get("long_pile_lengths") or []),
             long_pile_pending_marks=list(totals.get("long_pile_pending_marks") or []),
             total_cargo_weight_kg=total_cargo_weight_kg,
@@ -1966,6 +2008,8 @@ def _delivery_kopecks(amount: float) -> int:
 
 
 def _expected_delivery_kopecks(totals: dict, long_amounts: dict[int, float]) -> int:
+    if totals.get("delivery_sum_enabled"):
+        return _delivery_kopecks(float(totals.get("delivery_sum_rub") or 0.0))
     return (
         _delivery_kopecks(float(totals.get("plate_delivery_total") or 0.0))
         + _delivery_kopecks(float(totals.get("pile_delivery_total") or 0.0))
@@ -1975,6 +2019,8 @@ def _expected_delivery_kopecks(totals: dict, long_amounts: dict[int, float]) -> 
 
 
 def _unready_delivery_reason(totals: dict) -> str | None:
+    if totals.get("delivery_sum_enabled"):
+        return None
     from core.pile_trip_pricing import format_long_pile_delivery_label
 
     parts: list[str] = []

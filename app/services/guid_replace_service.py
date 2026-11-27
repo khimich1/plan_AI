@@ -47,11 +47,14 @@ class _DeliveryFields:
     fbs_lm_delivery: bool
     long_pile_delivery_enabled: bool
     long_pile_delivery: object
+    delivery_sum_enabled: bool = False
+    delivery_sum_rub: float = 0.0
 
 
 def _delivery_fields(info: dict) -> _DeliveryFields:
     """Тарифы и флаги доставки, которые сохранение читает из этого же КП."""
     from core.commercial_pricing import (
+        coerce_delivery_sum_enabled,
         coerce_fbs_lm_delivery_enabled,
         coerce_long_pile_delivery_enabled,
     )
@@ -65,6 +68,8 @@ def _delivery_fields(info: dict) -> _DeliveryFields:
             info.get("long_pile_delivery_enabled")
         ),
         long_pile_delivery=info.get("long_pile_delivery_json"),
+        delivery_sum_enabled=coerce_delivery_sum_enabled(info.get("delivery_sum_enabled")),
+        delivery_sum_rub=float(info.get("delivery_sum_rub") or 0.0),
     )
 
 
@@ -156,6 +161,8 @@ class _ReadyKp:
     fbs_lm_delivery: bool = False
     long_pile_delivery_enabled: bool = False
     long_pile_delivery: object = None
+    delivery_sum_enabled: bool = False
+    delivery_sum_rub: float = 0.0
 
 
 class GuidReplaceService:
@@ -199,6 +206,8 @@ class GuidReplaceService:
                     fbs_lm_delivery_enabled=item.fbs_lm_delivery,
                     long_pile_delivery_enabled=item.long_pile_delivery_enabled,
                     long_pile_delivery=item.long_pile_delivery,
+                    delivery_sum_enabled=item.delivery_sum_enabled,
+                    delivery_sum_rub=item.delivery_sum_rub,
                 ),
             )
             for item in ready
@@ -336,6 +345,8 @@ class GuidReplaceService:
             fbs_lm_delivery=delivery.fbs_lm_delivery,
             long_pile_delivery_enabled=delivery.long_pile_delivery_enabled,
             long_pile_delivery=delivery.long_pile_delivery,
+            delivery_sum_enabled=delivery.delivery_sum_enabled,
+            delivery_sum_rub=delivery.delivery_sum_rub,
         )
 
     def _write_all(

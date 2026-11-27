@@ -20,6 +20,7 @@ from app.services.counterparties_service import CounterpartiesService
 from app.services.guid_queue_sync import sync_guid_queue_with_kp
 from app.services.product_draft_config import SPECS
 from core.commercial_pricing import (
+    coerce_delivery_sum_enabled,
     coerce_fbs_lm_delivery_enabled,
     coerce_long_pile_delivery_enabled,
     has_unpriced_lines,
@@ -555,6 +556,10 @@ class CommercialDraftLifecycle:
                 metadata.get("long_pile_delivery_enabled")
             ),
             long_pile_delivery=metadata.get("long_pile_delivery"),
+            delivery_sum_enabled=coerce_delivery_sum_enabled(
+                metadata.get("delivery_sum_enabled")
+            ),
+            delivery_sum_rub=float(metadata.get("delivery_sum_rub") or 0.0),
             bind_catalogs=False,
         )
         return _guid_preview_payload(preview)
@@ -818,6 +823,8 @@ class CommercialDraftLifecycle:
         pile_logistics_cost: float | None = None,
         pile_trip_overrides: dict[str, int] | None = None,
         long_pile_delivery: dict | None = None,
+        delivery_sum_enabled: bool | None = None,
+        delivery_sum_rub: float | None = None,
         counterparty_id: int | None = None,
         client_inn: str | None = None,
     ) -> dict[str, Any]:
@@ -866,6 +873,12 @@ class CommercialDraftLifecycle:
             updates["pile_trip_overrides"] = coerce_pile_trip_overrides(pile_trip_overrides)
         if long_pile_delivery is not None:
             updates["long_pile_delivery"] = long_pile_delivery_for_metadata(long_pile_delivery)
+        if delivery_sum_enabled is not None:
+            updates["delivery_sum_enabled"] = coerce_delivery_sum_enabled(delivery_sum_enabled)
+        if delivery_sum_rub is not None:
+            if float(delivery_sum_rub) < 0:
+                raise ValueError("Сумма доставки не может быть отрицательной.")
+            updates["delivery_sum_rub"] = round(float(delivery_sum_rub), 2)
         if counterparty_id is not None:
             row = CounterpartiesService(
                 db_path=self._wf.kp_repository.db_path
@@ -885,6 +898,8 @@ class CommercialDraftLifecycle:
             "pile_logistics_cost",
             "pile_trip_overrides",
             "long_pile_delivery",
+            "delivery_sum_enabled",
+            "delivery_sum_rub",
         }
         if updates:
             if prev_step == WizardStepId.result and set(updates.keys()).issubset(financial_keys):
@@ -1112,6 +1127,10 @@ class CommercialDraftLifecycle:
             "long_pile_delivery": long_pile_delivery_for_metadata(
                 kp_raw.get("long_pile_delivery_json")
             ),
+            "delivery_sum_enabled": coerce_delivery_sum_enabled(
+                kp_raw.get("delivery_sum_enabled")
+            ),
+            "delivery_sum_rub": round(max(0.0, float(kp_raw.get("delivery_sum_rub") or 0.0)), 2),
             "delivery_conditions": delivery,
             "payment_conditions": payment,
             "conditions_mode": conditions_mode,
@@ -1210,6 +1229,10 @@ class CommercialDraftLifecycle:
             metadata.get("long_pile_delivery_enabled")
         )
         long_pile_delivery = metadata.get("long_pile_delivery")
+        delivery_sum_enabled = coerce_delivery_sum_enabled(
+            metadata.get("delivery_sum_enabled")
+        )
+        delivery_sum_rub = round(max(0.0, float(metadata.get("delivery_sum_rub") or 0.0)), 2)
         delivery_conditions = str(metadata.get("delivery_conditions", "") or "")
         payment_conditions = str(metadata.get("payment_conditions", "") or "")
         product_type = str(metadata.get("product_type", "plates") or "plates")
@@ -1255,6 +1278,8 @@ class CommercialDraftLifecycle:
                 fbs_lm_delivery_enabled=fbs_lm_delivery_enabled,
                 long_pile_delivery_enabled=long_pile_delivery_enabled,
                 long_pile_delivery=long_pile_delivery,
+                delivery_sum_enabled=delivery_sum_enabled,
+                delivery_sum_rub=delivery_sum_rub,
                 delivery_conditions=delivery_conditions,
                 payment_conditions=payment_conditions,
                 execution_terms=execution_terms,
@@ -1297,6 +1322,8 @@ class CommercialDraftLifecycle:
                 fbs_lm_delivery_enabled=fbs_lm_delivery_enabled,
                 long_pile_delivery_enabled=long_pile_delivery_enabled,
                 long_pile_delivery=long_pile_delivery,
+                delivery_sum_enabled=delivery_sum_enabled,
+                delivery_sum_rub=delivery_sum_rub,
                 delivery_conditions=delivery_conditions,
                 payment_conditions=payment_conditions,
                 execution_terms=execution_terms,

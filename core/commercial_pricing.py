@@ -61,6 +61,18 @@ def coerce_long_pile_delivery_enabled(raw: Any) -> bool:
     return _coerce_delivery_flag(raw)
 
 
+def coerce_delivery_sum_enabled(raw: Any) -> bool:
+    """Флаг суммы доставки: True только при явной отметке; None/0/пусто → False."""
+    return _coerce_delivery_flag(raw)
+
+
+def manual_delivery_sum_rub(enabled: bool, raw: Any) -> float:
+    """Введённая сумма, если флаг включён. Иначе 0, отрицательное отсекается до 0."""
+    if not coerce_delivery_sum_enabled(enabled):
+        return 0.0
+    return round(max(0.0, float(raw or 0.0)), 2)
+
+
 def _coerce_delivery_flag(raw: Any) -> bool:
     if isinstance(raw, bool):
         return raw
@@ -540,13 +552,16 @@ def calculate_total_cost(
     long_pile_delivery_enabled: bool = False,
     long_pile_delivery: Any = None,
     kp_id: int | None = None,
+    delivery_sum_enabled: bool = False,
+    delivery_sum_rub: float = 0,
 ) -> dict[str, Any]:
     """
     Рассчитывает общую стоимость заказа.
 
     unit_price в позициях считается уже с НДС. Скидка применяется к сумме плит.
-    Итого к оплате: сумма плит после скидки + услуга по доставке грузов
-    (стоимость рейса × ceil(масса заказа кг / 18600)).
+    Итого к оплате: сумма плит после скидки + услуга по доставке грузов.
+    Без флага суммы это стоимость рейса × число машин. С флагом котлы в
+    деньгах равны 0, а доставка — округлённая delivery_sum_rub.
 
     НДС: для kp_id ниже VAT_PER_LINE_FROM_KP_ID — плиты после скидки × VAT_RATE,
     доставка в базу не входит. Для нового id и расчёта без номера — НДС по
@@ -655,12 +670,21 @@ def calculate_total_cost(
         fbs_lm_delivery_total = (
             round(trip_cost * fbs_lm_breakdown.trips, 2) if fbs_lm_breakdown.ready else 0.0
         )
-    delivery_total = (
-        plate_delivery_total
-        + pile_delivery_total
-        + fbs_lm_delivery_total
-        + long_pile_delivery_total
-    )
+    delivery_sum_on = coerce_delivery_sum_enabled(delivery_sum_enabled)
+    applied_delivery_sum = manual_delivery_sum_rub(delivery_sum_on, delivery_sum_rub)
+    if delivery_sum_on:
+        plate_delivery_total = 0.0
+        pile_delivery_total = 0.0
+        fbs_lm_delivery_total = 0.0
+        long_pile_delivery_total = 0.0
+        delivery_total = applied_delivery_sum
+    else:
+        delivery_total = (
+            plate_delivery_total
+            + pile_delivery_total
+            + fbs_lm_delivery_total
+            + long_pile_delivery_total
+        )
     total_with_vat = round(plates_total_with_vat + delivery_total, 2)
     plate_trips = cargo_delivery_trips_count(cargo_kg)
     if uses_per_line_included_vat(kp_id):
@@ -676,6 +700,8 @@ def calculate_total_cost(
                 "plate_trips": plate_trips,
                 "pile_trips": pile_breakdown.total_trips,
                 "fbs_lm_trips": fbs_lm_trips,
+                "delivery_sum_enabled": delivery_sum_on,
+                "delivery_sum_rub": applied_delivery_sum,
             },
             plate_trip_cost=trip_cost,
             pile_trip_cost=pile_trip,
@@ -706,6 +732,8 @@ def calculate_total_cost(
         "long_pile_delivery_total": long_pile_delivery_total,
         "long_pile_lengths": long_pile_lengths,
         "long_pile_pending_marks": long_pile_pending_marks,
+        "delivery_sum_enabled": delivery_sum_on,
+        "delivery_sum_rub": applied_delivery_sum,
     }
 
 
@@ -741,7 +769,23 @@ def kp_delivery_export_lines(
     plate_trip_cost: float,
     pile_trip_cost: float,
 ) -> list[dict[str, Any]]:
-    """Строки доставки для PDF/XLSX: плиты, сваи, длинные сваи и/или ФБС/ЛС/ЛМ."""
+    """Строки доставки для PDF/XLSX: плиты, сваи, длинные сваи и/или ФБС/ЛС/ЛМ.
+
+    При включённой сумме доставки — одна строка, если сумма больше нуля.
+    """
+    if coerce_delivery_sum_enabled(totals.get("delivery_sum_enabled")):
+        amount = manual_delivery_sum_rub(True, totals.get("delivery_sum_rub"))
+        if amount <= 0:
+            return []
+        return [
+            {
+                "label": "Услуга по доставке грузов",
+                "trips": 1,
+                "unit_price": amount,
+                "amount": amount,
+                "unit": "",
+            }
+        ]
     plate_amount = float(totals.get("plate_delivery_total") or 0.0)
     pile_amount = float(totals.get("pile_delivery_total") or 0.0)
     fbs_amount = float(totals.get("fbs_lm_delivery_total") or 0.0)

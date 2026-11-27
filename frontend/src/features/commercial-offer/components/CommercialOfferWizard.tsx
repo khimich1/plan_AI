@@ -840,6 +840,28 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
     }
   };
 
+  const handleDeliverySumSubmit = async (payload: { enabled: boolean; sumRub?: number }) => {
+    if (!currentDraft?.draft_id) {
+      return;
+    }
+    setStepError(null);
+    try {
+      await updateMetaMutation.mutateAsync({
+        draftId: currentDraft.draft_id,
+        deliverySumEnabled: payload.enabled,
+        ...(payload.sumRub !== undefined ? { deliverySumRub: payload.sumRub } : {}),
+      });
+      const calculated = await calculateMutation.mutateAsync(currentDraft.draft_id);
+      dispatch({ type: "hydrate-draft", payload: calculated });
+      const msgs = (calculated.wizard_state.validation_errors ?? []).filter(Boolean);
+      if (msgs.length > 0) {
+        setStepError(msgs.join(" "));
+      }
+    } catch (error) {
+      setStepError(getErrorMessage(error));
+    }
+  };
+
   const handleLogisticsCostSubmit = async (logisticsCost: number) => {
     if (!currentDraft?.draft_id) {
       return;
@@ -1352,6 +1374,7 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
         onDiscountSubmit={handleDiscountSubmit}
         onLogisticsCostSubmit={handleLogisticsCostSubmit}
         onPileDeliverySubmit={handlePileDeliverySubmit}
+        onDeliverySumSubmit={handleDeliverySumSubmit}
         onAddOtherNomenclature={handleAddOtherNomenclature}
         onUndoLastBatch={() => void handleUndoLastBatch()}
         onDeleteLine={(lineId) => void handleDeleteLine(lineId)}

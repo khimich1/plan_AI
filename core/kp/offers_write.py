@@ -46,6 +46,8 @@ def save_kp_to_db(
     fbs_lm_delivery_enabled: bool = False,
     long_pile_delivery_enabled: bool = False,
     long_pile_delivery: dict | None = None,
+    delivery_sum_enabled: bool = False,
+    delivery_sum_rub: float = 0,
 ) -> int:
     """Сохраняет КП в базу.
 
@@ -76,6 +78,8 @@ def save_kp_to_db(
         fbs_lm_delivery_enabled=fbs_lm_delivery_enabled,
         long_pile_delivery_enabled=long_pile_delivery_enabled,
         long_pile_delivery=long_pile_delivery,
+        delivery_sum_enabled=delivery_sum_enabled,
+        delivery_sum_rub=delivery_sum_rub,
     )
 
 
@@ -97,6 +101,8 @@ def update_kp_from_order_data(
     fbs_lm_delivery_enabled: bool | None = None,
     long_pile_delivery_enabled: bool | None = None,
     long_pile_delivery: dict | None = None,
+    delivery_sum_enabled: bool | None = None,
+    delivery_sum_rub: float | None = None,
     _external_conn: Optional[sqlite3.Connection] = None,
     changed_by: Optional[str] = None,
     history_source: str = "edit",
@@ -126,6 +132,8 @@ def update_kp_from_order_data(
         fbs_lm_delivery_enabled=fbs_lm_delivery_enabled,
         long_pile_delivery_enabled=long_pile_delivery_enabled,
         long_pile_delivery=long_pile_delivery,
+        delivery_sum_enabled=delivery_sum_enabled,
+        delivery_sum_rub=delivery_sum_rub,
         _external_conn=_external_conn,
         changed_by=changed_by,
         history_source=history_source,
@@ -196,126 +204,120 @@ def set_kp_counterparty_id(
         conn.close()
 
 
+def _write_line_discount_prices(
+    cur: sqlite3.Cursor,
+    kp_info: dict,
+    *,
+    current_discount: float,
+    new_discount: float,
+) -> None:
+    """Пишет новую цену со скидкой во все таблицы строк, которые уже есть у КП."""
+    from core.kp_order_data import _restore_unit_price
+    from core.kp_persistence_service import _LINE_TABLE_BY_TYPE
+
+    factor = 1.0 - float(new_discount) / 100.0
+    for line_type, table in _LINE_TABLE_BY_TYPE.items():
+        for row in kp_info.get(line_type) or []:
+            row_id = row.get("id")
+            if row_id is None:
+                continue
+            unit_price = _restore_unit_price(row, current_discount)
+            cur.execute(
+                f"UPDATE {table} SET discounted_price = ?, unit_price = ? WHERE id = ?",
+                (unit_price * factor, unit_price, int(row_id)),
+            )
+
+
 def update_kp_discount(kp_id: int, new_discount: float, db_path: str = DEFAULT_DB) -> bool:
     """
-    Обновляет процент скидки для КП, пересчитывает итоги и discounted_price по плитам.
+    Обновляет процент скидки КП и пересчитывает итог.
 
-    Простыми словами:
-    - Берёт unit_price из kp_plates (или восстанавливает из discounted_price и текущей скидки)
-    - Считает новые subtotal/vat/total через calculate_total_cost
-    - Обновляет KP_offers и discounted_price (и при необходимости unit_price) в kp_plates
+    Скидка только на изделия во всех таблицах строк. Сохранённые поля доставки
+    входят в итог как есть: ручная сумма не масштабируется, галочка здесь не
+    снимается. Пустой заказ и скидка вне 0…100 возвращают False.
     """
     if not (0 <= new_discount <= 100):
         return False
     try:
-        from core.commercial_offer_xlsx import calculate_total_cost
+        from core.commercial_pricing import (
+            calculate_total_cost,
+            coerce_delivery_sum_enabled,
+            coerce_fbs_lm_delivery_enabled,
+            coerce_long_pile_delivery_enabled,
+        )
+        from core.kp.offers_read import get_kp_by_id
+        from core.kp_order_data import order_data_from_kp_info
+        from core.kp_persistence_service import _clamp_delivery_sum_rub
+        from core.pile_trip_pricing import coerce_pile_trip_overrides
     except ImportError:
+        return False
+
+    try:
+        kp_info = get_kp_by_id(kp_id, db_path)
+        if not kp_info:
+            return False
+        order_data = order_data_from_kp_info(kp_info)
+        if not order_data:
+            return False
+
+        current_discount = float(kp_info.get("discount_percent") or 0.0)
+        logistics_saved = max(0.0, float(kp_info.get("logistics_cost") or 0.0))
+        pile_trip = max(0.0, float(kp_info.get("pile_logistics_cost") or 0.0))
+        totals = calculate_total_cost(
+            order_data,
+            new_discount,
+            logistics_cost=logistics_saved,
+            db_path=db_path,
+            require_all_priced=False,
+            pile_logistics_cost=pile_trip,
+            pile_trip_overrides=coerce_pile_trip_overrides(
+                kp_info.get("pile_trip_overrides_json")
+            ),
+            pile_catalog_db_path=db_path,
+            fbs_lm_delivery_enabled=coerce_fbs_lm_delivery_enabled(
+                kp_info.get("fbs_lm_delivery_enabled")
+            ),
+            weight_catalog_db_path=db_path,
+            long_pile_delivery_enabled=coerce_long_pile_delivery_enabled(
+                kp_info.get("long_pile_delivery_enabled")
+            ),
+            long_pile_delivery=kp_info.get("long_pile_delivery_json"),
+            delivery_sum_enabled=coerce_delivery_sum_enabled(
+                kp_info.get("delivery_sum_enabled")
+            ),
+            delivery_sum_rub=_clamp_delivery_sum_rub(kp_info.get("delivery_sum_rub")),
+            kp_id=kp_id,
+        )
+    except Exception:
         return False
 
     conn = _connect(db_path)
     try:
         conn.execute("PRAGMA foreign_keys = ON")
         cur = conn.cursor()
-
-        cur.execute(
-            "SELECT discount_percent, COALESCE(logistics_cost, 0) FROM KP_offers WHERE kp_id = ?",
-            (kp_id,),
-        )
-        row = cur.fetchone()
-        if not row:
-            return False
-        current_discount = row[0] or 0.0
-        logistics_saved = max(0.0, float(row[1] or 0.0))
-
-        cur.execute(
-            "SELECT id, plate_name, length_m, width_m, load_class, qty, unit_weight, total_weight, discounted_price, unit_price, COALESCE(concrete_grade, '') AS concrete_grade FROM kp_plates WHERE kp_id = ? ORDER BY position_number",
-            (kp_id,),
-        )
-        plates = cur.fetchall()
-        if not plates:
-            return False
-
-        order_data = []
-        for p in plates:
-            (
-                pid,
-                plate_name,
-                length_m,
-                width_m,
-                load_class,
-                qty,
-                unit_weight,
-                total_weight,
-                discounted_price,
-                unit_price_col,
-                concrete_grade_col,
-            ) = p
-            if unit_price_col is not None and unit_price_col > 0:
-                unit_price = float(unit_price_col)
-            else:
-                factor = 1.0 - (current_discount / 100.0)
-                if factor <= 0:
-                    factor = 1.0
-                unit_price = (discounted_price or 0) / factor
-            weight = total_weight if total_weight is not None and total_weight > 0 else (unit_weight or 0) * (qty or 0)
-            order_data.append(
-                {
-                    "name": plate_name or "",
-                    "length_m": length_m or 0,
-                    "width_m": width_m or 0,
-                    "qty": qty or 0,
-                    "load_class": load_class or 800,
-                    "unit_price": unit_price,
-                    "weight": weight,
-                    "concrete_grade": (concrete_grade_col or "").strip() or None,
-                }
-            )
-
-        totals = calculate_total_cost(
-            order_data, new_discount, logistics_cost=logistics_saved, kp_id=kp_id
-        )
-        subtotal = totals["subtotal"]
-        vat_amount = totals["vat_amount"]
-        total_amount = totals["total_with_vat"]
-
         cur.execute(
             """
             UPDATE KP_offers SET discount_percent = ?, subtotal = ?, vat_amount = ?, total_amount = ?
             WHERE kp_id = ?
-        """,
-            (new_discount, subtotal, vat_amount, total_amount, kp_id),
-        )
-
-        for p in plates:
+            """,
             (
-                pid,
-                plate_name,
-                length_m,
-                width_m,
-                load_class,
-                qty,
-                unit_weight,
-                total_weight,
-                discounted_price,
-                unit_price_col,
-                _conc2,
-            ) = p
-            if unit_price_col is not None and unit_price_col > 0:
-                up = float(unit_price_col)
-            else:
-                factor = 1.0 - (current_discount / 100.0)
-                if factor <= 0:
-                    factor = 1.0
-                up = (discounted_price or 0) / factor
-            new_disc_price = up * (1.0 - new_discount / 100.0)
-            cur.execute(
-                "UPDATE kp_plates SET discounted_price = ?, unit_price = ? WHERE id = ?",
-                (new_disc_price, up, pid),
-            )
-
+                new_discount,
+                totals["subtotal"],
+                totals["vat_amount"],
+                totals["total_with_vat"],
+                kp_id,
+            ),
+        )
+        _write_line_discount_prices(
+            cur,
+            kp_info,
+            current_discount=current_discount,
+            new_discount=new_discount,
+        )
         conn.commit()
         return True
     except Exception:
+        conn.rollback()
         return False
     finally:
         conn.close()
@@ -329,6 +331,8 @@ def update_kp_logistics_cost(
     pile_logistics_cost: float | None = None,
     pile_trip_overrides: dict | None = None,
     long_pile_delivery: dict | None = None,
+    delivery_sum_enabled: bool | None = None,
+    delivery_sum_rub: float | None = None,
 ) -> bool:
     """
     Обновляет тариф(ы) рейса и пересчитывает суммы KP_offers.
@@ -338,9 +342,11 @@ def update_kp_logistics_cost(
     try:
         from core.commercial_pricing import (
             calculate_total_cost,
+            coerce_delivery_sum_enabled,
             coerce_fbs_lm_delivery_enabled,
             coerce_long_pile_delivery_enabled,
         )
+        from core.kp_persistence_service import _clamp_delivery_sum_rub
         from core.kp.offers_read import get_kp_by_id
         from core.kp_order_data import order_data_from_kp_info
         from core.pile_trip_pricing import (
@@ -376,6 +382,18 @@ def update_kp_logistics_cost(
         if long_pile_delivery is None
         else long_pile_delivery
     )
+    existing_delivery_sum = coerce_delivery_sum_enabled(kp_info.get("delivery_sum_enabled"))
+    resolved_delivery_sum = (
+        existing_delivery_sum
+        if delivery_sum_enabled is None
+        else coerce_delivery_sum_enabled(delivery_sum_enabled)
+    )
+    existing_delivery_rub = _clamp_delivery_sum_rub(kp_info.get("delivery_sum_rub"))
+    resolved_delivery_rub = (
+        existing_delivery_rub
+        if delivery_sum_rub is None
+        else _clamp_delivery_sum_rub(delivery_sum_rub)
+    )
 
     totals = calculate_total_cost(
         order_data,
@@ -394,6 +412,8 @@ def update_kp_logistics_cost(
             kp_info.get("long_pile_delivery_enabled")
         ),
         long_pile_delivery=resolved_long_pile,
+        delivery_sum_enabled=resolved_delivery_sum,
+        delivery_sum_rub=resolved_delivery_rub,
         kp_id=kp_id,
     )
 
@@ -417,17 +437,23 @@ def update_kp_logistics_cost(
                 kp_id,
             ),
         )
+        meta_assignments = [
+            "pile_trip_overrides_json = ?",
+            "long_pile_delivery_json = ?",
+            "delivery_sum_enabled = ?",
+        ]
+        meta_params: list = [
+            dumps_pile_trip_overrides(resolved_overrides),
+            dumps_long_pile_delivery(resolved_long_pile),
+            1 if resolved_delivery_sum else 0,
+        ]
+        if resolved_delivery_sum:
+            meta_assignments.append("delivery_sum_rub = ?")
+            meta_params.append(resolved_delivery_rub)
+        meta_params.append(kp_id)
         cur.execute(
-            """
-            UPDATE kp_meta
-            SET pile_trip_overrides_json = ?, long_pile_delivery_json = ?
-            WHERE kp_id = ?
-            """,
-            (
-                dumps_pile_trip_overrides(resolved_overrides),
-                dumps_long_pile_delivery(resolved_long_pile),
-                kp_id,
-            ),
+            f"UPDATE kp_meta SET {', '.join(meta_assignments)} WHERE kp_id = ?",
+            meta_params,
         )
         conn.commit()
         return True

@@ -2000,3 +2000,121 @@ describe("OfferDetailsDrawer invoice warehouse", () => {
     });
   });
 });
+
+describe("OfferDetailsDrawer delivery sum", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  const pileOffer = (overrides: Partial<ArchiveOfferDetails> = {}) =>
+    makeOffer("в работе", null, {
+      product_type: "piles",
+      piles: [
+        {
+          position_number: 1,
+          mark: "С80.30-8",
+          concrete_grade: "B25",
+          qty: 4,
+          unit_price: 5000,
+          discounted_price: 5000,
+        },
+      ],
+      logistics_cost: 5000,
+      pile_logistics_cost: 4000,
+      pile_trips: 2,
+      pile_delivery_ready: true,
+      total_cargo_weight_kg: 18600,
+      delivery_service_total_rub: 5000,
+      ...overrides,
+    });
+
+  it("shows the trip hint and tariff when the sum flag is off", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: pileOffer(),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    expect(screen.getByRole("checkbox", { name: "Ввести сумму доставки" })).not.toBeChecked();
+    expect(screen.getByText(/1 рейс/)).toBeInTheDocument();
+    expect(screen.getByText("Стоимость рейса")).toBeInTheDocument();
+    expect(screen.getByText("Рейсов свай")).toBeInTheDocument();
+  });
+
+  it("shows only the sum and patches it without the trip hint", () => {
+    mockLogisticsMutateAsync.mockResolvedValue(undefined);
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: pileOffer({
+        delivery_sum_enabled: true,
+        delivery_sum_rub: 500000,
+        delivery_service_total_rub: 500000,
+        pile_trip_pending_marks: ["С80.30-8"],
+      }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    expect(screen.getByRole("checkbox", { name: "Ввести сумму доставки" })).toBeChecked();
+    expect(screen.getByText(/500\s*000,00/)).toBeInTheDocument();
+    expect(screen.queryByText(/рейс/i)).not.toBeInTheDocument();
+    expect(screen.queryByText("Рейсов свай")).not.toBeInTheDocument();
+    expect(screen.queryByText("Стоимость рейса")).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("Машин, шт.")).not.toBeInTheDocument();
+
+    const sumInput = screen.getByPlaceholderText("Сумма на весь заказ");
+    const sumLabel = sumInput.closest("label");
+    if (!sumLabel) {
+      throw new Error("sum field has no label");
+    }
+    const clickSumOk = () => fireEvent.click(within(sumLabel).getByRole("button", { name: "OK" }));
+    fireEvent.change(sumInput, { target: { value: "" } });
+    clickSumOk();
+    fireEvent.change(sumInput, { target: { value: "-5" } });
+    clickSumOk();
+    expect(mockLogisticsMutateAsync).not.toHaveBeenCalled();
+
+    fireEvent.change(sumInput, { target: { value: "500000" } });
+    clickSumOk();
+    expect(mockLogisticsMutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kpId: 42,
+        deliverySumEnabled: true,
+        deliverySumRub: 500000,
+      }),
+    );
+  });
+
+  it("restores trip fields and the hint without sending a zero sum", () => {
+    mockLogisticsMutateAsync.mockResolvedValue(undefined);
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: pileOffer({
+        delivery_sum_enabled: true,
+        delivery_sum_rub: 500000,
+        delivery_service_total_rub: 500000,
+      }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Ввести сумму доставки" }));
+
+    expect(screen.getByText("Стоимость рейса")).toBeInTheDocument();
+    expect(screen.getByText("Рейсов свай")).toBeInTheDocument();
+    expect(screen.getByText(/1 рейс/)).toBeInTheDocument();
+    expect(mockLogisticsMutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({ kpId: 42, deliverySumEnabled: false }),
+    );
+    expect(mockLogisticsMutateAsync).not.toHaveBeenCalledWith(
+      expect.objectContaining({ deliverySumRub: 0 }),
+    );
+  });
+});

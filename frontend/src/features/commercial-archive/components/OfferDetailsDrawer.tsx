@@ -341,6 +341,9 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
   const [discountDraft, setDiscountDraft] = useState("");
   const [targetSumDraft, setTargetSumDraft] = useState("");
   const [logisticsDraft, setLogisticsDraft] = useState("");
+  const [deliverySumEnabled, setDeliverySumEnabled] = useState(false);
+  const [deliverySumDraft, setDeliverySumDraft] = useState("");
+  const [deliverySumError, setDeliverySumError] = useState<string | null>(null);
   const [pileLogisticsDraft, setPileLogisticsDraft] = useState("");
   const [pileOverrideDrafts, setPileOverrideDrafts] = useState<Record<string, string>>({});
   const [longTariffDrafts, setLongTariffDrafts] = useState<Record<string, string>>({});
@@ -554,6 +557,13 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
       setTargetSumDraft(savedTargetSum === null ? "" : String(savedTargetSum).replace(".", ","));
       setLogisticsDraft(String(offer.logistics_cost ?? 0).replace(".", ","));
       setPileLogisticsDraft(String(offer.pile_logistics_cost ?? 0).replace(".", ","));
+      setDeliverySumEnabled(Boolean(offer.delivery_sum_enabled));
+      setDeliverySumDraft(
+        typeof offer.delivery_sum_rub === "number" && Number.isFinite(offer.delivery_sum_rub)
+          ? String(offer.delivery_sum_rub).replace(".", ",")
+          : "",
+      );
+      setDeliverySumError(null);
       const nextOverrides: Record<string, string> = {};
       for (const mark of pileQuestionMarks(offer)) {
         const saved = offer.pile_trip_overrides?.[mark];
@@ -580,6 +590,8 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
     offer?.finance.discount_percent,
     offer?.logistics_cost,
     offer?.pile_logistics_cost,
+    offer?.delivery_sum_enabled,
+    offer?.delivery_sum_rub,
     offer?.delivery_service_total_rub,
     savedTargetSum,
   ]);
@@ -702,6 +714,44 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
     requestDiscountApply(result.discountPercent);
   };
 
+  const handleDeliverySumToggle = (checked: boolean) => {
+    if (!offer) {
+      return;
+    }
+    setDeliverySumEnabled(checked);
+    setDeliverySumError(null);
+    if (!checked && offer.delivery_sum_enabled) {
+      void logisticsMutation.mutateAsync({
+        kpId: offer.kp_id,
+        logisticsCost: offer.logistics_cost ?? 0,
+        deliverySumEnabled: false,
+      });
+    }
+  };
+
+  const handleDeliverySumOk = async () => {
+    if (!offer) {
+      return;
+    }
+    const parsed = parseNumberField(deliverySumDraft);
+    if (deliverySumDraft.trim() === "" || parsed === null || parsed < 0) {
+      setDeliverySumError(
+        parsed !== null && parsed < 0
+          ? "Сумма доставки должна быть числом не меньше 0."
+          : "Введите сумму доставки.",
+      );
+      return;
+    }
+    setDeliverySumError(null);
+    await logisticsMutation.mutateAsync({
+      kpId: offer.kp_id,
+      logisticsCost: offer.logistics_cost ?? 0,
+      deliverySumEnabled: true,
+      deliverySumRub: parsed,
+    });
+    setDeliverySumDraft(String(parsed).replace(".", ","));
+  };
+
   const handleLogisticsOk = async () => {
     if (!offer) {
       return;
@@ -752,7 +802,61 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
   };
 
   const clientTrips = offer ? cargoDeliveryTripsCount(Math.max(0, offer.total_cargo_weight_kg ?? 0)) : 0;
-  const tripCountHint = clientTrips > 0 ? ` (${tripsRussianLabel(clientTrips)})` : "";
+  const tripCountHint =
+    deliverySumEnabled || clientTrips <= 0 ? "" : ` (${tripsRussianLabel(clientTrips)})`;
+  const showTripControls = !deliverySumEnabled;
+  const deliverySumEditor = (
+    <div style={{ display: "grid", gap: "0.75rem" }}>
+      <label style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+        <input
+          type="checkbox"
+          checked={deliverySumEnabled}
+          onChange={(event) => handleDeliverySumToggle(event.target.checked)}
+        />
+        Ввести сумму доставки
+      </label>
+      {deliverySumEnabled && (
+        <div style={{ border: "1px solid #e4e7ec", borderRadius: 12, padding: "0.9rem", background: "#f8fafc" }}>
+          <FieldWrapper label="Сумма доставки" error={deliverySumError}>
+            <div style={{ position: "relative" }}>
+              <input
+                value={deliverySumDraft}
+                onChange={(event) => setDeliverySumDraft(event.target.value)}
+                inputMode="decimal"
+                placeholder="Сумма на весь заказ"
+                disabled={financePending}
+                style={{
+                  width: "100%",
+                  border: "1px solid #d0d5dd",
+                  borderRadius: 12,
+                  padding: "0.8rem 3.5rem 0.8rem 0.9rem",
+                  background: "#ffffff",
+                  boxSizing: "border-box",
+                }}
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => void handleDeliverySumOk()}
+                disabled={financePending}
+                style={{
+                  position: "absolute",
+                  right: "0.35rem",
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  borderRadius: 8,
+                  padding: "0.25rem 0.6rem",
+                  fontSize: "0.8rem",
+                }}
+              >
+                OK
+              </Button>
+            </div>
+          </FieldWrapper>
+        </div>
+      )}
+    </div>
+  );
   const hasPileItems = (offer?.piles?.length ?? 0) > 0 || (offer?.bridge_piles?.length ?? 0) > 0;
   const hasPlateItems = (offer?.plates?.length ?? 0) > 0;
   const hasFbsLmItems =
@@ -1181,15 +1285,16 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                       value={formatNumberLocale(Math.max(0, offer.total_cargo_weight_kg ?? 0))}
                     />
                     <FinanceCard label="НДС (22%)" value={formatMoney(offer.finance.vat_amount)} />
-                    {offer.pile_delivery_ready !== false &&
+                    {showTripControls && offer.pile_delivery_ready !== false &&
                       ((offer.piles?.length ?? 0) > 0 || (offer.bridge_piles?.length ?? 0) > 0) && (
                         <FinanceCard label="Рейсов свай" value={String(offer.pile_trips ?? 0)} />
                       )}
-                    {showFbsLmTrips && (
+                    {showTripControls && showFbsLmTrips && (
                       <FinanceCard label="Рейсов ФБС/ЛС/ЛМ" value={String(offer.fbs_lm_trips ?? 0)} />
                     )}
                   </div>
-                  {fbsLmPendingMarks.length > 0 && (
+                  {deliverySumEditor}
+                  {showTripControls && fbsLmPendingMarks.length > 0 && (
                     <FbsLmPendingMarks marks={fbsLmPendingMarks} />
                   )}
                   <div
@@ -1246,6 +1351,8 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                   <FinanceCard label="НДС (22%)" value={formatMoney(offer.finance.vat_amount)} />
                 </div>
 
+                {deliverySumEditor}
+                {showTripControls && (
                 <div style={{ border: "1px solid #e4e7ec", borderRadius: 12, padding: "0.9rem", background: "#f8fafc" }}>
                   <FieldWrapper
                     label={hasPlateItems && hasPileItems ? "Рейс плит" : "Стоимость рейса"}
@@ -1287,7 +1394,8 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                     </div>
                   </FieldWrapper>
                 </div>
-                {((offer.piles?.length ?? 0) > 0 || (offer.bridge_piles?.length ?? 0) > 0) &&
+                )}
+                {showTripControls && ((offer.piles?.length ?? 0) > 0 || (offer.bridge_piles?.length ?? 0) > 0) &&
                   (offer.plates?.length ?? 0) > 0 && (
                   <div style={{ border: "1px solid #e4e7ec", borderRadius: 12, padding: "0.9rem", background: "#f8fafc" }}>
                     <FieldWrapper label="Рейс свай" error={null}>
@@ -1309,15 +1417,15 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                     </FieldWrapper>
                   </div>
                 )}
-                {offer.pile_delivery_ready !== false &&
+                {showTripControls && offer.pile_delivery_ready !== false &&
                   ((offer.piles?.length ?? 0) > 0 || (offer.bridge_piles?.length ?? 0) > 0) && (
                     <FinanceCard label="Рейсов свай" value={String(offer.pile_trips ?? 0)} />
                   )}
-                {showFbsLmTrips && (
+                {showTripControls && showFbsLmTrips && (
                   <FinanceCard label="Рейсов ФБС/ЛС/ЛМ" value={String(offer.fbs_lm_trips ?? 0)} />
                 )}
-                {fbsLmPendingMarks.length > 0 && <FbsLmPendingMarks marks={fbsLmPendingMarks} />}
-                {offer.long_pile_delivery_enabled &&
+                {showTripControls && fbsLmPendingMarks.length > 0 && <FbsLmPendingMarks marks={fbsLmPendingMarks} />}
+                {showTripControls && offer.long_pile_delivery_enabled &&
                   (offer.long_pile_lengths ?? []).map((row) => {
                     const meters = formatLongPileMeters(row.length_key);
                     const key = String(row.length_key);
@@ -1338,7 +1446,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                       </div>
                     );
                   })}
-                {pileQuestionMarks(offer).map((mark) => (
+                {showTripControls && pileQuestionMarks(offer).map((mark) => (
                   <FieldWrapper
                     key={mark}
                     label={`Для ${mark} нет нормы загрузки в справочнике. Сколько машин нужно?`}

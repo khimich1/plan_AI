@@ -283,6 +283,8 @@ class CommercialDraftMetadata(BaseModel):
     pile_trip_overrides: dict[str, int] = Field(default_factory=dict)
     long_pile_delivery_enabled: bool = False
     long_pile_delivery: dict[str, Any] = Field(default_factory=dict)
+    delivery_sum_enabled: bool = False
+    delivery_sum_rub: float = 0.0
     ocr_recognition_mode: str = ""
     ocr_cost_usd: float = 0.0
     ocr_cost_rub: float = 0.0
@@ -344,6 +346,8 @@ class CommercialDraftMetaUpdateRequest(BaseModel):
     pile_logistics_cost: float | None = None
     pile_trip_overrides: dict[str, int] | None = None
     long_pile_delivery: dict[str, Any] | None = None
+    delivery_sum_enabled: bool | None = None
+    delivery_sum_rub: float | None = Field(default=None, ge=0)
     counterparty_id: int | None = None
     client_inn: str | None = Field(default=None, max_length=32)
 

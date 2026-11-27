@@ -33,6 +33,7 @@ type ResultStepAppendHandlers = {
     pileTripOverrides?: Record<string, number>;
     longPileDelivery?: Record<string, { trip_cost: number }>;
   }) => Promise<void>;
+  onDeliverySumSubmit?: (payload: { enabled: boolean; sumRub?: number }) => Promise<void>;
   onSave?: ComponentProps<typeof CalculationResultStep>["onSave"];
   onDiscountSubmit?: ComponentProps<typeof CalculationResultStep>["onDiscountSubmit"];
 };
@@ -133,6 +134,7 @@ function renderResultStep(
   const onUndoLastBatch = handlers.onUndoLastBatch ?? vi.fn();
   const onDeleteLine = handlers.onDeleteLine ?? vi.fn();
   const onPileDeliverySubmit = handlers.onPileDeliverySubmit ?? vi.fn(async () => undefined);
+  const onDeliverySumSubmit = handlers.onDeliverySumSubmit ?? vi.fn(async () => undefined);
   const onLogisticsCostSubmit = vi.fn(async () => undefined);
   const onSave = handlers.onSave ?? vi.fn(async () => undefined);
   const onDiscountSubmit = handlers.onDiscountSubmit ?? vi.fn(async () => undefined);
@@ -160,6 +162,7 @@ function renderResultStep(
     onUndoLastBatch,
     onDeleteLine,
     onPileDeliverySubmit,
+    onDeliverySumSubmit,
     ...flags,
   };
 
@@ -729,6 +732,134 @@ describe("CalculationResultStep MNA-501 — trip cost gate", () => {
     expect(screen.getAllByText("ЛС99").length).toBeGreaterThan(1);
     expect(screen.queryByText("Рейсов ФБС/ЛС/ЛМ")).not.toBeInTheDocument();
     expect(screen.queryByPlaceholderText("Машин, шт.")).not.toBeInTheDocument();
+  });
+
+  it("starts unchecked on a new draft and keeps trip fields", () => {
+    renderResultStep(
+      makeDraft({
+        order_data: [
+          {
+            line_id: "ln_s",
+            product_type: "piles",
+            name: "С80.30-8",
+            mark: "С80.30-8",
+            qty: 4,
+            unit_price: 5000,
+          },
+        ],
+        metadata: { ...baseMetadata(), product_type: "piles" },
+        totals: {
+          total_qty: 4,
+          subtotal: 20000,
+          vat_amount: 4400,
+          total_with_vat: 24400,
+          pile_trips: 2,
+          pile_delivery_ready: true,
+        },
+      }),
+      {},
+      { draftProductType: "piles", isSimpleKpDraft: true },
+    );
+
+    expect(screen.getByRole("checkbox", { name: "Ввести сумму доставки" })).not.toBeChecked();
+    expect(screen.getByText("Стоимость рейса")).toBeInTheDocument();
+    expect(screen.getByText("Рейсов свай")).toBeInTheDocument();
+  });
+
+  it("hides trip controls and submits the delivery sum", () => {
+    const onDeliverySumSubmit = vi.fn(async () => undefined);
+    renderResultStep(
+      makeDraft({
+        order_data: [
+          {
+            line_id: "ln_s",
+            product_type: "piles",
+            name: "С80.30-8",
+            mark: "С80.30-8",
+            qty: 4,
+            unit_price: 10000,
+          },
+        ],
+        metadata: { ...baseMetadata(), product_type: "piles", logistics_cost: 5000 },
+        totals: {
+          total_qty: 4,
+          subtotal: 40000,
+          vat_amount: 8800,
+          total_with_vat: 48800,
+          pile_trips: 2,
+          pile_delivery_ready: true,
+          pile_trip_pending_marks: ["С80.30-8"],
+        },
+      }),
+      { onDeliverySumSubmit },
+      { draftProductType: "piles", isSimpleKpDraft: true },
+    );
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Ввести сумму доставки" }));
+
+    expect(screen.queryByText("Стоимость рейса")).not.toBeInTheDocument();
+    expect(screen.queryByText("Рейсов свай")).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("Машин, шт.")).not.toBeInTheDocument();
+
+    const sumInput = screen.getByPlaceholderText("Сумма на весь заказ");
+    fireEvent.change(sumInput, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "OK" }));
+    expect(onDeliverySumSubmit).not.toHaveBeenCalled();
+
+    fireEvent.change(sumInput, { target: { value: "-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "OK" }));
+    expect(onDeliverySumSubmit).not.toHaveBeenCalled();
+
+    fireEvent.change(sumInput, { target: { value: "500000" } });
+    fireEvent.click(screen.getByRole("button", { name: "OK" }));
+    expect(onDeliverySumSubmit).toHaveBeenCalledWith({ enabled: true, sumRub: 500000 });
+  });
+
+  it("shows a saved sum inside the total and restores trip fields without wiping it", () => {
+    const onDeliverySumSubmit = vi.fn(async () => undefined);
+    renderResultStep(
+      makeDraft({
+        order_data: [
+          {
+            line_id: "ln_s",
+            product_type: "piles",
+            name: "С80.30-8",
+            qty: 1,
+            unit_price: 10000,
+          },
+        ],
+        metadata: {
+          ...baseMetadata(),
+          product_type: "piles",
+          delivery_sum_enabled: true,
+          delivery_sum_rub: 500000,
+        },
+        totals: {
+          total_qty: 1,
+          subtotal: 10000,
+          vat_amount: 2200,
+          total_with_vat: 510000,
+          pile_trips: 1,
+          pile_delivery_ready: true,
+        },
+      }),
+      { onDeliverySumSubmit },
+      { draftProductType: "piles", isSimpleKpDraft: true },
+    );
+
+    expect(screen.getByRole("checkbox", { name: "Ввести сумму доставки" })).toBeChecked();
+    expect(screen.queryByText("Рейсов свай")).not.toBeInTheDocument();
+    expect(document.body.textContent?.replace(/\s/g, "")).toContain("510000");
+    expect(screen.getByPlaceholderText("Сумма на весь заказ")).toHaveValue("500000");
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Ввести сумму доставки" }));
+
+    expect(screen.getByText("Стоимость рейса")).toBeInTheDocument();
+    expect(screen.getByText("Рейсов свай")).toBeInTheDocument();
+    expect(onDeliverySumSubmit).toHaveBeenCalledWith({ enabled: false });
+    expect(onDeliverySumSubmit).not.toHaveBeenCalledWith(
+      expect.objectContaining({ sumRub: 0 }),
+    );
   });
 });
 

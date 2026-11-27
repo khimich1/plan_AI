@@ -117,11 +117,16 @@ def allocate_line_delivery_kopecks(
     fbs_delivery_total: float = 0.0,
     long_pile_delivery_by_length: dict[int, float] | None = None,
     length_key_by_index: list[int | None] | None = None,
+    order_delivery_total: float = 0,
 ) -> list[int]:
     """Delivery kopecks per line. Discount is not an input.
 
     Pools do not mix: plates, short piles with bridge piles, FBS/steps/marches,
     and each long-pile length. The extra kopeck goes to the first pieces.
+
+    ``order_delivery_total`` above zero replaces those pools: the sum is split
+    across every passed line with qty > 0, including types outside the pools.
+    Zero keeps the pool split.
     """
     count = len(qty_by_index)
     if len(product_type_by_index) != count:
@@ -131,6 +136,18 @@ def allocate_line_delivery_kopecks(
         raise ValueError("length_key list must match qty")
 
     qtys = [max(0, int(qty)) for qty in qty_by_index]
+    order_kopecks = _to_kopecks(order_delivery_total)
+    if order_kopecks > 0:
+        allocated = [0] * count
+        _add_kopecks(
+            allocated,
+            _allocate_pool_delivery(
+                indices=[index for index, qty in enumerate(qtys) if qty > 0],
+                qtys=qtys,
+                delivery_kopecks=order_kopecks,
+            ),
+        )
+        return allocated
     types = [_line_delivery_type(raw) for raw in product_type_by_index]
     long_keys = [
         _positive_length_key(length_keys[index]) if types[index] in PILE_POOL else None

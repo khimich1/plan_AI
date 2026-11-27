@@ -35,6 +35,10 @@ _PRODUCT_KIND_TO_TYPE = {
     "fbs": "fbs",
 }
 
+def _clamp_delivery_sum_rub(raw: Any) -> float:
+    return round(max(0.0, float(raw or 0.0)), 2)
+
+
 _LINE_TABLE_BY_TYPE = {
     "plates": "kp_plates",
     "piles": "kp_piles",
@@ -177,16 +181,21 @@ class KpPersistenceService:
         fbs_lm_delivery_enabled: bool = False,
         long_pile_delivery_enabled: bool = False,
         long_pile_delivery: Any = None,
+        delivery_sum_enabled: bool = False,
+        delivery_sum_rub: float = 0,
     ) -> int:
         trip_logistics = max(0.0, float(logistics_cost or 0.0))
         pile_trip = max(0.0, float(pile_logistics_cost or 0.0))
         from core.commercial_pricing import (
+            coerce_delivery_sum_enabled,
             coerce_fbs_lm_delivery_enabled,
             coerce_long_pile_delivery_enabled,
         )
 
         fbs_lm_flag = coerce_fbs_lm_delivery_enabled(fbs_lm_delivery_enabled)
         long_pile_flag = coerce_long_pile_delivery_enabled(long_pile_delivery_enabled)
+        delivery_sum_flag = coerce_delivery_sum_enabled(delivery_sum_enabled)
+        delivery_sum_value = _clamp_delivery_sum_rub(delivery_sum_rub)
         try:
             from core.commercial_pricing import calculate_total_cost
 
@@ -203,6 +212,8 @@ class KpPersistenceService:
                 weight_catalog_db_path=db_path,
                 long_pile_delivery_enabled=long_pile_flag,
                 long_pile_delivery=long_pile_delivery,
+                delivery_sum_enabled=delivery_sum_flag,
+                delivery_sum_rub=delivery_sum_value,
                 kp_id=None,
             )
             subtotal = totals["subtotal"]
@@ -278,6 +289,8 @@ class KpPersistenceService:
                     weight_catalog_db_path=db_path,
                     long_pile_delivery_enabled=long_pile_flag,
                     long_pile_delivery=long_pile_delivery,
+                    delivery_sum_enabled=delivery_sum_flag,
+                    delivery_sum_rub=delivery_sum_value,
                     kp_id=int(kp_id),
                 )
                 cur.execute(
@@ -326,8 +339,9 @@ class KpPersistenceService:
                 INSERT INTO kp_meta (
                     kp_id, status, owner_user_id, product_type,
                     pile_trip_overrides_json, fbs_lm_delivery_enabled,
-                    long_pile_delivery_enabled, long_pile_delivery_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    long_pile_delivery_enabled, long_pile_delivery_json,
+                    delivery_sum_enabled, delivery_sum_rub
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     kp_id,
@@ -338,6 +352,8 @@ class KpPersistenceService:
                     1 if fbs_lm_flag else 0,
                     1 if long_pile_flag else 0,
                     dumps_long_pile_delivery(long_pile_delivery),
+                    1 if delivery_sum_flag else 0,
+                    delivery_sum_value,
                 ),
             )
             conn.commit()
@@ -364,6 +380,8 @@ class KpPersistenceService:
         fbs_lm_delivery_enabled: bool | None = None,
         long_pile_delivery_enabled: bool | None = None,
         long_pile_delivery: Any = None,
+        delivery_sum_enabled: bool | None = None,
+        delivery_sum_rub: float | None = None,
         _external_conn: Optional[sqlite3.Connection] = None,
         changed_by: Optional[str] = None,
         history_source: str = "edit",
@@ -454,7 +472,8 @@ class KpPersistenceService:
             cur.execute(
                 """
                 SELECT pile_trip_overrides_json, fbs_lm_delivery_enabled,
-                       long_pile_delivery_enabled, long_pile_delivery_json
+                       long_pile_delivery_enabled, long_pile_delivery_json,
+                       delivery_sum_enabled, delivery_sum_rub
                 FROM kp_meta WHERE kp_id = ?
                 """,
                 (kp_id,),
@@ -469,6 +488,7 @@ class KpPersistenceService:
                 else existing_overrides
             )
             from core.commercial_pricing import (
+                coerce_delivery_sum_enabled,
                 coerce_fbs_lm_delivery_enabled,
                 coerce_long_pile_delivery_enabled,
             )
@@ -493,6 +513,22 @@ class KpPersistenceService:
             resolved_long_json = (
                 existing_long_json if long_pile_delivery is None else long_pile_delivery
             )
+            existing_delivery_sum = coerce_delivery_sum_enabled(
+                meta_overrides_row[4] if meta_overrides_row else None
+            )
+            resolved_delivery_sum = (
+                coerce_delivery_sum_enabled(delivery_sum_enabled)
+                if delivery_sum_enabled is not None
+                else existing_delivery_sum
+            )
+            existing_delivery_rub = _clamp_delivery_sum_rub(
+                meta_overrides_row[5] if meta_overrides_row else 0
+            )
+            resolved_delivery_rub = (
+                existing_delivery_rub
+                if delivery_sum_rub is None
+                else _clamp_delivery_sum_rub(delivery_sum_rub)
+            )
 
             try:
                 from core.commercial_pricing import calculate_total_cost
@@ -510,6 +546,8 @@ class KpPersistenceService:
                     weight_catalog_db_path=db_path,
                     long_pile_delivery_enabled=resolved_long_pile,
                     long_pile_delivery=resolved_long_json,
+                    delivery_sum_enabled=resolved_delivery_sum,
+                    delivery_sum_rub=resolved_delivery_rub,
                     kp_id=kp_id,
                 )
                 subtotal = totals["subtotal"]
@@ -644,21 +682,29 @@ class KpPersistenceService:
                     kp_id,
                 ),
             )
+            meta_assignments = [
+                "pile_trip_overrides_json = ?",
+                "product_type = ?",
+                "fbs_lm_delivery_enabled = ?",
+                "long_pile_delivery_enabled = ?",
+                "long_pile_delivery_json = ?",
+                "delivery_sum_enabled = ?",
+            ]
+            meta_params: list[Any] = [
+                dumps_pile_trip_overrides(resolved_overrides),
+                meta_type,
+                1 if resolved_fbs_lm else 0,
+                1 if resolved_long_pile else 0,
+                dumps_long_pile_delivery(resolved_long_json),
+                1 if resolved_delivery_sum else 0,
+            ]
+            if resolved_delivery_sum:
+                meta_assignments.append("delivery_sum_rub = ?")
+                meta_params.append(resolved_delivery_rub)
+            meta_params.append(kp_id)
             cur.execute(
-                """
-                UPDATE kp_meta
-                SET pile_trip_overrides_json = ?, product_type = ?, fbs_lm_delivery_enabled = ?,
-                    long_pile_delivery_enabled = ?, long_pile_delivery_json = ?
-                WHERE kp_id = ?
-                """,
-                (
-                    dumps_pile_trip_overrides(resolved_overrides),
-                    meta_type,
-                    1 if resolved_fbs_lm else 0,
-                    1 if resolved_long_pile else 0,
-                    dumps_long_pile_delivery(resolved_long_json),
-                    kp_id,
-                ),
+                f"UPDATE kp_meta SET {', '.join(meta_assignments)} WHERE kp_id = ?",
+                meta_params,
             )
 
             if xlsx_file_path:

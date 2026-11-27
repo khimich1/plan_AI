@@ -207,8 +207,10 @@ export type ArchiveOfferDetails = {
   long_pile_pending_marks?: string[];
   /** Масса груза (кг) по тем же правилам, что PDF/XLSX (resolve_kp_line_weight_kg на бэкенде). */
   total_cargo_weight_kg: number;
-  /** Строка «Услуга по доставке грузов» = logistics_cost × число рейсов. */
+  /** Строка «Услуга по доставке грузов»: сумма котлов или введённая сумма. */
   delivery_service_total_rub: number;
+  delivery_sum_enabled?: boolean;
+  delivery_sum_rub?: number;
   product_type?: ProductType;
   plates: ArchivePlateItem[];
   piles?: ArchivePileItem[];

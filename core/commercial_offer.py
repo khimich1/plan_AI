@@ -240,6 +240,8 @@ def calculate_total_cost(
     long_pile_delivery_enabled: bool = False,
     long_pile_delivery: dict | None = None,
     kp_id: int | None = None,
+    delivery_sum_enabled: bool = False,
+    delivery_sum_rub: float = 0,
 ) -> Dict:
     return _calculate_total_cost(
         order_data,
@@ -254,6 +256,8 @@ def calculate_total_cost(
         long_pile_delivery_enabled=long_pile_delivery_enabled,
         long_pile_delivery=long_pile_delivery,
         kp_id=kp_id,
+        delivery_sum_enabled=delivery_sum_enabled,
+        delivery_sum_rub=delivery_sum_rub,
     )
 
 
@@ -349,6 +353,8 @@ def generate_commercial_offer_pdf(
     weight_catalog_db_path: Optional[str] = None,
     long_pile_delivery_enabled: bool = False,
     long_pile_delivery: Optional[Dict] = None,
+    delivery_sum_enabled: bool = False,
+    delivery_sum_rub: float = 0,
     suppress_company_contacts: bool = False,
 ) -> io.BytesIO:
     """
@@ -582,6 +588,8 @@ def generate_commercial_offer_pdf(
         long_pile_delivery_enabled=long_pile_delivery_enabled,
         long_pile_delivery=long_pile_delivery,
         kp_id=kp_db_id,
+        delivery_sum_enabled=delivery_sum_enabled,
+        delivery_sum_rub=delivery_sum_rub,
     )
     if unified:
         order_mode = "unified"
@@ -672,7 +680,8 @@ def generate_commercial_offer_pdf(
         elif step_order:
             table_data.append([idx, label, trips, price, amount])
         else:
-            table_data.append([idx, label, trips, "рейс", "0,00", price, amount])
+            unit = line["unit"] if "unit" in line else "рейс"
+            table_data.append([idx, label, trips, unit, "0,00", price, amount])
     
     no_width = 10 * mm
     qty_width = 14 * mm

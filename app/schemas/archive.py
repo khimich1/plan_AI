@@ -248,6 +248,8 @@ class ArchiveOfferDetails(BaseModel):
     fbs_lm_delivery_enabled: bool = False
     long_pile_delivery_enabled: bool = False
     long_pile_delivery_total: float = 0.0
+    delivery_sum_enabled: bool = False
+    delivery_sum_rub: float = 0.0
     long_pile_lengths: list[dict] = Field(default_factory=list)
     long_pile_pending_marks: list[str] = Field(default_factory=list)
     total_cargo_weight_kg: float = Field(default=0.0, description="Суммарная масса по строкам через resolve_kp_line_weight_kg (как PDF/XLSX).")
@@ -295,6 +297,8 @@ class UpdateLogisticsCostRequest(BaseModel):
     pile_logistics_cost: float | None = Field(default=None, ge=0)
     pile_trip_overrides: dict[str, int] | None = None
     long_pile_delivery: dict[str, Any] | None = None
+    delivery_sum_enabled: bool | None = None
+    delivery_sum_rub: float | None = Field(default=None, ge=0)
 
 
 class MoveToProductionRequest(BaseModel):

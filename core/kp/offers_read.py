@@ -107,12 +107,21 @@ def get_kp_by_id(
 
         kp_data = dict(row)
 
+        meta_columns = {row[1] for row in cur.execute("PRAGMA table_info(kp_meta)")}
+        if "delivery_sum_enabled" in meta_columns and "delivery_sum_rub" in meta_columns:
+            delivery_sum_sql = (
+                "COALESCE(delivery_sum_enabled, 0) AS delivery_sum_enabled, "
+                "COALESCE(delivery_sum_rub, 0) AS delivery_sum_rub "
+            )
+        else:
+            delivery_sum_sql = "0 AS delivery_sum_enabled, 0 AS delivery_sum_rub "
         cur.execute(
             "SELECT status, owner_user_id, paid_at, "
             "COALESCE(product_type, 'plates') AS product_type, "
             "pile_trip_overrides_json, fbs_lm_delivery_enabled, "
-            "long_pile_delivery_enabled, long_pile_delivery_json "
-            "FROM kp_meta WHERE kp_id = ?",
+            "long_pile_delivery_enabled, long_pile_delivery_json, "
+            + delivery_sum_sql
+            + "FROM kp_meta WHERE kp_id = ?",
             (kp_id,),
         )
         meta_row = cur.fetchone()
@@ -125,12 +134,16 @@ def get_kp_by_id(
             kp_data["fbs_lm_delivery_enabled"] = meta_row["fbs_lm_delivery_enabled"]
             kp_data["long_pile_delivery_enabled"] = meta_row["long_pile_delivery_enabled"]
             kp_data["long_pile_delivery_json"] = meta_row["long_pile_delivery_json"]
+            kp_data["delivery_sum_enabled"] = meta_row["delivery_sum_enabled"]
+            kp_data["delivery_sum_rub"] = meta_row["delivery_sum_rub"]
         else:
             kp_data["paid_at"] = None
             kp_data["product_type"] = "plates"
             kp_data["fbs_lm_delivery_enabled"] = 0
             kp_data["long_pile_delivery_enabled"] = 0
             kp_data["long_pile_delivery_json"] = None
+            kp_data["delivery_sum_enabled"] = 0
+            kp_data["delivery_sum_rub"] = 0
 
         product_type = str(kp_data.get("product_type") or "plates").lower()
         if product_type == "mixed":

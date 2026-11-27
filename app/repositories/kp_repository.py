@@ -54,6 +54,8 @@ class KpRepository:
         fbs_lm_delivery_enabled: bool = False,
         long_pile_delivery_enabled: bool = False,
         long_pile_delivery: dict | None = None,
+        delivery_sum_enabled: bool = False,
+        delivery_sum_rub: float = 0,
     ) -> int:
         return offers_write.save_kp_to_db(
             creation_date=creation_date or datetime.now().strftime("%d.%m.%Y"),
@@ -78,6 +80,8 @@ class KpRepository:
             fbs_lm_delivery_enabled=fbs_lm_delivery_enabled,
             long_pile_delivery_enabled=long_pile_delivery_enabled,
             long_pile_delivery=long_pile_delivery,
+            delivery_sum_enabled=delivery_sum_enabled,
+            delivery_sum_rub=delivery_sum_rub,
         )
 
     def update_offer_from_order_data(
@@ -99,6 +103,8 @@ class KpRepository:
         fbs_lm_delivery_enabled: bool | None = None,
         long_pile_delivery_enabled: bool | None = None,
         long_pile_delivery: dict | None = None,
+        delivery_sum_enabled: bool | None = None,
+        delivery_sum_rub: float | None = None,
         _external_conn: sqlite3.Connection | None = None,
         changed_by: str | None = None,
         history_source: str = "edit",
@@ -122,6 +128,8 @@ class KpRepository:
             fbs_lm_delivery_enabled=fbs_lm_delivery_enabled,
             long_pile_delivery_enabled=long_pile_delivery_enabled,
             long_pile_delivery=long_pile_delivery,
+            delivery_sum_enabled=delivery_sum_enabled,
+            delivery_sum_rub=delivery_sum_rub,
             _external_conn=_external_conn,
             changed_by=changed_by,
             history_source=history_source,

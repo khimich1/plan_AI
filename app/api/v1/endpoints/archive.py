@@ -1011,6 +1011,10 @@ def update_archive_logistics_cost(
         }
         if payload.long_pile_delivery is not None:
             logistics_kwargs["long_pile_delivery"] = payload.long_pile_delivery
+        if payload.delivery_sum_enabled is not None:
+            logistics_kwargs["delivery_sum_enabled"] = payload.delivery_sum_enabled
+        if payload.delivery_sum_rub is not None:
+            logistics_kwargs["delivery_sum_rub"] = payload.delivery_sum_rub
         return service.update_logistics_cost(
             kp_id,
             payload.logistics_cost,

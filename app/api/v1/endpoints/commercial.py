@@ -494,6 +494,8 @@ def update_draft_meta(
         pile_logistics_cost=payload.pile_logistics_cost,
         pile_trip_overrides=payload.pile_trip_overrides,
         long_pile_delivery=payload.long_pile_delivery,
+        delivery_sum_enabled=payload.delivery_sum_enabled,
+        delivery_sum_rub=payload.delivery_sum_rub,
         counterparty_id=payload.counterparty_id,
         client_inn=payload.client_inn,
     )))

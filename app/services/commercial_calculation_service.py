@@ -249,6 +249,8 @@ class CommercialCalculationService:
         long_pile_delivery_enabled: bool = False,
         long_pile_delivery: dict | None = None,
         kp_id: int | None = None,
+        delivery_sum_enabled: bool = False,
+        delivery_sum_rub: float = 0,
     ) -> dict[str, Any]:
         from core.pile_trip_pricing import coerce_pile_trip_overrides
 
@@ -264,6 +266,8 @@ class CommercialCalculationService:
             long_pile_delivery_enabled=long_pile_delivery_enabled,
             long_pile_delivery=long_pile_delivery,
             kp_id=kp_id,
+            delivery_sum_enabled=delivery_sum_enabled,
+            delivery_sum_rub=delivery_sum_rub,
         )
 
     def compute_totals_from_metadata(
@@ -274,6 +278,7 @@ class CommercialCalculationService:
         require_all_priced: bool = False,
     ) -> dict[str, Any]:
         from core.commercial_pricing import (
+            coerce_delivery_sum_enabled,
             coerce_fbs_lm_delivery_enabled,
             coerce_long_pile_delivery_enabled,
         )
@@ -296,4 +301,8 @@ class CommercialCalculationService:
             ),
             long_pile_delivery=metadata.get("long_pile_delivery"),
             kp_id=_kp_id_from_offer_metadata(metadata),
+            delivery_sum_enabled=coerce_delivery_sum_enabled(
+                metadata.get("delivery_sum_enabled")
+            ),
+            delivery_sum_rub=float(metadata.get("delivery_sum_rub") or 0.0),
         )

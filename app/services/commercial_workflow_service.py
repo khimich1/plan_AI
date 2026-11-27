@@ -699,6 +699,8 @@ class CommercialWorkflowService:
         pile_logistics_cost: float | None = None,
         pile_trip_overrides: dict[str, int] | None = None,
         long_pile_delivery: dict | None = None,
+        delivery_sum_enabled: bool | None = None,
+        delivery_sum_rub: float | None = None,
         counterparty_id: int | None = None,
         client_inn: str | None = None,
     ) -> dict[str, Any]:
@@ -714,6 +716,8 @@ class CommercialWorkflowService:
             pile_logistics_cost=pile_logistics_cost,
             pile_trip_overrides=pile_trip_overrides,
             long_pile_delivery=long_pile_delivery,
+            delivery_sum_enabled=delivery_sum_enabled,
+            delivery_sum_rub=delivery_sum_rub,
             counterparty_id=counterparty_id,
             client_inn=client_inn,
         )

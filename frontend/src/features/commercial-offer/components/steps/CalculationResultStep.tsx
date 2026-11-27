@@ -121,6 +121,7 @@ type CalculationResultStepProps = {
     pileTripOverrides?: Record<string, number>;
     longPileDelivery?: Record<string, { trip_cost: number }>;
   }) => Promise<void>;
+  onDeliverySumSubmit?: (payload: { enabled: boolean; sumRub?: number }) => Promise<void>;
   onAddOtherNomenclature?: () => void;
   onUndoLastBatch?: () => Promise<void> | void;
   onDeleteLine?: (lineId: string) => Promise<void> | void;
@@ -128,6 +129,13 @@ type CalculationResultStepProps = {
   onGuidReplaced?: () => void;
   lineUndoToast?: LineUndoToastState | null;
   lineRowError?: LineRowErrorState | null;
+};
+
+const formatDeliverySumDraft = (value: number | undefined): string => {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return "";
+  }
+  return String(value).replace(".", ",");
 };
 
 const lineHasPositiveUnitPrice = (item: Record<string, unknown>): boolean => {
@@ -162,6 +170,7 @@ export const CalculationResultStep = ({
   onDiscountSubmit,
   onLogisticsCostSubmit,
   onPileDeliverySubmit,
+  onDeliverySumSubmit,
   onAddOtherNomenclature,
   onUndoLastBatch,
   onDeleteLine,
@@ -179,6 +188,13 @@ export const CalculationResultStep = ({
   const [pileOverrideDrafts, setPileOverrideDrafts] = useState<Record<string, string>>({});
   const [longTariffDrafts, setLongTariffDrafts] = useState<Record<string, string>>({});
   const [longTariffError, setLongTariffError] = useState<string | null>(null);
+  const [deliverySumEnabled, setDeliverySumEnabled] = useState(
+    Boolean(draft.metadata.delivery_sum_enabled),
+  );
+  const [deliverySumDraft, setDeliverySumDraft] = useState(
+    formatDeliverySumDraft(draft.metadata.delivery_sum_rub),
+  );
+  const [deliverySumError, setDeliverySumError] = useState<string | null>(null);
   const [logisticsError, setLogisticsError] = useState<string | null>(null);
   const [pileLogisticsError, setPileLogisticsError] = useState<string | null>(null);
   const [discountError, setDiscountError] = useState<string | null>(null);
@@ -286,6 +302,11 @@ export const CalculationResultStep = ({
   useEffect(() => {
     setLogisticsCostDraft(String(draft.metadata.logistics_cost ?? 0).replace(".", ","));
   }, [draft.metadata.logistics_cost]);
+
+  useEffect(() => {
+    setDeliverySumEnabled(Boolean(draft.metadata.delivery_sum_enabled));
+    setDeliverySumDraft(formatDeliverySumDraft(draft.metadata.delivery_sum_rub));
+  }, [draft.metadata.delivery_sum_enabled, draft.metadata.delivery_sum_rub]);
 
   useEffect(() => {
     setPileLogisticsCostDraft(String(draft.metadata.pile_logistics_cost ?? 0).replace(".", ","));
@@ -438,6 +459,29 @@ export const CalculationResultStep = ({
     setTargetSumError(null);
     setDiscountDraft(formatDiscountPercentInput(result.discountPercent));
     requestDiscountApply(result.discountPercent);
+  };
+
+  const handleDeliverySumToggle = (checked: boolean) => {
+    setDeliverySumEnabled(checked);
+    setDeliverySumError(null);
+    if (!checked && draft.metadata.delivery_sum_enabled) {
+      void onDeliverySumSubmit?.({ enabled: false });
+    }
+  };
+
+  const handleApplyDeliverySum = async () => {
+    const parsed = toNumber(deliverySumDraft);
+    if (deliverySumDraft.trim() === "" || parsed === null || parsed < 0) {
+      setDeliverySumError(
+        parsed !== null && parsed < 0
+          ? "Сумма доставки должна быть числом не меньше 0."
+          : "Введите сумму доставки.",
+      );
+      return;
+    }
+    setDeliverySumError(null);
+    await onDeliverySumSubmit?.({ enabled: true, sumRub: parsed });
+    setDeliverySumDraft(String(parsed).replace(".", ","));
   };
 
   const handleApplyLogisticsCost = async () => {
@@ -760,13 +804,59 @@ export const CalculationResultStep = ({
       >
         <div style={{ display: "grid", gap: "0.75rem" }}>
           {!isSimpleKpDraft && <SummaryCell label="Общий вес (кг)" value={formatOfferNumber(totalWeight)} />}
-          {hasPileLines && pileDeliveryReady && (
+          <label style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+            <input
+              type="checkbox"
+              checked={deliverySumEnabled}
+              onChange={(event) => handleDeliverySumToggle(event.target.checked)}
+            />
+            Ввести сумму доставки
+          </label>
+          {deliverySumEnabled && (
+            <div style={{ border: "1px solid #e4e7ec", borderRadius: 12, padding: "0.9rem", background: "#f8fafc" }}>
+              <FieldWrapper label="Сумма доставки" error={deliverySumError}>
+                <div style={{ position: "relative" }}>
+                  <input
+                    value={deliverySumDraft}
+                    onChange={(event) => setDeliverySumDraft(event.target.value)}
+                    inputMode="decimal"
+                    placeholder="Сумма на весь заказ"
+                    style={{
+                      width: "100%",
+                      border: "1px solid #d0d5dd",
+                      borderRadius: 12,
+                      padding: "0.8rem 3.5rem 0.8rem 0.9rem",
+                      background: "#ffffff",
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => void handleApplyDeliverySum()}
+                    disabled={isUpdatingDiscount}
+                    style={{
+                      position: "absolute",
+                      right: "0.35rem",
+                      top: "50%",
+                      transform: "translateY(-50%)",
+                      borderRadius: 8,
+                      padding: "0.25rem 0.6rem",
+                      fontSize: "0.8rem",
+                    }}
+                  >
+                    OK
+                  </Button>
+                </div>
+              </FieldWrapper>
+            </div>
+          )}
+          {!deliverySumEnabled && hasPileLines && pileDeliveryReady && (
             <SummaryCell label="Рейсов свай" value={String(pileTrips)} />
           )}
-          {hasFbsLmLines && fbsLmDeliveryReady && (
+          {!deliverySumEnabled && hasFbsLmLines && fbsLmDeliveryReady && (
             <SummaryCell label="Рейсов ФБС/ЛС/ЛМ" value={String(fbsLmTrips)} />
           )}
-          {(hasPlateLines || hasFbsLmLines) && (
+          {!deliverySumEnabled && (hasPlateLines || hasFbsLmLines) && (
             <div style={{ border: "1px solid #e4e7ec", borderRadius: 12, padding: "0.9rem", background: "#f8fafc" }}>
               <FieldWrapper label={mixedDelivery ? "Рейс плит" : "Стоимость рейса"} error={logisticsError}>
                 <div style={{ position: "relative" }}>
@@ -805,7 +895,7 @@ export const CalculationResultStep = ({
               </FieldWrapper>
             </div>
           )}
-          {hasPileLines && (
+          {!deliverySumEnabled && hasPileLines && (
             <div style={{ border: "1px solid #e4e7ec", borderRadius: 12, padding: "0.9rem", background: "#f8fafc" }}>
               <FieldWrapper
                 label={mixedDelivery ? "Рейс свай" : "Стоимость рейса"}
@@ -853,7 +943,7 @@ export const CalculationResultStep = ({
               </FieldWrapper>
             </div>
           )}
-          {!hasPlateLines && !hasPileLines && !hasFbsLmLines && (
+          {!deliverySumEnabled && !hasPlateLines && !hasPileLines && !hasFbsLmLines && (
             <div style={{ border: "1px solid #e4e7ec", borderRadius: 12, padding: "0.9rem", background: "#f8fafc" }}>
               <FieldWrapper label="Стоимость рейса" error={logisticsError}>
                 <input
@@ -871,7 +961,7 @@ export const CalculationResultStep = ({
               </FieldWrapper>
             </div>
           )}
-          {longPileLengths.length > 0 && (
+          {!deliverySumEnabled && longPileLengths.length > 0 && (
             <div style={{ border: "1px solid #e4e7ec", borderRadius: 12, padding: "0.9rem", background: "#f8fafc", display: "grid", gap: "0.75rem" }}>
               {longPileLengths.map((row) => {
                 const meters = formatLongPileMeters(row.length_key);
@@ -904,7 +994,7 @@ export const CalculationResultStep = ({
               </Button>
             </div>
           )}
-          {pendingFbsLmMarks.length > 0 && (
+          {!deliverySumEnabled && pendingFbsLmMarks.length > 0 && (
             <div style={{ border: "1px solid #f5d0a8", borderRadius: 12, padding: "0.9rem", background: "#fff7ed" }}>
               <div style={{ color: "#9a3412", fontWeight: 600, marginBottom: "0.35rem" }}>
                 Нет веса в справочнике — доставка ФБС/ЛС/ЛМ не посчитана
@@ -916,7 +1006,7 @@ export const CalculationResultStep = ({
               ))}
             </div>
           )}
-          {pendingPileMarks.length > 0 && (
+          {!deliverySumEnabled && pendingPileMarks.length > 0 && (
             <div style={{ border: "1px solid #f5d0a8", borderRadius: 12, padding: "0.9rem", background: "#fff7ed" }}>
               {pendingPileMarks.map((mark) => {
                 const qty = draft.order_data

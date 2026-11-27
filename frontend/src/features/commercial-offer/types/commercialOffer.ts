@@ -300,6 +300,8 @@ export type CommercialDraftMetadata = {
   execution_terms: string;
   logistics_cost: number;
   pile_logistics_cost?: number;
+  delivery_sum_enabled?: boolean;
+  delivery_sum_rub?: number;
   pile_trip_overrides?: Record<string, number>;
   long_pile_delivery_enabled?: boolean;
   long_pile_delivery?: Record<string, { trip_cost: number }>;

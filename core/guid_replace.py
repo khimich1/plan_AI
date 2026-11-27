@@ -134,6 +134,8 @@ def preview_replacement(
     fbs_lm_delivery_enabled: bool = False,
     long_pile_delivery_enabled: bool = False,
     long_pile_delivery: Any = None,
+    delivery_sum_enabled: bool = False,
+    delivery_sum_rub: float = 0,
     bind_catalogs: bool = True,
 ) -> ReplacementPreview:
     """Деньги одного КП до и после замены всех строк этой марки.
@@ -182,6 +184,8 @@ def preview_replacement(
         fbs_lm_delivery_enabled=fbs_lm_delivery_enabled,
         long_pile_delivery_enabled=long_pile_delivery_enabled,
         long_pile_delivery=long_pile_delivery,
+        delivery_sum_enabled=delivery_sum_enabled,
+        delivery_sum_rub=delivery_sum_rub,
         bind_catalogs=bind_catalogs,
     )
     after = _totals(
@@ -195,6 +199,8 @@ def preview_replacement(
         fbs_lm_delivery_enabled=fbs_lm_delivery_enabled,
         long_pile_delivery_enabled=long_pile_delivery_enabled,
         long_pile_delivery=long_pile_delivery,
+        delivery_sum_enabled=delivery_sum_enabled,
+        delivery_sum_rub=delivery_sum_rub,
         bind_catalogs=bind_catalogs,
     )
     delivery_before = _delivery_sum(before)
@@ -330,6 +336,8 @@ def _totals(
     fbs_lm_delivery_enabled: bool = False,
     long_pile_delivery_enabled: bool = False,
     long_pile_delivery: Any = None,
+    delivery_sum_enabled: bool = False,
+    delivery_sum_rub: float = 0,
     bind_catalogs: bool = True,
 ) -> dict[str, Any]:
     catalogs: dict[str, str] = {}
@@ -347,12 +355,18 @@ def _totals(
         fbs_lm_delivery_enabled=fbs_lm_delivery_enabled,
         long_pile_delivery_enabled=long_pile_delivery_enabled,
         long_pile_delivery=long_pile_delivery,
+        delivery_sum_enabled=delivery_sum_enabled,
+        delivery_sum_rub=delivery_sum_rub,
         kp_id=kp_id,
         **catalogs,
     )
 
 
 def _delivery_sum(totals: Mapping[str, Any]) -> float:
+    from core.commercial_pricing import coerce_delivery_sum_enabled
+
+    if coerce_delivery_sum_enabled(totals.get("delivery_sum_enabled")):
+        return float(totals.get("delivery_sum_rub") or 0.0)
     return float(
         float(totals.get("plate_delivery_total") or 0.0)
         + float(totals.get("pile_delivery_total") or 0.0)
