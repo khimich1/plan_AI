@@ -321,6 +321,158 @@ const resolveMarchItems = (offer: ArchiveOfferDetails): ArchiveMarchItem[] => {
 };
 
 const MISSING_SUPPLY_CONTRACT = "Нет действующего договора поставки";
+const WAIT_INVOICE_NUMBER = "Дождитесь номера счёта";
+
+function invoiceIdsReady(offer: ArchiveOfferDetails): boolean {
+  if (!hasText(offer.order_number_1c)) {
+    return false;
+  }
+  if ("uid_order_1c" in offer && !hasText(offer.uid_order_1c)) {
+    return false;
+  }
+  if ("uid_kp_1c" in offer && !hasText(offer.uid_kp_1c)) {
+    return false;
+  }
+  return true;
+}
+
+function PartySwapForm({
+  currentId,
+  pending,
+  errorText,
+  onBind,
+  onCreate,
+}: {
+  currentId: number;
+  pending: boolean;
+  errorText: string | null;
+  onBind: (counterpartyId: number) => void;
+  onCreate: (body: {
+    name: string;
+    code_1c: string;
+    inn: string | null;
+    kpp: string | null;
+  }) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState<DirectoryClient | null>(null);
+  const [code, setCode] = useState("");
+  const [inn, setInn] = useState("");
+  const [kpp, setKpp] = useState("");
+  const needle = query.trim();
+  const directory = useDirectoryQuery(needle);
+  const items = needle.length >= 2 ? (directory.data?.items ?? []) : [];
+  const contractNumber = selected?.contract?.number?.trim() ?? "";
+  const sameClient = selected != null && selected.id === currentId;
+  const missingContract = selected != null && contractNumber.length === 0;
+  const canPick = selected != null && contractNumber.length > 0 && !sameClient;
+  const canCreate = selected == null && needle.length > 0 && code.trim().length > 0;
+
+  return (
+    <div style={{ display: "grid", gap: "0.5rem" }}>
+      <FieldWrapper label="Найти юрлицо">
+        <Input
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setSelected(null);
+          }}
+          placeholder="Имя, ИНН или код"
+        />
+      </FieldWrapper>
+      {items.length > 0 && (
+        <ul
+          aria-label="Юрлица"
+          style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: "0.35rem" }}
+        >
+          {items.map((item) => {
+            const number = item.contract?.number?.trim() ?? "";
+            return (
+              <li key={item.id}>
+                <button type="button" onClick={() => setSelected(item)}>
+                  {item.name}
+                  {number ? ` · ${number}` : ""}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {selected && (
+        <div style={{ color: "#475467", fontSize: "0.9rem" }}>
+          {selected.name}
+          {selected.inn ? ` · ИНН ${selected.inn}` : ""}
+          {contractNumber ? (
+            <>
+              {" · "}
+              <span>{contractNumber}</span>
+            </>
+          ) : null}
+        </div>
+      )}
+      {missingContract && <div>{MISSING_SUPPLY_CONTRACT}</div>}
+      {selected == null && (
+        <>
+          <FieldWrapper label="Код 1С">
+            <Input
+              value={code}
+              onChange={(event) => setCode(event.target.value)}
+              placeholder="Код из карточки 1С"
+              data-testid="swap-party-code"
+            />
+          </FieldWrapper>
+          <FieldWrapper label="ИНН">
+            <Input
+              value={inn}
+              onChange={(event) => setInn(event.target.value)}
+              placeholder="Необязательно"
+              data-testid="swap-party-inn"
+            />
+          </FieldWrapper>
+          <FieldWrapper label="КПП">
+            <Input
+              value={kpp}
+              onChange={(event) => setKpp(event.target.value)}
+              placeholder="Необязательно"
+              data-testid="swap-party-kpp"
+            />
+          </FieldWrapper>
+        </>
+      )}
+      <Button
+        type="button"
+        variant="secondary"
+        disabled={pending || !(canPick || canCreate)}
+        onClick={() => {
+          if (pending) {
+            return;
+          }
+          if (selected) {
+            if (!contractNumber || selected.id === currentId) {
+              return;
+            }
+            onBind(selected.id);
+            return;
+          }
+          const name = needle;
+          const codeValue = code.trim();
+          if (!name || !codeValue) {
+            return;
+          }
+          onCreate({
+            name,
+            code_1c: codeValue,
+            inn: inn.trim() || null,
+            kpp: kpp.trim() || null,
+          });
+        }}
+      >
+        Подтвердить смену
+      </Button>
+      {errorText && <Alert tone="error">{errorText}</Alert>}
+    </div>
+  );
+}
 
 const directoryChoiceClient = (
   offer: ArchiveOfferDetails,
@@ -386,6 +538,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
   const [contractError, setContractError] = useState<string | null>(null);
   const [contractChoiceOpen, setContractChoiceOpen] = useState(false);
   const [assembleOpen, setAssembleOpen] = useState(false);
+  const [swapOpen, setSwapOpen] = useState(false);
 
   const discountMutation = useUpdateDiscountMutation();
   const lineDiscountMutation = useUpdateLineDiscountMutation();
@@ -455,6 +608,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
     setContractChoiceOpen(false);
     setAssembleOpen(false);
     setContractError(null);
+    setSwapOpen(false);
   }, [offer?.kp_id, offer?.counterparty_id]);
   const holdQuery = usePromiseHoldQuery(
     open && offer?.status === "в архиве" ? offer.kp_id : null,
@@ -1139,6 +1293,52 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                     )}
                   </div>
                 )}
+                {offer.counterparty_id != null &&
+                  (offer.status === "в архиве" || offer.status === "на согласовании") && (
+                    <div style={{ display: "grid", gap: "0.5rem", marginTop: "0.75rem", minWidth: 240 }}>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={offer.status === "на согласовании" && !invoiceIdsReady(offer)}
+                        onClick={() => {
+                          if (offer.status === "на согласовании" && !invoiceIdsReady(offer)) {
+                            return;
+                          }
+                          setSwapOpen((open) => !open);
+                        }}
+                      >
+                        Сменить юрлицо
+                      </Button>
+                      {offer.status === "на согласовании" && !invoiceIdsReady(offer) && (
+                        <div>{WAIT_INVOICE_NUMBER}</div>
+                      )}
+                      {swapOpen &&
+                        (offer.status === "в архиве" || invoiceIdsReady(offer)) && (
+                        <PartySwapForm
+                          key={`${offer.kp_id}-${offer.counterparty_id}`}
+                          currentId={offer.counterparty_id}
+                          pending={bindMutation.isPending || createBindMutation.isPending}
+                          errorText={
+                            bindMutation.isError || createBindMutation.isError
+                              ? getErrorMessage(bindMutation.error ?? createBindMutation.error)
+                              : null
+                          }
+                          onBind={(counterpartyId) => {
+                            void bindMutation.mutateAsync({
+                              kpId: offer.kp_id,
+                              counterpartyId,
+                            });
+                          }}
+                          onCreate={(body) => {
+                            void createBindMutation.mutateAsync({
+                              kpId: offer.kp_id,
+                              ...body,
+                            });
+                          }}
+                        />
+                      )}
+                    </div>
+                  )}
               </div>
               <div>
                 <div style={{ color: "#667085", fontSize: "0.85rem" }}>Менеджер</div>

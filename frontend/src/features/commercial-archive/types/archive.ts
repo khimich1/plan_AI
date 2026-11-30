@@ -234,6 +234,8 @@ export type ArchiveOfferDetails = {
   completion_percentage: number | null;
   readiness?: KpReadinessSummary | null;
   order_number_1c?: string | null;
+  uid_order_1c?: string | null;
+  uid_kp_1c?: string | null;
   paid_at?: string | null;
   correction_pending?: boolean;
   invoice_export_block?: string | null;

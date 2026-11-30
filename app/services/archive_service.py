@@ -94,6 +94,8 @@ MSG_EXPORT_ONLY_ARCHIVE = "Отправить в 1С можно только и�
 MSG_ORDER_IDS_MISSING = "Исправление не отправляется: номер заказа из 1С ещё не записан"
 MSG_NEED_COUNTERPARTY = "Сначала занесите контрагента"
 MSG_NEED_CONTRACT = "Нет действующего договора поставки"
+MSG_BIND_ONLY_ARCHIVE = "Привязать контрагента можно только у КП в статусе «в архиве»"
+MSG_WAIT_INVOICE_NUMBER = "Дождитесь номера счёта"
 MSG_SPEC_STATUS = "Сохранить спецификацию можно только в статусе «на согласовании»"
 MSG_SPEC_PICKUP = (
     "Самовывоз нельзя сохранить: уберите доставку в конструкторе или выберите доставку на объект."
@@ -348,30 +350,16 @@ class ArchiveService:
     def bind_counterparty(
         self, kp_id: int, counterparty_id: int, *, user: dict
     ) -> ArchiveOfferDetails:
-        raw = self.repository.get_by_id(kp_id)
-        if not raw:
-            raise ArchiveNotFoundError(f"КП №{kp_id} не найдено")
-        assert_offer_write_access(user, raw)
-        if raw.get("status") != "в архиве":
-            raise ArchiveValidationError(
-                "Привязать контрагента можно только у КП в статусе «в архиве»"
-            )
-        try:
-            row = CounterpartiesService(
-                db_path=self.repository.db_path
-            ).require_active_client(counterparty_id)
-        except CounterpartyValidationError as exc:
-            raise ArchiveValidationError(str(exc)) from exc
-        if not self.repository.update_counterparty(
-            kp_id,
-            counterparty_id=int(row["id"]),
-            customer_name=str(row["name"]),
-            customer_inn=row.get("inn"),
-            customer_kpp=row.get("kpp"),
-        ):
-            raise ArchiveNotFoundError(
-                f"Не удалось привязать контрагента. КП №{kp_id} не найдено."
-            )
+        raw = self._offer_for_party_swap(kp_id, user)
+        if self._is_first_bind(raw):
+            self._write_party_snapshot(kp_id, self._active_client(counterparty_id))
+            return self.get_details(kp_id, user=user)
+        self._require_party_swap_status(raw)
+        party = self._active_client(counterparty_id)
+        if self._same_party(raw, party):
+            return self.get_details(kp_id, user=user)
+        contract = self._contract_ready_for_swap(int(party["id"]))
+        self._apply_party_swap(kp_id, raw, party, contract)
         return self.get_details(kp_id, user=user)
 
     def create_and_bind_counterparty(
@@ -384,16 +372,52 @@ class ArchiveService:
         kpp: str | None = None,
         user: dict,
     ) -> ArchiveOfferDetails:
-        raw = self.repository.get_by_id(kp_id)
-        if not raw:
-            raise ArchiveNotFoundError(f"КП №{kp_id} не найдено")
-        assert_offer_write_access(user, raw)
-        if raw.get("status") != "в архиве":
-            raise ArchiveValidationError(
-                "Привязать контрагента можно только у КП в статусе «в архиве»"
+        raw = self._offer_for_party_swap(kp_id, user)
+        if self._is_first_bind(raw):
+            party = self._resolve_client_for_bind(
+                name=name, code_1c=code_1c, inn=inn, kpp=kpp
             )
+            self._write_party_snapshot(kp_id, party)
+            return self.get_details(kp_id, user=user)
+        self._require_party_swap_status(raw)
+        party = self._resolve_client_for_bind(
+            name=name, code_1c=code_1c, inn=inn, kpp=kpp
+        )
+        if self._same_party(raw, party):
+            return self.get_details(kp_id, user=user)
+        contract = self._contract_ready_for_swap(int(party["id"]))
+        self._apply_party_swap(kp_id, raw, party, contract)
+        return self.get_details(kp_id, user=user)
+
+    def _offer_for_party_swap(self, kp_id: int, user: dict) -> dict:
+        return self._offer_for_invoice_write(kp_id, user)
+
+    @staticmethod
+    def _is_first_bind(raw: dict) -> bool:
+        return raw.get("status") == STATUS_ARCHIVE and raw.get("counterparty_id") is None
+
+    def _require_party_swap_status(self, raw: dict) -> None:
+        if raw.get("status") not in {STATUS_ARCHIVE, STATUS_ON_APPROVAL}:
+            raise ArchiveValidationError(MSG_BIND_ONLY_ARCHIVE)
+
+    def _active_client(self, counterparty_id: int) -> dict:
         try:
-            row = CounterpartiesService(
+            return CounterpartiesService(
+                db_path=self.repository.db_path
+            ).require_active_client(counterparty_id)
+        except CounterpartyValidationError as exc:
+            raise ArchiveValidationError(str(exc)) from exc
+
+    def _resolve_client_for_bind(
+        self,
+        *,
+        name: str,
+        code_1c: str,
+        inn: str | None,
+        kpp: str | None,
+    ) -> dict:
+        try:
+            return CounterpartiesService(
                 db_path=self.repository.db_path
             ).resolve_active_client_for_bind(
                 name=name, code_1c=code_1c, inn=inn, kpp=kpp
@@ -402,17 +426,86 @@ class ArchiveService:
             raise ArchiveValidationError(str(exc)) from exc
         except ValueError as exc:
             raise ArchiveValidationError(str(exc)) from exc
+
+    @staticmethod
+    def _same_party(raw: dict, party: dict) -> bool:
+        current = raw.get("counterparty_id")
+        if current is None:
+            return False
+        return int(party["id"]) == int(current)
+
+    def _contract_ready_for_swap(self, counterparty_id: int) -> dict:
+        contract = self._contract_repository().get_active_by_counterparty(counterparty_id)
+        number = str((contract or {}).get("number") or "").strip()
+        if contract is None or not number:
+            raise ArchiveValidationError(MSG_NEED_CONTRACT)
+        return contract
+
+    def _apply_party_swap(
+        self,
+        kp_id: int,
+        raw: dict,
+        party: dict,
+        contract: dict,
+    ) -> None:
+        document = self._swap_document(raw, party, contract)
+        if document is not None:
+            self._write_invoice_file(kp_id, "update", document)
+        self._write_party_snapshot(kp_id, party)
+        if document is not None:
+            self._commit_diverged_snapshot(kp_id, raw)
+
+    def _swap_document(
+        self,
+        raw: dict,
+        party: dict,
+        contract: dict,
+    ) -> dict[str, Any] | None:
+        if raw.get("status") != STATUS_ON_APPROVAL:
+            return None
+        ids = _invoice_order_ids(raw)
+        if ids is None:
+            raise ArchiveValidationError(MSG_WAIT_INVOICE_NUMBER)
+        number, uid_order, uid_kp = ids
+        warehouse = _warehouse_for_correction(raw, None)
+        # raw ещё карточка прежнего клиента: имя, ИНН и КПП только из новой строки.
+        offer = self._invoice_offer_for_party(raw, party, from_party_only=True)
+        document, _ = self._build_stamped_invoice(
+            raw,
+            offer,
+            contract,
+            action="update",
+            warehouse=warehouse,
+            order_number=number,
+            uid_order=uid_order,
+            uid_kp=uid_kp,
+            party_id=int(party["id"]),
+        )
+        return document
+
+    def _commit_diverged_snapshot(self, kp_id: int, raw: dict) -> None:
+        # Та же формула, что у исправления состава: клиент в хеш не входит.
+        stored = str(raw.get("invoice_snapshot_hash") or "").strip()
+        current = invoice_snapshot_hash(card_offer_from_kp(raw))
+        if not stored or stored == current:
+            return
+        try:
+            self.repository.commit_invoice_snapshot(kp_id, current)
+        except Exception as exc:
+            logger.exception("party swap snapshot commit failed for kp_id=%s", kp_id)
+            raise ArchiveError(f"Не удалось обновить снимок КП №{kp_id}") from exc
+
+    def _write_party_snapshot(self, kp_id: int, party: dict) -> None:
         if not self.repository.update_counterparty(
             kp_id,
-            counterparty_id=int(row["id"]),
-            customer_name=str(row["name"]),
-            customer_inn=row.get("inn"),
-            customer_kpp=row.get("kpp"),
+            counterparty_id=int(party["id"]),
+            customer_name=str(party["name"]),
+            customer_inn=party.get("inn"),
+            customer_kpp=party.get("kpp"),
         ):
             raise ArchiveNotFoundError(
                 f"Не удалось привязать контрагента. КП №{kp_id} не найдено."
             )
-        return self.get_details(kp_id, user=user)
 
     def delete_offer(self, kp_id: int, *, user: dict) -> None:
         raw = self.repository.get_by_id(kp_id)
@@ -501,6 +594,7 @@ class ArchiveService:
         order_number: str | None = None,
         uid_order: str | None = None,
         uid_kp: str | None = None,
+        party_id: int | None = None,
     ) -> tuple[dict[str, Any], str]:
         shares = self._invoice_delivery_kopecks(raw, offer)
         document, digest = build_invoice_document(
@@ -512,11 +606,8 @@ class ArchiveService:
             warehouse=warehouse,
             line_delivery_kopecks=shares,
         )
-        stamped = attach_contract_number(
-            document,
-            int(raw["counterparty_id"]),
-            contract,
-        )
+        owner = int(raw["counterparty_id"] if party_id is None else party_id)
+        stamped = attach_contract_number(document, owner, contract)
         return stamped, digest
 
     def _invoice_delivery_kopecks(self, raw: dict, offer: dict) -> list[int]:
@@ -660,14 +751,35 @@ class ArchiveService:
             raise ArchiveValidationError(str(exc)) from exc
         if contract is None:
             raise ArchiveValidationError(MSG_NEED_CONTRACT)
+        return self._invoice_offer_for_party(raw, party), contract
+
+    def _invoice_offer_for_party(
+        self,
+        raw: dict,
+        party: dict,
+        *,
+        from_party_only: bool = False,
+    ) -> dict[str, Any]:
         offer = card_offer_from_kp(raw)
+        if from_party_only:
+            name = party.get("name")
+            inn = party.get("inn")
+            kpp = party.get("kpp")
+        else:
+            name = party.get("name") or raw.get("customer_name")
+            inn = party.get("inn") or raw.get("customer_inn")
+            kpp = party.get("kpp") or raw.get("customer_kpp")
         offer["counterparty"] = {
-            "name": party.get("name") or raw.get("customer_name"),
+            "name": name,
             "code": party.get("code_1c"),
             "guid": party.get("guid_1c"),
-            "inn": party.get("inn") or raw.get("customer_inn"),
-            "kpp": party.get("kpp") or raw.get("customer_kpp"),
+            "inn": inn,
+            "kpp": kpp,
         }
+        self._attach_invoice_guids(offer)
+        return offer
+
+    def _attach_invoice_guids(self, offer: dict) -> None:
         order_lines = [
             OrderLine(
                 str(line.get("product_kind") or "plate"),
@@ -685,7 +797,6 @@ class ArchiveService:
             conn.close()
         for line, ready in zip(offer["lines"], report.ready):
             line["guid"] = ready.guid
-        return offer, contract
 
     def _write_invoice_file(self, kp_id: int, action: str, document: dict) -> Path:
         settings = get_settings()

@@ -1254,6 +1254,224 @@ describe("OfferDetailsDrawer counterparty requisites", () => {
     });
     expect(mockBindMutateAsync).not.toHaveBeenCalled();
   });
+
+  it("shows Сменить юрлицо when the client is already set", () => {
+    for (const status of ["в архиве", "на согласовании"] as const) {
+      cleanup();
+      mockUseArchiveOfferQuery.mockReturnValue({
+        data: makeOffer(status, null, {
+          counterparty_id: 15,
+          ...(status === "на согласовании" ? { order_number_1c: "884" } : {}),
+        }),
+        isPending: false,
+        isError: false,
+        error: null,
+      });
+      render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+      expect(screen.getByRole("button", { name: "Сменить юрлицо" })).toBeEnabled();
+      expect(screen.queryByText("Занести контрагента")).not.toBeInTheDocument();
+    }
+  });
+
+  it("does not call the API while the invoice number or uid is missing", () => {
+    const waiting = [
+      makeOffer("на согласовании", null, { counterparty_id: 15 }),
+      makeOffer("на согласовании", null, {
+        counterparty_id: 15,
+        order_number_1c: "884",
+        uid_order_1c: "",
+        uid_kp_1c: "b5b2d0ef-eca3-11f1-900c-04d9f5387845",
+      }),
+      makeOffer("на согласовании", null, {
+        counterparty_id: 15,
+        order_number_1c: "884",
+        uid_order_1c: "b5b2d0ff-eca3-11f1-900c-04d9f5387845",
+        uid_kp_1c: " ",
+      }),
+    ];
+    for (const offer of waiting) {
+      cleanup();
+      mockBindMutateAsync.mockClear();
+      mockCreateMutateAsync.mockClear();
+      mockUseArchiveOfferQuery.mockReturnValue({
+        data: offer,
+        isPending: false,
+        isError: false,
+        error: null,
+      });
+      render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+      const button = screen.getByRole("button", { name: "Сменить юрлицо" });
+      expect(button).toBeDisabled();
+      expect(screen.getByText("Дождитесь номера счёта")).toBeInTheDocument();
+      fireEvent.click(button);
+      expect(mockBindMutateAsync).not.toHaveBeenCalled();
+      expect(mockCreateMutateAsync).not.toHaveBeenCalled();
+    }
+  });
+
+  it("does not call the API for a directory client without a contract", () => {
+    mockUseDirectoryQuery.mockReturnValue({
+      data: {
+        items: [
+          {
+            id: 22,
+            name: "МЭКОС ООО",
+            inn: "3528264720",
+            kpp: "201501001",
+            code: "00-00003495",
+            contract: null,
+            linkable: null,
+            candidates: [],
+          },
+        ],
+        count: 1,
+      },
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве", null, { counterparty_id: 15 }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Сменить юрлицо" }));
+    fireEvent.change(screen.getByLabelText("Найти юрлицо"), { target: { value: "МЭКОС" } });
+    fireEvent.click(screen.getByRole("button", { name: "МЭКОС ООО" }));
+
+    expect(screen.getByText("Нет действующего договора поставки")).toBeInTheDocument();
+    const confirm = screen.getByRole("button", { name: "Подтвердить смену" });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(mockBindMutateAsync).not.toHaveBeenCalled();
+    expect(mockCreateMutateAsync).not.toHaveBeenCalled();
+    mockUseDirectoryQuery.mockReturnValue({
+      data: { items: [], count: 0 },
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+  });
+
+  it("confirms a different directory client only when the contract number is visible", async () => {
+    mockBindMutateAsync.mockResolvedValue(makeOffer("в архиве"));
+    mockUseDirectoryQuery.mockReturnValue({
+      data: {
+        items: [
+          {
+            id: 15,
+            name: "ООО Тест",
+            inn: "7701000001",
+            kpp: null,
+            code: "00-1",
+            contract: { id: 1, number: "0962/05/26" },
+            linkable: null,
+            candidates: [],
+          },
+          {
+            id: 22,
+            name: "МЭКОС ООО",
+            inn: "3528264720",
+            kpp: "201501001",
+            code: "00-00003495",
+            contract: { id: 2, number: "1034/11/26" },
+            linkable: null,
+            candidates: [],
+          },
+        ],
+        count: 2,
+      },
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("на согласовании", null, {
+        counterparty_id: 15,
+        order_number_1c: "884",
+        uid_order_1c: "b5b2d0ff-eca3-11f1-900c-04d9f5387845",
+        uid_kp_1c: "b5b2d0ef-eca3-11f1-900c-04d9f5387845",
+      }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Сменить юрлицо" }));
+    fireEvent.change(screen.getByLabelText("Найти юрлицо"), { target: { value: "ООО" } });
+    fireEvent.click(screen.getByRole("button", { name: /ООО Тест/ }));
+    expect(screen.getByRole("button", { name: "Подтвердить смену" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Подтвердить смену" }));
+    expect(mockBindMutateAsync).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /МЭКОС ООО/ }));
+    expect(screen.getByText("1034/11/26")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Подтвердить смену" }));
+    await waitFor(() => {
+      expect(mockBindMutateAsync).toHaveBeenCalledWith({ kpId: 42, counterpartyId: 22 });
+    });
+    expect(mockCreateMutateAsync).not.toHaveBeenCalled();
+    expect(document.body).not.toHaveTextContent("b5b2d0ff-eca3-11f1-900c-04d9f5387845");
+    mockUseDirectoryQuery.mockReturnValue({
+      data: { items: [], count: 0 },
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+  });
+
+  it("posts a 1C code that is not picked from the directory", async () => {
+    mockCreateMutateAsync.mockResolvedValue(makeOffer("в архиве"));
+    mockUseDirectoryQuery.mockReturnValue({
+      data: { items: [], count: 0 },
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве", null, { counterparty_id: 15 }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Сменить юрлицо" }));
+    fireEvent.change(screen.getByLabelText("Найти юрлицо"), { target: { value: "МЭКОС ООО" } });
+    fireEvent.change(screen.getByTestId("swap-party-code"), { target: { value: "00-00003495" } });
+    fireEvent.change(screen.getByTestId("swap-party-inn"), { target: { value: "3528264720" } });
+    fireEvent.change(screen.getByTestId("swap-party-kpp"), { target: { value: "201501001" } });
+    fireEvent.click(screen.getByRole("button", { name: "Подтвердить смену" }));
+
+    await waitFor(() => {
+      expect(mockCreateMutateAsync).toHaveBeenCalledWith({
+        kpId: 42,
+        name: "МЭКОС ООО",
+        code_1c: "00-00003495",
+        inn: "3528264720",
+        kpp: "201501001",
+      });
+    });
+    expect(mockBindMutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("hides Сменить юрлицо after the offer leaves approval", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в производстве", null, { counterparty_id: 15 }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    expect(screen.queryByRole("button", { name: "Сменить юрлицо" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Занести контрагента")).not.toBeInTheDocument();
+  });
 });
 
 describe("OfferDetailsDrawer embed-delivery XLSX button", () => {
