@@ -75,6 +75,11 @@ class KpArchiveRepository:
     def update_discount(self, kp_id: int, discount_percent: float) -> bool:
         return offers_write.update_kp_discount(kp_id, discount_percent, self.db_path)
 
+    def update_line_discount(self, kp_id: int, line_id: str, discount_percent: float) -> bool:
+        return offers_write.update_kp_line_discount(
+            kp_id, line_id, discount_percent, self.db_path
+        )
+
     def update_logistics_cost(self, kp_id: int, logistics_cost: float, *, pile_logistics_cost: float | None = None, pile_trip_overrides: dict | None = None, long_pile_delivery: dict | None = None, delivery_sum_enabled: bool | None = None, delivery_sum_rub: float | None = None) -> bool:
         return offers_write.update_kp_logistics_cost(
             kp_id,

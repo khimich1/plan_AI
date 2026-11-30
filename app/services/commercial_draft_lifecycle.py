@@ -454,18 +454,25 @@ class CommercialDraftLifecycle:
         plate_order_ctx: PlateOrderContext | None = None,
         unit_price: float | None = None,
         unit_price_set: bool = False,
+        discount_percent: float | None = None,
+        discount_percent_set: bool = False,
     ) -> dict[str, Any]:
-        """Update qty in place, replace from source_text, or set oneoff unit_price."""
+        """Update qty in place, replace from source_text, set oneoff unit_price, or one line percent."""
         target_id = (line_id or "").strip()
         if not target_id:
             raise ValueError("Не указан идентификатор строки.")
         text = (source_text or "").strip() if source_text is not None else None
-        if qty is None and not text and not unit_price_set:
+        if qty is None and not text and not unit_price_set and not discount_percent_set:
             raise ValueError(_MSG_PATCH_EMPTY)
         if qty is not None and int(qty) < 1:
             raise ValueError("Количество должно быть больше нуля.")
         if unit_price_set and text:
             raise ValueError(_MSG_ONEOFF_WITH_SOURCE)
+        if discount_percent_set:
+            from core.kp_order_data import discount_percent_in_range
+
+            if discount_percent is None or not discount_percent_in_range(discount_percent):
+                raise ValueError("Скидка должна быть в диапазоне от -100 до 100.")
 
         payload = self._wf._load_draft_or_raise(draft_id)
         metadata = dict(payload.get("metadata") or {})
@@ -498,6 +505,8 @@ class CommercialDraftLifecycle:
                 self._apply_qty_to_line(order_data[index], int(qty))
             if unit_price_set:
                 self._apply_oneoff_unit_price(order_data[index], unit_price)
+            if discount_percent_set:
+                order_data[index]["discount_percent"] = float(discount_percent)
 
         _invalidate_breakdown(metadata)
         self.persist_order_and_metadata(
@@ -847,8 +856,10 @@ class CommercialDraftLifecycle:
             updates["counterparty_id"] = None
             updates["client_inn"] = _optional_client_inn(client_inn)
         if discount_percent is not None:
-            if discount_percent < 0 or discount_percent > 100:
-                raise ValueError("Скидка должна быть в диапазоне от 0 до 100.")
+            from core.kp_order_data import discount_percent_in_range
+
+            if not discount_percent_in_range(discount_percent):
+                raise ValueError("Скидка должна быть в диапазоне от -100 до 100.")
             updates["discount_percent"] = float(discount_percent)
         if conditions_mode is not None:
             normalized_mode = conditions_mode.strip().lower()
@@ -906,8 +917,29 @@ class CommercialDraftLifecycle:
                 self._wf._persist_wizard_step(draft_id, WizardStepId.result)
             else:
                 self._wf._persist_wizard_step(draft_id, WizardStepId.client)
+            if "discount_percent" in updates:
+                self._stamp_order_line_discounts(draft_id, float(updates["discount_percent"]))
 
         return self.get_draft_details(draft_id)
+
+    def _stamp_order_line_discounts(self, draft_id: str, percent: float) -> None:
+        """«Применить скидку» пишет одно число в шапку и в каждую существующую строку."""
+        payload = self._wf._load_draft_or_raise(draft_id)
+        order_data = [
+            dict(line)
+            for line in list(payload.get("order_data") or [])
+            if isinstance(line, dict)
+        ]
+        if not order_data:
+            return
+        for line in order_data:
+            line["discount_percent"] = percent
+        self.persist_order_and_metadata(
+            draft_id,
+            payload=payload,
+            order_data=order_data,
+            metadata=dict(payload.get("metadata") or {}),
+        )
 
     def calculate_draft(self, draft_id: str) -> dict[str, Any]:
         details = self.get_draft_details(draft_id)

@@ -28,6 +28,8 @@ export type ArchiveOfferListItem = {
   customer_name: string | null;
   manager_name: string | null;
   discount_percent: number;
+  /** Разрешённые проценты строк. Пусто — в списке остаётся процент шапки. */
+  line_discount_percents?: number[];
   subtotal: number;
   vat_amount: number;
   total_amount: number;
@@ -63,6 +65,8 @@ export type ArchivePlateItem = {
   waterproofness?: string | null;
   concrete_aggregate?: string | null;
   concrete_spec_source?: string | null;
+  line_id?: string | null;
+  discount_percent?: number | null;
 };
 
 export type ArchivePileItem = {
@@ -76,6 +80,8 @@ export type ArchivePileItem = {
   waterproofness?: string | null;
   concrete_aggregate?: string | null;
   concrete_spec_source?: string | null;
+  line_id?: string | null;
+  discount_percent?: number | null;
 };
 
 export type ArchiveStepItem = {
@@ -84,6 +90,8 @@ export type ArchiveStepItem = {
   qty: number;
   unit_price: number | null;
   discounted_price: number | null;
+  line_id?: string | null;
+  discount_percent?: number | null;
 };
 
 export type ArchiveMarchItem = {
@@ -97,6 +105,8 @@ export type ArchiveMarchItem = {
   waterproofness?: string | null;
   concrete_aggregate?: string | null;
   concrete_spec_source?: string | null;
+  line_id?: string | null;
+  discount_percent?: number | null;
 };
 
 export type ArchiveBridgePileItem = {
@@ -110,6 +120,8 @@ export type ArchiveBridgePileItem = {
   waterproofness?: string | null;
   concrete_aggregate?: string | null;
   concrete_spec_source?: string | null;
+  line_id?: string | null;
+  discount_percent?: number | null;
 };
 
 export type ArchiveOfferFinance = {

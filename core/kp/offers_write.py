@@ -212,7 +212,7 @@ def _write_line_discount_prices(
     new_discount: float,
 ) -> None:
     """Пишет новую цену со скидкой во все таблицы строк, которые уже есть у КП."""
-    from core.kp_order_data import _restore_unit_price
+    from core.kp_order_data import _restore_unit_price, discount_percent_in_range
     from core.kp_persistence_service import _LINE_TABLE_BY_TYPE
 
     factor = 1.0 - float(new_discount) / 100.0
@@ -223,8 +223,8 @@ def _write_line_discount_prices(
                 continue
             unit_price = _restore_unit_price(row, current_discount)
             cur.execute(
-                f"UPDATE {table} SET discounted_price = ?, unit_price = ? WHERE id = ?",
-                (unit_price * factor, unit_price, int(row_id)),
+                f"UPDATE {table} SET discounted_price = ?, unit_price = ?, discount_percent = ? WHERE id = ?",
+                (unit_price * factor, unit_price, float(new_discount), int(row_id)),
             )
 
 
@@ -234,9 +234,12 @@ def update_kp_discount(kp_id: int, new_discount: float, db_path: str = DEFAULT_D
 
     Скидка только на изделия во всех таблицах строк. Сохранённые поля доставки
     входят в итог как есть: ручная сумма не масштабируется, галочка здесь не
-    снимается. Пустой заказ и скидка вне 0…100 возвращают False.
+    снимается. Один процент пишется в шапку и в каждую существующую строку.
+    Пустой заказ и скидка вне −100…100 возвращают False.
     """
-    if not (0 <= new_discount <= 100):
+    from core.kp_order_data import discount_percent_in_range
+
+    if not discount_percent_in_range(new_discount):
         return False
     try:
         from core.commercial_pricing import (
@@ -259,6 +262,7 @@ def update_kp_discount(kp_id: int, new_discount: float, db_path: str = DEFAULT_D
         order_data = order_data_from_kp_info(kp_info)
         if not order_data:
             return False
+        order_data = [{**item, "discount_percent": new_discount} for item in order_data]
 
         current_discount = float(kp_info.get("discount_percent") or 0.0)
         logistics_saved = max(0.0, float(kp_info.get("logistics_cost") or 0.0))
@@ -313,6 +317,129 @@ def update_kp_discount(kp_id: int, new_discount: float, db_path: str = DEFAULT_D
             kp_info,
             current_discount=current_discount,
             new_discount=new_discount,
+        )
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        return False
+    finally:
+        conn.close()
+
+
+def update_kp_line_discount(
+    kp_id: int,
+    line_id: str,
+    new_discount: float,
+    db_path: str = DEFAULT_DB,
+) -> bool:
+    """Пишет процент одной строки и пересчитывает итог. Шапка и остальные строки не меняются."""
+    from core.kp_order_data import _restore_unit_price, discount_percent_in_range
+
+    if not discount_percent_in_range(new_discount):
+        return False
+    wanted = str(line_id or "").strip()
+    if not wanted:
+        return False
+    try:
+        from core.commercial_pricing import (
+            calculate_total_cost,
+            coerce_delivery_sum_enabled,
+            coerce_fbs_lm_delivery_enabled,
+            coerce_long_pile_delivery_enabled,
+        )
+        from core.kp.offers_read import get_kp_by_id
+        from core.kp_order_data import order_data_from_kp_info
+        from core.kp_persistence_service import _LINE_TABLE_BY_TYPE, _clamp_delivery_sum_rub
+        from core.pile_trip_pricing import coerce_pile_trip_overrides
+    except ImportError:
+        return False
+
+    try:
+        kp_info = get_kp_by_id(kp_id, db_path)
+        if not kp_info:
+            return False
+        located: tuple[str, dict] | None = None
+        for line_type, table in _LINE_TABLE_BY_TYPE.items():
+            for row in kp_info.get(line_type) or []:
+                if str(row.get("line_id") or "").strip() == wanted:
+                    located = (table, row)
+                    break
+            if located is not None:
+                break
+        if located is None:
+            return False
+        table, row = located
+        row_id = row.get("id")
+        if row_id is None:
+            return False
+        header = float(kp_info.get("discount_percent") or 0.0)
+        order_data = order_data_from_kp_info(kp_info)
+        if not order_data:
+            return False
+        matched = False
+        for item in order_data:
+            if str(item.get("line_id") or "").strip() == wanted:
+                item["discount_percent"] = float(new_discount)
+                matched = True
+                break
+        if not matched:
+            return False
+        logistics_saved = max(0.0, float(kp_info.get("logistics_cost") or 0.0))
+        pile_trip = max(0.0, float(kp_info.get("pile_logistics_cost") or 0.0))
+        totals = calculate_total_cost(
+            order_data,
+            header,
+            logistics_cost=logistics_saved,
+            db_path=db_path,
+            require_all_priced=False,
+            pile_logistics_cost=pile_trip,
+            pile_trip_overrides=coerce_pile_trip_overrides(
+                kp_info.get("pile_trip_overrides_json")
+            ),
+            pile_catalog_db_path=db_path,
+            fbs_lm_delivery_enabled=coerce_fbs_lm_delivery_enabled(
+                kp_info.get("fbs_lm_delivery_enabled")
+            ),
+            weight_catalog_db_path=db_path,
+            long_pile_delivery_enabled=coerce_long_pile_delivery_enabled(
+                kp_info.get("long_pile_delivery_enabled")
+            ),
+            long_pile_delivery=kp_info.get("long_pile_delivery_json"),
+            delivery_sum_enabled=coerce_delivery_sum_enabled(
+                kp_info.get("delivery_sum_enabled")
+            ),
+            delivery_sum_rub=_clamp_delivery_sum_rub(kp_info.get("delivery_sum_rub")),
+            kp_id=kp_id,
+        )
+        unit_price = _restore_unit_price(row, header)
+        discounted_price = unit_price * (1.0 - float(new_discount) / 100.0)
+    except Exception:
+        return False
+
+    conn = _connect(db_path)
+    try:
+        conn.execute("PRAGMA foreign_keys = ON")
+        cur = conn.cursor()
+        cur.execute(
+            f"UPDATE {table} SET discount_percent = ?, discounted_price = ?, unit_price = ? "
+            "WHERE id = ? AND kp_id = ?",
+            (float(new_discount), discounted_price, unit_price, int(row_id), kp_id),
+        )
+        if cur.rowcount != 1:
+            conn.rollback()
+            return False
+        cur.execute(
+            """
+            UPDATE KP_offers SET subtotal = ?, vat_amount = ?, total_amount = ?
+            WHERE kp_id = ?
+            """,
+            (
+                totals["subtotal"],
+                totals["vat_amount"],
+                totals["total_with_vat"],
+                kp_id,
+            ),
         )
         conn.commit()
         return True

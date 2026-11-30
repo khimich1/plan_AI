@@ -36,6 +36,7 @@ type ResultStepAppendHandlers = {
   onDeliverySumSubmit?: (payload: { enabled: boolean; sumRub?: number }) => Promise<void>;
   onSave?: ComponentProps<typeof CalculationResultStep>["onSave"];
   onDiscountSubmit?: ComponentProps<typeof CalculationResultStep>["onDiscountSubmit"];
+  onSaveLine?: ComponentProps<typeof CalculationResultStep>["onSaveLine"];
 };
 
 const baseWizardState = {
@@ -163,6 +164,7 @@ function renderResultStep(
     onDeleteLine,
     onPileDeliverySubmit,
     onDeliverySumSubmit,
+    onSaveLine: handlers.onSaveLine,
     ...flags,
   };
 
@@ -1376,16 +1378,6 @@ function deferredDiscountSubmit() {
   return { onDiscountSubmit, release: () => release() };
 }
 
-async function confirmHighDiscountDialog() {
-  const dialog = screen.getByRole("dialog");
-  const confirm = within(dialog).getByRole("button", { name: "OK" });
-  expect(confirm).toBeDisabled();
-  fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "подтверждаю" } });
-  expect(confirm).toBeDisabled();
-  fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "ПОДТВЕРЖДАЮ" } });
-  fireEvent.click(confirm);
-}
-
 describe("CalculationResultStep discount on save", () => {
   const resumeDraft = () =>
     makeDraft({
@@ -1400,12 +1392,7 @@ describe("CalculationResultStep discount on save", () => {
     fireEvent.change(discountInput(), { target: { value: "23" } });
     fireEvent.click(screen.getByRole("button", { name: "Сохранить изменения" }));
 
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-    expect(onDiscountSubmit).not.toHaveBeenCalled();
-    expect(onSave).not.toHaveBeenCalled();
-
-    await confirmHighDiscountDialog();
-
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(onDiscountSubmit).toHaveBeenCalledExactlyOnceWith(23);
     expect(onSave).not.toHaveBeenCalled();
 
@@ -1417,49 +1404,36 @@ describe("CalculationResultStep discount on save", () => {
     expect(onDiscountSubmit.mock.invocationCallOrder[0]).toBeLessThan(onSave.mock.invocationCallOrder[0]);
   });
 
-  it("does not apply or save when the high-discount dialog is cancelled", async () => {
+  it("applies 23% immediately without a confirmation dialog", async () => {
     const onSave = vi.fn(async () => undefined);
     const onDiscountSubmit = vi.fn(async () => undefined);
     renderResultStep(resumeDraft(), { onSave, onDiscountSubmit });
 
     fireEvent.change(discountInput(), { target: { value: "23" } });
-    fireEvent.click(screen.getByRole("button", { name: "Сохранить изменения" }));
-    fireEvent.click(screen.getByRole("button", { name: "Отмена" }));
+    fireEvent.click(screen.getByRole("button", { name: "Применить скидку" }));
 
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(onDiscountSubmit).not.toHaveBeenCalled();
-    expect(onSave).not.toHaveBeenCalled();
-
-    fireEvent.change(discountInput(), { target: { value: "23" } });
-    fireEvent.click(screen.getByRole("button", { name: "Применить скидку" }));
-    await confirmHighDiscountDialog();
-
     await waitFor(() => {
       expect(onDiscountSubmit).toHaveBeenCalledExactlyOnceWith(23);
     });
     expect(onSave).not.toHaveBeenCalled();
   });
 
-  it("does not apply or save when the high-discount dialog is closed", async () => {
+  it("archives 23% immediately without a confirmation dialog", async () => {
     const onSave = vi.fn(async () => undefined);
     const onDiscountSubmit = vi.fn(async () => undefined);
     renderResultStep(makeDraft(), { onSave, onDiscountSubmit });
 
     fireEvent.change(discountInput(), { target: { value: "23" } });
     fireEvent.click(screen.getByRole("button", { name: "В архив" }));
-    fireEvent.click(screen.getByRole("button", { name: "Закрыть" }));
 
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(onDiscountSubmit).not.toHaveBeenCalled();
-    expect(onSave).not.toHaveBeenCalled();
-
-    fireEvent.change(discountInput(), { target: { value: "5" } });
-    fireEvent.click(screen.getByRole("button", { name: "Применить скидку" }));
-
     await waitFor(() => {
-      expect(onDiscountSubmit).toHaveBeenCalledExactlyOnceWith(5);
+      expect(onDiscountSubmit).toHaveBeenCalledExactlyOnceWith(23);
     });
-    expect(onSave).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledExactlyOnceWith(archiveSavePayload);
+    });
   });
 
   it("applies 5% without a confirmation dialog and then archives", async () => {
@@ -1524,7 +1498,7 @@ describe("CalculationResultStep discount on save", () => {
     expect(onSave).not.toHaveBeenCalled();
   });
 
-  it("keeps discount validation at 0..100 and does not save an out-of-range value", async () => {
+  it("keeps discount validation at -100..100 and does not save an out-of-range value", async () => {
     const onSave = vi.fn(async () => undefined);
     const onDiscountSubmit = vi.fn(async () => undefined);
     renderResultStep(makeDraft(), { onSave, onDiscountSubmit });
@@ -1532,15 +1506,21 @@ describe("CalculationResultStep discount on save", () => {
     fireEvent.change(discountInput(), { target: { value: "101" } });
     fireEvent.click(screen.getByRole("button", { name: "В архив" }));
 
-    expect(screen.getByText("Скидка должна быть числом от 0 до 100.")).toBeInTheDocument();
+    expect(screen.getByText("Скидка должна быть числом от -100 до 100.")).toBeInTheDocument();
     expect(onDiscountSubmit).not.toHaveBeenCalled();
     expect(onSave).not.toHaveBeenCalled();
 
-    fireEvent.change(discountInput(), { target: { value: "5" } });
+    fireEvent.change(discountInput(), { target: { value: "-100.01" } });
+    fireEvent.click(screen.getByRole("button", { name: "Применить скидку" }));
+
+    expect(onDiscountSubmit).not.toHaveBeenCalled();
+    expect(onSave).not.toHaveBeenCalled();
+
+    fireEvent.change(discountInput(), { target: { value: "-5" } });
     fireEvent.click(screen.getByRole("button", { name: "Применить скидку" }));
 
     await waitFor(() => {
-      expect(onDiscountSubmit).toHaveBeenCalledExactlyOnceWith(5);
+      expect(onDiscountSubmit).toHaveBeenCalledExactlyOnceWith(-5);
     });
     expect(onSave).not.toHaveBeenCalled();
   });
@@ -1564,5 +1544,154 @@ describe("CalculationResultStep discount on save", () => {
     await waitFor(() => {
       expect(onSave).toHaveBeenCalledExactlyOnceWith(archiveSavePayload);
     });
+  });
+
+  it("fills one negative percent when the target is 250000 on a 235523 base", () => {
+    renderResultStep(
+      makeDraft({
+        metadata: { ...baseMetadata(), discount_percent: 0, logistics_cost: 0 },
+        order_data: [
+          { line_id: "a", product_type: "plates", name: "ПБ 78-12-8п", qty: 2, unit_price: 31517 },
+          { line_id: "b", product_type: "plates", name: "ПБ 71-12-8п", qty: 3, unit_price: 25851 },
+          { line_id: "c", product_type: "plates", name: "ПБ 66-12-8п", qty: 4, unit_price: 23734 },
+        ],
+        totals: { total_qty: 9, subtotal: 235523, vat_amount: 0, total_with_vat: 235523 },
+      }),
+    );
+
+    fireEvent.change(screen.getByLabelText("Целевая сумма (₽)"), { target: { value: "250000" } });
+    const typed = Number(discountInput().value.replace(",", "."));
+    expect(typed).toBeLessThan(0);
+    expect(typed).toBeGreaterThanOrEqual(-100);
+    expect(typed).toBeCloseTo(-6.14674575, 5);
+  });
+
+  it("applies a header discount and a target sum when line percents differ", async () => {
+    const onDiscountSubmit = vi.fn(async () => undefined);
+    renderResultStep(
+      makeDraft({
+        metadata: { ...baseMetadata(), discount_percent: 0, logistics_cost: 0 },
+        order_data: [
+          {
+            line_id: "a",
+            product_type: "plates",
+            name: "ПБ 78-12-8п",
+            qty: 2,
+            unit_price: 31517,
+            discount_percent: 10,
+          },
+          {
+            line_id: "b",
+            product_type: "plates",
+            name: "ПБ 71-12-8п",
+            qty: 3,
+            unit_price: 25851,
+            discount_percent: 0,
+          },
+          {
+            line_id: "c",
+            product_type: "plates",
+            name: "ПБ 66-12-8п",
+            qty: 4,
+            unit_price: 23734,
+            discount_percent: -5,
+          },
+        ],
+        totals: { total_qty: 9, subtotal: 233966.4, vat_amount: 0, total_with_vat: 233966.4 },
+      }),
+      { onDiscountSubmit },
+    );
+
+    const deliveryError = "Не удалось определить стоимость доставки для расчёта целевой суммы.";
+    expect(screen.getByLabelText("Целевая сумма (₽)")).toHaveValue("233966,4");
+
+    fireEvent.change(discountInput(), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Применить скидку" }));
+
+    expect(screen.queryByText(deliveryError)).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(onDiscountSubmit).toHaveBeenCalledExactlyOnceWith(5);
+    });
+
+    expect(screen.getByRole("button", { name: "Применить сумму" })).toBeEnabled();
+    fireEvent.change(screen.getByLabelText("Целевая сумма (₽)"), { target: { value: "250000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Применить сумму" }));
+
+    expect(screen.queryByText(deliveryError)).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(onDiscountSubmit).toHaveBeenCalledTimes(2);
+    });
+    expect(onDiscountSubmit.mock.calls[1]?.[0]).toBeCloseTo(-6.14674575, 5);
+  });
+});
+
+describe("CalculationResultStep line discount column", () => {
+  it("shows Скидка, % for plates, graded marks and steps", () => {
+    renderResultStep(makeDraft());
+    expect(screen.getByRole("columnheader", { name: "Скидка, %" })).toBeInTheDocument();
+    cleanup();
+
+    renderResultStep(
+      makeDraft({
+        metadata: { ...baseMetadata(), product_type: "piles" },
+        order_data: [
+          {
+            line_id: "pile-1",
+            product_type: "piles",
+            name: "С110.30",
+            mark: "С110.30",
+            concrete_grade: "B25",
+            qty: 1,
+            unit_price: 1000,
+          },
+        ],
+      }),
+    );
+    expect(screen.getByRole("columnheader", { name: "Скидка, %" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Класс" })).toBeInTheDocument();
+    cleanup();
+
+    renderResultStep(
+      makeDraft({
+        metadata: { ...baseMetadata(), product_type: "steps" },
+        order_data: [
+          {
+            line_id: "step-1",
+            product_type: "steps",
+            name: "ЛС11",
+            mark: "ЛС11",
+            qty: 2,
+            unit_price: 1000,
+          },
+        ],
+      }),
+    );
+    expect(screen.getByRole("columnheader", { name: "Скидка, %" })).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Класс" })).not.toBeInTheDocument();
+  });
+
+  it("saves one line percent and shows that line's price", () => {
+    const onSaveLine = vi.fn();
+    renderResultStep(
+      makeDraft({
+        metadata: { ...baseMetadata(), discount_percent: 10 },
+        order_data: [
+          {
+            line_id: "ln1",
+            product_type: "plates",
+            name: "ПБ 66-12-8п",
+            qty: 4,
+            unit_price: 23734,
+            discount_percent: -5,
+          },
+        ],
+      }),
+      { onSaveLine },
+    );
+
+    expect(screen.getByText("99 682,8")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Скидка строки ln1"), { target: { value: "4" } });
+    fireEvent.blur(screen.getByLabelText("Скидка строки ln1"));
+    expect(onSaveLine).toHaveBeenCalledWith("ln1", { discountPercent: 4 });
   });
 });

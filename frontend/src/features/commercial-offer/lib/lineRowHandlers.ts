@@ -1,6 +1,7 @@
 export type LineSavePayload = {
   qty?: number;
   sourceText?: string;
+  discountPercent?: number;
 };
 
 export type LineUndoToastState = {

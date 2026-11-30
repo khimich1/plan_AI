@@ -10,6 +10,7 @@ from openpyxl import Workbook
 
 from core.pile_catalog import (
     PileCatalogEntry,
+    load_pile_catalog,
     parse_bridge_pile_geometry,
     parse_pile_catalog_from_xlsx,
     parse_pile_mark,
@@ -322,3 +323,27 @@ def test_resolve_catalog_factory_load_suffix() -> None:
     assert resolve_catalog_for_mark("C18-40T8", entries) is None
     assert resolve_catalog_for_mark("C14-40T4", entries).mark == "С140.40"
     assert resolve_catalog_for_mark("C9-35T6", entries).mark == "С90.35"
+
+
+def test_resolve_section_150_order_mark(tmp_path) -> None:
+    """Заказная марка С30.15-3 находится по строке справочника С30.15."""
+    db_path = fx.make_iso_db(tmp_path)
+    upsert_pile_catalog(
+        db_path,
+        [
+            PileCatalogEntry(
+                mark="С30.15",
+                length_m=3.0,
+                section_mm=150,
+                volume_m3=0.068,
+                weight_kg=170.0,
+                pcs_per_20t=117,
+            )
+        ],
+    )
+    resolved = resolve_catalog_for_mark("С30.15-3", load_pile_catalog(db_path))
+    assert resolved is not None
+    assert resolved.mark == "С30.15"
+    assert resolved.length_m == pytest.approx(3.0)
+    assert resolved.pcs_per_20t == 117
+    assert resolved.weight_kg == pytest.approx(170.0)

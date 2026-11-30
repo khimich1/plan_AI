@@ -36,6 +36,10 @@ class ArchiveOfferListItem(BaseModel):
     customer_name: str | None = None
     manager_name: str | None = None
     discount_percent: float = 0.0
+    line_discount_percents: list[float] = Field(
+        default_factory=list,
+        description="Разрешённые проценты строк. Пустой список — в списке остаётся процент шапки.",
+    )
     subtotal: float = 0.0
     vat_amount: float = 0.0
     total_amount: float = 0.0
@@ -68,6 +72,8 @@ class ArchivePileItem(BaseModel):
     qty: int = 0
     unit_price: float | None = None
     discounted_price: float | None = None
+    line_id: str | None = None
+    discount_percent: float | None = None
     frost_resistance: str | None = None
     waterproofness: str | None = None
     concrete_aggregate: str | None = None
@@ -80,6 +86,8 @@ class ArchiveStepItem(BaseModel):
     qty: int = 0
     unit_price: float | None = None
     discounted_price: float | None = None
+    line_id: str | None = None
+    discount_percent: float | None = None
 
 
 class ArchiveMarchItem(BaseModel):
@@ -89,6 +97,8 @@ class ArchiveMarchItem(BaseModel):
     qty: int = 0
     unit_price: float | None = None
     discounted_price: float | None = None
+    line_id: str | None = None
+    discount_percent: float | None = None
     frost_resistance: str | None = None
     waterproofness: str | None = None
     concrete_aggregate: str | None = None
@@ -102,6 +112,8 @@ class ArchiveBridgePileItem(BaseModel):
     qty: int = 0
     unit_price: float | None = None
     discounted_price: float | None = None
+    line_id: str | None = None
+    discount_percent: float | None = None
     frost_resistance: str | None = None
     waterproofness: str | None = None
     concrete_aggregate: str | None = None
@@ -115,6 +127,8 @@ class ArchiveCompositePileItem(BaseModel):
     qty: int = 0
     unit_price: float | None = None
     discounted_price: float | None = None
+    line_id: str | None = None
+    discount_percent: float | None = None
 
 
 class ArchiveFbsItem(BaseModel):
@@ -124,6 +138,8 @@ class ArchiveFbsItem(BaseModel):
     qty: int = 0
     unit_price: float | None = None
     discounted_price: float | None = None
+    line_id: str | None = None
+    discount_percent: float | None = None
     frost_resistance: str | None = None
     waterproofness: str | None = None
     concrete_aggregate: str | None = None
@@ -140,6 +156,8 @@ class ArchivePlateItem(BaseModel):
     qty: int = 0
     unit_price: float | None = None
     discounted_price: float | None = None
+    line_id: str | None = None
+    discount_percent: float | None = None
     unit_weight: float | None = None
     total_weight: float | None = None
     status: str | None = None
@@ -289,7 +307,11 @@ class CreateAndBindCounterpartyRequest(BaseModel):
 
 
 class UpdateDiscountRequest(BaseModel):
-    discount: float = Field(ge=0, le=100)
+    discount: float = Field(ge=-100, le=100)
+
+
+class UpdateLineDiscountRequest(BaseModel):
+    discount: float = Field(ge=-100, le=100)
 
 
 class UpdateLogisticsCostRequest(BaseModel):

@@ -83,12 +83,34 @@ describe("target-sum discount math", () => {
       discountPercentFromTargetSum({ targetTotalWithVat: 99, baseProductsTotalWithVat: 900, deliveryTotal: 100 }),
     ).toMatchObject({ ok: false });
     expect(
-      discountPercentFromTargetSum({ targetTotalWithVat: 1001, baseProductsTotalWithVat: 900, deliveryTotal: 100 }),
+      discountPercentFromTargetSum({ targetTotalWithVat: 1901, baseProductsTotalWithVat: 900, deliveryTotal: 100 }),
     ).toMatchObject({ ok: false });
   });
 
-  it("requires approval strictly above 16 percent", () => {
+  it("turns a target above the product sum into one negative percent", () => {
+    const result = discountPercentFromTargetSum({
+      targetTotalWithVat: 250_000,
+      baseProductsTotalWithVat: 235_523,
+      deliveryTotal: 0,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+    expect(result.discountPercent).toBeLessThan(0);
+    expect(result.discountPercent).toBeGreaterThanOrEqual(-100);
+    expect(
+      totalWithDiscountPercent({
+        baseProductsTotalWithVat: 235_523,
+        deliveryTotal: 0,
+        discountPercent: result.discountPercent,
+      }),
+    ).toBe(250_000);
+  });
+
+  it("does not ask for approval above 16 percent", () => {
     expect(requiresHighDiscountConfirmation(16)).toBe(false);
-    expect(requiresHighDiscountConfirmation(16.01)).toBe(true);
+    expect(requiresHighDiscountConfirmation(16.01)).toBe(false);
+    expect(requiresHighDiscountConfirmation(23)).toBe(false);
   });
 });

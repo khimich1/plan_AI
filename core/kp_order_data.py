@@ -1,8 +1,156 @@
 from __future__ import annotations
 
-from typing import Any
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Any, Mapping, Sequence
 
 from core.domain.enums import KpStatus
+
+_KOPECK = Decimal("0.01")
+_HUNDRED = Decimal(100)
+
+
+def line_discount_percent(line: Mapping[str, Any], header_percent: float) -> float:
+    """Процент строки. Пустая колонка — процент шапки, без обрезки знака."""
+    raw = line.get("discount_percent")
+    if raw is None or raw == "":
+        return float(header_percent or 0.0)
+    return float(raw)
+
+
+def discount_percent_in_range(value: float) -> bool:
+    """Граница записи включительно −100…100. Вне диапазона строку не сохраняют."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return False
+    if number != number:
+        return False
+    return -100.0 <= number <= 100.0
+
+
+_LINE_DISCOUNT_TABLES = (
+    "kp_plates",
+    "kp_piles",
+    "kp_steps",
+    "kp_marches",
+    "kp_bridge_piles",
+    "kp_composite_piles",
+    "kp_fbs",
+)
+
+
+def resolved_line_discounts_by_kp(
+    db_path: str,
+    headers: Mapping[int, float],
+) -> dict[int, list[float]]:
+    """Разрешённые проценты строк для списка КП. Пустая колонка равна шапке."""
+    import os
+
+    from core.kp_db_common import _connect
+
+    found: dict[int, list[float]] = {int(kp_id): [] for kp_id in headers}
+    if not found or not os.path.exists(db_path):
+        return found
+    ids = list(found)
+    placeholders = ",".join("?" * len(ids))
+    with _connect(db_path) as conn:
+        for table in _LINE_DISCOUNT_TABLES:
+            rows = conn.execute(
+                f"SELECT kp_id, discount_percent FROM {table} "
+                f"WHERE kp_id IN ({placeholders}) ORDER BY rowid",
+                ids,
+            ).fetchall()
+            for kp_id, raw in rows:
+                key = int(kp_id)
+                found[key].append(
+                    line_discount_percent({"discount_percent": raw}, headers.get(key, 0.0))
+                )
+    return found
+
+
+def stored_line_discount(
+    item: Mapping[str, Any],
+    header_percent: float,
+) -> tuple[float | None, float]:
+    """Значение колонки и процент, которым считается цена строки.
+
+    Нет ключа, None или пустая строка — в колонку NULL, цена от шапки.
+    Явное число пишется в колонку. Вне −100…100 сохранение не делается.
+    """
+    if "discount_percent" not in item:
+        return None, float(header_percent or 0.0)
+    raw = item.get("discount_percent")
+    if raw is None or raw == "":
+        return None, float(header_percent or 0.0)
+    try:
+        number = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Скидка должна быть в диапазоне от -100 до 100.") from exc
+    if not discount_percent_in_range(number):
+        raise ValueError("Скидка должна быть в диапазоне от -100 до 100.")
+    return number, number
+
+
+def _exposed_line_discount(row: Mapping[str, Any]) -> Any:
+    """Сырое значение колонки. Пустое остаётся пустым, не копией шапки."""
+    if "discount_percent" not in row:
+        return None
+    raw = row.get("discount_percent")
+    if raw == "":
+        return None
+    return raw
+
+
+def uses_legacy_invoice_discount(percents: Sequence[float]) -> bool:
+    """Старая ветвь файла: все разрешённые проценты равны и ни один не меньше нуля."""
+    if not percents:
+        return True
+    numbers = [float(value) for value in percents]
+    first = numbers[0]
+    return first >= 0 and all(value == first for value in numbers)
+
+
+def line_invoice_discount_amount(
+    list_price: float | Decimal,
+    qty: int,
+    percent: float,
+    delivery_share: float | Decimal | None = None,
+) -> Decimal:
+    """Сумма скидки строки для новой ветви файла.
+
+    Без доли доставки: прайс × количество × процент / 100, до копеек, знак сохраняется.
+    С долей: округлённый прайс × количество − (товар после своего процента + доля).
+    """
+    price = Decimal(str(list_price))
+    count = Decimal(int(qty))
+    rate = Decimal(str(percent))
+    share_raw = None if delivery_share is None else Decimal(str(delivery_share))
+    if share_raw is None or share_raw == 0:
+        return (price * count * rate / _HUNDRED).quantize(_KOPECK, rounding=ROUND_HALF_UP)
+    rounded_base = price.quantize(_KOPECK, rounding=ROUND_HALF_UP) * count
+    factor = Decimal(1) - rate / _HUNDRED
+    goods = (price * factor * count).quantize(_KOPECK, rounding=ROUND_HALF_UP)
+    share = share_raw.quantize(_KOPECK, rounding=ROUND_HALF_UP)
+    return rounded_base - (goods + share)
+
+
+def line_invoice_payable(
+    list_price: float | Decimal,
+    qty: int,
+    percent: float,
+    delivery_share: float | Decimal | None = None,
+) -> Decimal:
+    """СуммаСНДС строки новой ветви: прайс × количество − сумма скидки, до копеек.
+
+    С ненулевой долей это товар после своего процента плюс доля.
+    """
+    amount = line_invoice_discount_amount(list_price, qty, percent, delivery_share)
+    price = Decimal(str(list_price))
+    count = Decimal(int(qty))
+    share_raw = None if delivery_share is None else Decimal(str(delivery_share))
+    if share_raw is None or share_raw == 0:
+        return (price * count - amount).quantize(_KOPECK, rounding=ROUND_HALF_UP)
+    return price.quantize(_KOPECK, rounding=ROUND_HALF_UP) * count - amount
 
 
 def _concrete_spec_fields(row: dict[str, Any]) -> dict[str, Any]:
@@ -15,10 +163,11 @@ def _concrete_spec_fields(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _restore_unit_price(plate: dict[str, Any], discount: float) -> float:
+    applied = line_discount_percent(plate, discount)
     unit_price = plate.get("unit_price")
     if unit_price is not None and isinstance(unit_price, (int, float)) and unit_price > 0:
         return float(unit_price)
-    factor = 1.0 - (discount / 100.0)
+    factor = 1.0 - (applied / 100.0)
     if factor <= 0:
         factor = 1.0
     discounted_price = plate.get("discounted_price") or 0
@@ -41,6 +190,7 @@ def order_data_from_kp_piles(kp_info: dict[str, Any]) -> list[dict[str, Any]]:
                 "concrete_grade": str(pile.get("concrete_grade") or "B25").strip(),
                 "qty": int(pile.get("qty") or 0),
                 "unit_price": unit_price,
+                "discount_percent": _exposed_line_discount(pile),
                 **_concrete_spec_fields(pile),
             }
         )
@@ -63,6 +213,7 @@ def order_data_from_kp_marches(kp_info: dict[str, Any]) -> list[dict[str, Any]]:
                 "concrete_grade": str(march.get("concrete_grade") or "B25").strip(),
                 "qty": int(march.get("qty") or 0),
                 "unit_price": unit_price,
+                "discount_percent": _exposed_line_discount(march),
                 **_concrete_spec_fields(march),
             }
         )
@@ -85,6 +236,7 @@ def order_data_from_kp_bridge_piles(kp_info: dict[str, Any]) -> list[dict[str, A
                 "concrete_grade": str(item.get("concrete_grade") or "B25").strip(),
                 "qty": int(item.get("qty") or 0),
                 "unit_price": unit_price,
+                "discount_percent": _exposed_line_discount(item),
                 **_concrete_spec_fields(item),
             }
         )
@@ -108,6 +260,7 @@ def order_data_from_kp_composite_piles(kp_info: dict[str, Any]) -> list[dict[str
                 "concrete_grade": str(item.get("concrete_grade") or "B25").strip(),
                 "qty": int(item.get("qty") or 0),
                 "unit_price": unit_price,
+                "discount_percent": _exposed_line_discount(item),
             }
         )
     return result
@@ -129,6 +282,7 @@ def order_data_from_kp_fbs(kp_info: dict[str, Any]) -> list[dict[str, Any]]:
                 "concrete_grade": str(item.get("concrete_grade") or "B25").strip(),
                 "qty": int(item.get("qty") or 0),
                 "unit_price": unit_price,
+                "discount_percent": _exposed_line_discount(item),
                 **_concrete_spec_fields(item),
             }
         )
@@ -150,6 +304,7 @@ def order_data_from_kp_steps(kp_info: dict[str, Any]) -> list[dict[str, Any]]:
                 "mark": mark,
                 "qty": int(step.get("qty") or 0),
                 "unit_price": unit_price,
+                "discount_percent": _exposed_line_discount(step),
             }
         )
     return result
@@ -178,6 +333,7 @@ def order_data_from_kp_plates(kp_info: dict[str, Any]) -> list[dict[str, Any]]:
                 "qty": qty,
                 "load_class": plate.get("load_class") or 800,
                 "unit_price": unit_price,
+                "discount_percent": _exposed_line_discount(plate),
                 "weight": weight or 0,
                 **_concrete_spec_fields(plate),
             }

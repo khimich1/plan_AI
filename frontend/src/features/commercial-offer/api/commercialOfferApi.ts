@@ -307,7 +307,7 @@ export const commercialOfferApi = {
   patchDraftLine: (
     draftId: string,
     lineId: string,
-    payload: { qty?: number; source_text?: string; unit_price?: number | null },
+    payload: { qty?: number; source_text?: string; unit_price?: number | null; discount_percent?: number },
   ) =>
     httpClient.patch<CommercialDraftDetails>(
       `/api/v1/commercial/drafts/${draftId}/lines/${lineId}`,

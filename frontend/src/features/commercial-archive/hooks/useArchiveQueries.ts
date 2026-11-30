@@ -141,6 +141,18 @@ export const useUpdateDiscountMutation = () => {
   });
 };
 
+export const useUpdateLineDiscountMutation = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ kpId, lineId, discount }: { kpId: number; lineId: string; discount: number }) =>
+      archiveApi.updateLineDiscount(kpId, lineId, discount),
+    onSuccess: (offer) => {
+      queryClient.setQueryData(archiveKeys.detail(offer.kp_id), offer);
+      queryClient.invalidateQueries({ queryKey: archiveKeys.all });
+    },
+  });
+};
+
 export const useBindCounterpartyMutation = () => {
   const queryClient = useQueryClient();
   return useMutation({

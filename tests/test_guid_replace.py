@@ -182,6 +182,45 @@ def test_discount_is_applied_once_from_list_price(tmp_path: Path) -> None:
     assert new["discounted_price"] == pytest.approx(900.0)
 
 
+def test_replace_keeps_line_percent_including_markup(tmp_path: Path) -> None:
+    pb = _pb(tmp_path)
+    _seed_plate_price(pb, 51, 12, 1000.0)
+    target = ReplaceTarget("Плиты ПБ 51-12-12,5п", "guid")
+    marked = build_replacement(
+        _plate(discount_percent=-5, unit_price=1.0, discounted_price=1.0),
+        target,
+        10,
+        "plate",
+        actor="manager",
+        pb_db_path=pb,
+    )
+    assert marked["discount_percent"] == -5
+    assert marked["unit_price"] == pytest.approx(1000.0)
+    assert marked["discounted_price"] == pytest.approx(1050.0)
+
+    inherited = build_replacement(
+        _plate(unit_price=1.0, discounted_price=1.0),
+        target,
+        10,
+        "plate",
+        actor="manager",
+        pb_db_path=pb,
+    )
+    assert inherited.get("discount_percent") in (None, "")
+    assert inherited["discounted_price"] == pytest.approx(900.0)
+
+    from core.commercial_pricing import calculate_total_cost
+
+    totals = calculate_total_cost(
+        [marked],
+        10,
+        logistics_cost=0,
+        db_path=pb,
+        require_all_priced=False,
+    )
+    assert totals["total_with_vat"] == pytest.approx(3150.0)
+
+
 def test_pile_without_price_in_concrete_grade_is_refused(tmp_path: Path) -> None:
     pb = _pb(tmp_path)
     _seed_pile_price(pb, "С14-40T4", "B25", 5000.0)

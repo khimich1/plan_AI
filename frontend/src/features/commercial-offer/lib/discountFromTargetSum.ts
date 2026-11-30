@@ -1,3 +1,5 @@
+import { resolvedLineDiscount } from "@/features/commercial-offer/lib/lineDiscountDisplay";
+
 export const APPROVAL_THRESHOLD_PERCENT = 16;
 export const HIGH_DISCOUNT_CONFIRMATION_KEYWORD = "ПОДТВЕРЖДАЮ";
 export const HIGH_DISCOUNT_WARNING =
@@ -37,6 +39,21 @@ export const baseProductsTotal = (items: Array<Record<string, unknown>>): number
       return unitPrice === null || quantity === null ? total : total + unitPrice * quantity;
     }, 0),
   );
+
+/** Unquantized Σ unit×(1−line%/100)×qty. Rounding a line first leaks a kopeck into delivery. */
+export const goodsTotalAfterLineDiscounts = (
+  items: Array<Record<string, unknown>>,
+  headerPercent: unknown,
+): number =>
+  items.reduce((total, item) => {
+    const unitPrice = asFiniteNumber(item.unit_price);
+    const quantity = asFiniteNumber(item.qty);
+    if (unitPrice === null || quantity === null) {
+      return total;
+    }
+    const linePercent = resolvedLineDiscount(item.discount_percent, headerPercent);
+    return total + unitPrice * (1 - linePercent / 100) * quantity;
+  }, 0);
 
 /** Same aggregation as server: Σ(unit_price × qty × factor), then + delivery, money-round. */
 export const totalWithDiscountPercent = ({
@@ -80,15 +97,15 @@ export const discountPercentFromTargetSum = ({
     };
   }
 
-  const maximumTotal = roundMoney(baseProductsTotalWithVat + deliveryTotal);
-  if (target > maximumTotal) {
+  const markupCeiling = roundMoney(baseProductsTotalWithVat * 2 + deliveryTotal);
+  if (target > markupCeiling) {
     return {
       ok: false,
-      error: `Целевая сумма не может превышать ${maximumTotal} ₽ без наценки.`,
+      error: `Целевая сумма не может превышать ${markupCeiling} ₽.`,
     };
   }
 
-  if (target === maximumTotal) {
+  if (target === roundMoney(baseProductsTotalWithVat + deliveryTotal)) {
     return { ok: true, discountPercent: 0 };
   }
   if (target === roundMoney(deliveryTotal)) {
@@ -99,7 +116,7 @@ export const discountPercentFromTargetSum = ({
   let discountPercent = 100 * (1 - (target - deliveryTotal) / baseProductsTotalWithVat);
 
   // Binary search refine: guarantee roundMoney(projected) === target despite float noise.
-  let lo = 0;
+  let lo = -100;
   let hi = 100;
   for (let i = 0; i < 80; i += 1) {
     const mid = (lo + hi) / 2;
@@ -156,7 +173,7 @@ export const targetSumFromDiscountPercent = ({
 }): number | null => {
   if (
     ![discountPercent, baseProductsTotalWithVat, deliveryTotal].every(Number.isFinite) ||
-    discountPercent < 0 ||
+    discountPercent < -100 ||
     discountPercent > 100 ||
     baseProductsTotalWithVat < 0 ||
     deliveryTotal < 0
@@ -170,8 +187,7 @@ export const targetSumFromDiscountPercent = ({
   });
 };
 
-export const requiresHighDiscountConfirmation = (discountPercent: number): boolean =>
-  Number.isFinite(discountPercent) && discountPercent > APPROVAL_THRESHOLD_PERCENT;
+export const requiresHighDiscountConfirmation = (_discountPercent: number): boolean => false;
 
 const asFiniteNumber = (value: unknown): number | null => {
   if (typeof value === "number" && Number.isFinite(value)) {

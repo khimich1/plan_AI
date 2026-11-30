@@ -208,6 +208,7 @@ from core.commercial_offer_layout import (  # noqa: E402
     line_product_type,
     product_type_label,
 )
+from core.kp_order_data import line_discount_percent  # noqa: E402
 from core.commercial_pricing import (  # noqa: E402
     calculate_total_cost as _calculate_total_cost,
     format_phone,
@@ -609,7 +610,8 @@ def generate_commercial_offer_pdf(
     for idx, item in enumerate(order_data, start=1):
         qty = item.get('qty', 0)
         unit_price = _resolve_line_unit_price(item, order_mode=order_mode)
-        discounted_price = unit_price * (1 - discount_percent / 100)
+        line_percent = line_discount_percent(item, discount_percent)
+        discounted_price = unit_price * (1 - line_percent / 100)
         item_sum = discounted_price * qty
         price_str = _format_money_ru(discounted_price)
         sum_str = _format_money_ru(item_sum)

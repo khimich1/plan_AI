@@ -8,6 +8,7 @@ from typing import Any, Dict, List, NamedTuple, Optional
 
 from core.domain.enums import KpStatus, PlateStatus
 from core.kp_db_common import DEFAULT_DB, _connect
+from core.kp_order_data import stored_line_discount
 from core.pile_trip_pricing import (
     coerce_pile_trip_overrides,
     dumps_long_pile_delivery,
@@ -37,6 +38,14 @@ _PRODUCT_KIND_TO_TYPE = {
 
 def _clamp_delivery_sum_rub(raw: Any) -> float:
     return round(max(0.0, float(raw or 0.0)), 2)
+
+
+def _assign_line_discount(cur: Any, table: str, row_id: int, stored: float | None) -> None:
+    """Пишет процент строки. NULL оставляет наследование шапки."""
+    cur.execute(
+        f"UPDATE {table} SET discount_percent = ? WHERE id = ?",
+        (stored, int(row_id)),
+    )
 
 
 _LINE_TABLE_BY_TYPE = {
@@ -226,7 +235,8 @@ class KpPersistenceService:
             for item in order_data:
                 qty = item.get("qty", 0)
                 unit_price = item.get("unit_price", 0.0)
-                discounted_price = unit_price * (1 - discount_percent / 100)
+                _, applied = stored_line_discount(item, discount_percent)
+                discounted_price = unit_price * (1 - applied / 100)
                 subtotal += discounted_price * qty
             vat_amount = round(subtotal * VAT_RATE, 2)
             total_amount = round(subtotal + vat_amount, 2)
@@ -560,7 +570,8 @@ class KpPersistenceService:
                 for item in order_data:
                     qty = item.get("qty", 0)
                     unit_price = item.get("unit_price", 0.0)
-                    discounted_price = unit_price * (1 - resolved_discount / 100)
+                    _, applied = stored_line_discount(item, resolved_discount)
+                    discounted_price = unit_price * (1 - applied / 100)
                     subtotal += discounted_price * qty
                 vat_amount = round(subtotal * VAT_RATE, 2)
                 total_amount = round(subtotal + vat_amount, 2)
@@ -866,8 +877,10 @@ class KpPersistenceService:
     ) -> None:
         qty = int(item.get("qty", 0) or 0)
         unit_price = float(item.get("unit_price", 0.0) or 0.0)
-        discounted_price = unit_price * (1 - discount_percent / 100)
+        stored_discount, applied_discount = stored_line_discount(item, discount_percent)
+        discounted_price = unit_price * (1 - applied_discount / 100)
         line_id = _line_id_value(item)
+        table = _LINE_TABLE_BY_TYPE[line_type]
 
         if line_type == "piles":
             mark = str(item.get("mark") or item.get("name") or "").strip()
@@ -893,6 +906,7 @@ class KpPersistenceService:
                     row_id,
                 ),
             )
+            _assign_line_discount(cur, table, row_id, stored_discount)
             return
 
         if line_type == "bridge_piles":
@@ -919,6 +933,7 @@ class KpPersistenceService:
                     row_id,
                 ),
             )
+            _assign_line_discount(cur, table, row_id, stored_discount)
             return
 
         if line_type == "composite_piles":
@@ -942,6 +957,7 @@ class KpPersistenceService:
                     row_id,
                 ),
             )
+            _assign_line_discount(cur, table, row_id, stored_discount)
             return
 
         if line_type == "fbs":
@@ -968,6 +984,7 @@ class KpPersistenceService:
                     row_id,
                 ),
             )
+            _assign_line_discount(cur, table, row_id, stored_discount)
             return
 
         if line_type == "marches":
@@ -994,6 +1011,7 @@ class KpPersistenceService:
                     row_id,
                 ),
             )
+            _assign_line_discount(cur, table, row_id, stored_discount)
             return
 
         if line_type == "steps":
@@ -1015,6 +1033,7 @@ class KpPersistenceService:
                     row_id,
                 ),
             )
+            _assign_line_discount(cur, table, row_id, stored_discount)
             return
 
         # plates — update commercial fields only; keep status / plan_id / id
@@ -1076,6 +1095,7 @@ class KpPersistenceService:
                 row_id,
             ),
         )
+        _assign_line_discount(cur, table, row_id, stored_discount)
 
     @staticmethod
     def _insert_line(
@@ -1089,8 +1109,10 @@ class KpPersistenceService:
     ) -> None:
         qty = int(item.get("qty", 0) or 0)
         unit_price = float(item.get("unit_price", 0.0) or 0.0)
-        discounted_price = unit_price * (1 - discount_percent / 100)
+        stored_discount, applied_discount = stored_line_discount(item, discount_percent)
+        discounted_price = unit_price * (1 - applied_discount / 100)
         line_id = _line_id_value(item)
+        table = _LINE_TABLE_BY_TYPE[line_type]
 
         if line_type == "piles":
             mark = str(item.get("mark") or item.get("name") or "").strip()
@@ -1116,6 +1138,7 @@ class KpPersistenceService:
                     *_concrete_spec_values(item),
                 ),
             )
+            _assign_line_discount(cur, table, int(cur.lastrowid), stored_discount)
             return
 
         if line_type == "bridge_piles":
@@ -1142,6 +1165,7 @@ class KpPersistenceService:
                     *_concrete_spec_values(item),
                 ),
             )
+            _assign_line_discount(cur, table, int(cur.lastrowid), stored_discount)
             return
 
         if line_type == "composite_piles":
@@ -1165,6 +1189,7 @@ class KpPersistenceService:
                     line_id,
                 ),
             )
+            _assign_line_discount(cur, table, int(cur.lastrowid), stored_discount)
             return
 
         if line_type == "fbs":
@@ -1191,6 +1216,7 @@ class KpPersistenceService:
                     *_concrete_spec_values(item),
                 ),
             )
+            _assign_line_discount(cur, table, int(cur.lastrowid), stored_discount)
             return
 
         if line_type == "marches":
@@ -1217,6 +1243,7 @@ class KpPersistenceService:
                     *_concrete_spec_values(item),
                 ),
             )
+            _assign_line_discount(cur, table, int(cur.lastrowid), stored_discount)
             return
 
         if line_type == "steps":
@@ -1238,6 +1265,7 @@ class KpPersistenceService:
                     line_id,
                 ),
             )
+            _assign_line_discount(cur, table, int(cur.lastrowid), stored_discount)
             return
 
         # plates (default)
@@ -1287,3 +1315,4 @@ class KpPersistenceService:
                 *_concrete_spec_values(item),
             ),
         )
+        _assign_line_discount(cur, table, int(cur.lastrowid), stored_discount)

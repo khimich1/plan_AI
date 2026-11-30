@@ -47,7 +47,8 @@ from app.schemas.archive import (
     PromiseTracksPerDayRequest,
     PromiseTracksPerDayResponse,
     PromiseWeekOccupantsResponse,
-    UpdateDiscountRequest,
+        UpdateDiscountRequest,
+        UpdateLineDiscountRequest,
     UpdateLogisticsCostRequest,
 )
 from app.schemas.commercial import CommercialDraftDetailsResponse
@@ -641,6 +642,30 @@ def update_archive_discount(
 ) -> ArchiveOfferDetails:
     try:
         return service.update_discount(kp_id, payload.discount, user=user)
+    except ArchiveNotFoundError as exc:
+        raise_not_found_client_error(
+            exc,
+            where="archive.get_archive_offer",
+            detail=MSG_ARCHIVE_NOT_FOUND,
+        )
+    except ArchiveValidationError as exc:
+        raise_bad_request_client_error(
+            exc,
+            where="archive.download_archive_document",
+            detail=MSG_VALIDATION,
+        )
+
+
+@router.patch("/{kp_id}/lines/{line_id}/discount", response_model=ArchiveOfferDetails)
+def update_archive_line_discount(
+    kp_id: int,
+    line_id: str,
+    payload: UpdateLineDiscountRequest,
+    user: dict = Depends(require_roles("admin", "manager")),
+    service: ArchiveService = Depends(get_archive_service),
+) -> ArchiveOfferDetails:
+    try:
+        return service.update_line_discount(kp_id, line_id, payload.discount, user=user)
     except ArchiveNotFoundError as exc:
         raise_not_found_client_error(
             exc,

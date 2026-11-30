@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OfferDetailsDrawer } from "@/features/commercial-archive/components/OfferDetailsDrawer";
 import type { ArchiveOfferDetails, KpReadinessSummary } from "@/features/commercial-archive/types/archive";
 
-const { mockLogisticsMutateAsync } = vi.hoisted(() => ({
+const { mockLogisticsMutateAsync, mockUpdateDiscount, mockUpdateLineDiscount } = vi.hoisted(() => ({
   mockLogisticsMutateAsync: vi.fn(),
+  mockUpdateDiscount: vi.fn().mockResolvedValue(undefined),
+  mockUpdateLineDiscount: vi.fn().mockResolvedValue(undefined),
 }));
 
 const mockUseArchiveOfferQuery = vi.fn();
@@ -72,7 +74,18 @@ vi.mock("@/features/commercial-offer/store/wizardDraftStore", () => ({
 vi.mock("@/features/commercial-archive/hooks/useArchiveQueries", () => ({
   useArchiveOfferQuery: (...args: unknown[]) => mockUseArchiveOfferQuery(...args),
   useArchiveDocumentMutation: () => ({ mutate: vi.fn(), isPending: false, isError: false, error: null }),
-  useUpdateDiscountMutation: () => ({ mutateAsync: vi.fn(), isPending: false, isError: false, error: null }),
+  useUpdateDiscountMutation: () => ({
+    mutateAsync: mockUpdateDiscount,
+    isPending: false,
+    isError: false,
+    error: null,
+  }),
+  useUpdateLineDiscountMutation: () => ({
+    mutateAsync: mockUpdateLineDiscount,
+    isPending: false,
+    isError: false,
+    error: null,
+  }),
   useUpdateLogisticsCostMutation: () => ({
     mutateAsync: mockLogisticsMutateAsync,
     isPending: false,
@@ -1642,7 +1655,8 @@ describe("OfferDetailsDrawer order card shelves", () => {
     expect(within(documents).queryByRole("button", { name: "Отправить в 1С" })).not.toBeInTheDocument();
     expect(within(documents).queryByRole("button", { name: "Удалить КП" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Удалить КП" })).toBeInTheDocument();
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Процент скидки")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: /номер/i })).not.toBeInTheDocument();
   });
 
   it("shows a waiting invoice header without a number field", () => {
@@ -1656,7 +1670,8 @@ describe("OfferDetailsDrawer order card shelves", () => {
 
     expect(screen.getByText("Счёт · номер ещё не пришёл из 1С")).toBeInTheDocument();
     expect(screen.getByText("Исправление отправится, когда номер будет известен")).toBeInTheDocument();
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Процент скидки")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: /номер/i })).not.toBeInTheDocument();
     const moveButton = screen.getByRole("button", { name: /В производство/i });
     expect(moveButton).toBeDisabled();
     expect(moveButton).toHaveAttribute("title", "нужен номер счёта");
@@ -1684,7 +1699,8 @@ describe("OfferDetailsDrawer order card shelves", () => {
 
     expect(screen.getByText("Счёт 469")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Отправить исправление" })).toBeInTheDocument();
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Процент скидки")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: /номер/i })).not.toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(uidOrder);
     expect(document.body).not.toHaveTextContent(uidKp);
   });
@@ -1720,7 +1736,8 @@ describe("OfferDetailsDrawer order card shelves", () => {
     });
     render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
 
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Процент скидки")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: /номер/i })).not.toBeInTheDocument();
     expect(screen.getByTestId("invoice-warehouse")).toHaveTextContent("Склад Готовой Продукции");
     fireEvent.click(screen.getByRole("button", { name: "Отправить исправление" }));
     expect(mockExportCorrection).toHaveBeenCalledWith({ kpId: 42 });
@@ -2116,5 +2133,138 @@ describe("OfferDetailsDrawer delivery sum", () => {
     expect(mockLogisticsMutateAsync).not.toHaveBeenCalledWith(
       expect.objectContaining({ deliverySumRub: 0 }),
     );
+  });
+});
+
+function archivePlate(
+  lineId: string,
+  discount: number,
+  unitPrice: number,
+  qty: number,
+): ArchiveOfferDetails["plates"][number] {
+  return {
+    position_number: 1,
+    plate_name: lineId,
+    length_m: 6,
+    width_m: 1.2,
+    load_class: 8,
+    qty,
+    unit_price: unitPrice,
+    discounted_price: unitPrice,
+    unit_weight: 1,
+    total_weight: 1,
+    status: null,
+    line_id: lineId,
+    discount_percent: discount,
+  };
+}
+
+describe("OfferDetailsDrawer line discounts", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  const mixedOffer = () =>
+    makeOffer("в архиве", null, {
+      finance: { subtotal: 233966.4, vat_amount: 0, total_amount: 233966.4, discount_percent: 0 },
+      plates: [
+        archivePlate("p1", 10, 31517, 2),
+        archivePlate("p2", 0, 25851, 3),
+        archivePlate("p3", -5, 23734, 4),
+      ],
+    });
+
+  it("shows разная and an empty field when line percents differ", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: mixedOffer(),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    expect(screen.getByText("разная")).toBeInTheDocument();
+    const input = screen.getByLabelText("Процент скидки");
+    expect(input).toHaveValue("");
+    expect(input).toHaveAttribute("placeholder", "разная");
+  });
+
+  it("applies one percent to the offer immediately, including 23", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: mixedOffer(),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    const input = screen.getByLabelText("Процент скидки");
+    fireEvent.change(input, { target: { value: "23" } });
+    fireEvent.click(input.parentElement!.querySelector("button")!);
+
+    expect(screen.queryByText(/ПОДТВЕРЖДАЮ/)).not.toBeInTheDocument();
+    expect(mockUpdateDiscount).toHaveBeenCalledWith({ kpId: 42, discount: 23 });
+  });
+
+  it("saves one line and leaves the other lines untouched", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: mixedOffer(),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    const line = screen.getByLabelText("Скидка строки p2");
+    fireEvent.change(line, { target: { value: "4" } });
+    fireEvent.blur(line);
+
+    expect(mockUpdateLineDiscount).toHaveBeenCalledTimes(1);
+    expect(mockUpdateLineDiscount).toHaveBeenCalledWith({ kpId: 42, lineId: "p2", discount: 4 });
+    expect(mockUpdateDiscount).not.toHaveBeenCalled();
+  });
+
+  it("shows −5% when every line is a markup of 5", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве", null, {
+        finance: { subtotal: 1000, vat_amount: 220, total_amount: 1220, discount_percent: -5 },
+        plates: [archivePlate("p1", -5, 1000, 1), archivePlate("p2", -5, 2000, 1)],
+      }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    expect(screen.getByText("−5%")).toBeInTheDocument();
+    expect(screen.getByLabelText("Процент скидки")).toHaveValue("-5");
+  });
+
+  it("opens the target field on the finance total when line percents differ", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в работе", null, {
+        finance: { subtotal: 233966.4, vat_amount: 0, total_amount: 233966.4, discount_percent: 0 },
+        delivery_service_total_rub: 0,
+        plates: [
+          archivePlate("p1", 10, 31517, 2),
+          archivePlate("p2", 0, 25851, 3),
+          archivePlate("p3", -5, 23734, 4),
+        ],
+      }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    const target = screen.getByLabelText("Целевая сумма (₽)");
+    expect(target).toHaveValue("233966,4");
+    expect(target).not.toHaveValue("235523");
   });
 });

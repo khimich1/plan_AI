@@ -182,7 +182,11 @@ class ArchiveService:
             product_type=product_type,
             **list_filters,
         )
-        return [self._to_list_item(raw) for raw in raw_items]
+        percents = self._line_discount_percents(raw_items)
+        return [
+            self._to_list_item(raw, line_discount_percents=percents.get(int(raw.get("kp_id") or 0), []))
+            for raw in raw_items
+        ]
 
     def get_details(self, kp_id: int, *, user: dict) -> ArchiveOfferDetails:
         raw = self.repository.get_by_id(kp_id)
@@ -236,18 +240,32 @@ class ArchiveService:
             else:
                 assert_offer_read_access(user, raw)
                 rows = [raw]
+            percents = self._line_discount_percents(rows)
             return ArchiveSearchResponse(
                 mode="number",
-                items=[self._to_list_item(r) for r in rows],
+                items=[
+                    self._to_list_item(
+                        raw,
+                        line_discount_percents=percents.get(int(raw.get("kp_id") or 0), []),
+                    )
+                    for raw in rows
+                ],
                 total=len(rows),
                 truncated=False,
             )
 
         name = (customer or "").strip()
         rows, total = self.repository.search_by_customer_name(name, limit=50, **list_filters)
+        percents = self._line_discount_percents(rows)
         return ArchiveSearchResponse(
             mode="customer",
-            items=[self._to_list_item(raw) for raw in rows],
+            items=[
+                self._to_list_item(
+                    raw,
+                    line_discount_percents=percents.get(int(raw.get("kp_id") or 0), []),
+                )
+                for raw in rows
+            ],
             total=total,
             truncated=total > 50,
         )
@@ -259,12 +277,34 @@ class ArchiveService:
         if not raw:
             raise ArchiveNotFoundError(f"КП №{kp_id} не найдено")
         assert_offer_write_access(user, raw)
-        if not 0 <= discount <= 100:
-            raise ArchiveValidationError("Процент скидки должен быть от 0 до 100")
+        from core.kp_order_data import discount_percent_in_range
+
+        if not discount_percent_in_range(discount):
+            raise ArchiveValidationError("Процент скидки должен быть от -100 до 100")
         if not self.repository.update_discount(kp_id, discount):
             raise ArchiveNotFoundError(
                 f"Не удалось обновить скидку. КП №{kp_id} не найдено или пустое."
             )
+        return self.get_details(kp_id, user=user)
+
+    def update_line_discount(
+        self,
+        kp_id: int,
+        line_id: str,
+        discount: float,
+        *,
+        user: dict,
+    ) -> ArchiveOfferDetails:
+        raw = self.repository.get_by_id(kp_id)
+        if not raw:
+            raise ArchiveNotFoundError(f"КП №{kp_id} не найдено")
+        assert_offer_write_access(user, raw)
+        from core.kp_order_data import discount_percent_in_range
+
+        if not discount_percent_in_range(discount):
+            raise ArchiveValidationError("Процент скидки должен быть от -100 до 100")
+        if not self.repository.update_line_discount(kp_id, line_id, discount):
+            raise ArchiveNotFoundError(f"Позиция {line_id} в КП №{kp_id} не найдена")
         return self.get_details(kp_id, user=user)
 
     def update_logistics_cost(
@@ -1265,7 +1305,28 @@ class ArchiveService:
             return None
         return parsed if parsed >= 1 else None
 
-    def _to_list_item(self, raw: dict) -> ArchiveOfferListItem:
+    def _line_discount_percents(self, raw_items: list[dict]) -> dict[int, list[float]]:
+        from core.kp_order_data import resolved_line_discounts_by_kp
+
+        headers = {
+            int(raw.get("kp_id") or 0): float(raw.get("discount_percent") or 0.0)
+            for raw in raw_items
+            if int(raw.get("kp_id") or 0)
+        }
+        if not headers:
+            return {}
+        try:
+            return resolved_line_discounts_by_kp(self.repository.db_path, headers)
+        except Exception:
+            logger.exception("Не удалось прочитать проценты строк для списка КП")
+            return {}
+
+    def _to_list_item(
+        self,
+        raw: dict,
+        *,
+        line_discount_percents: list[float] | None = None,
+    ) -> ArchiveOfferListItem:
         kp_id = int(raw.get("kp_id") or 0)
         status = raw.get("status") or None
         completion = None
@@ -1297,6 +1358,7 @@ class ArchiveService:
             customer_name=raw.get("customer_name"),
             manager_name=raw.get("manager_name"),
             discount_percent=float(raw.get("discount_percent") or 0),
+            line_discount_percents=list(line_discount_percents or []),
             subtotal=float(raw.get("subtotal") or 0),
             vat_amount=float(raw.get("vat_amount") or 0),
             total_amount=float(raw.get("total_amount") or 0),
@@ -1340,6 +1402,16 @@ class ArchiveService:
             self._composite_pile_item(b) for b in (raw.get("composite_piles") or [])
         ]
         fbs = [self._fbs_item(b) for b in (raw.get("fbs") or [])]
+        header_percent = float(raw.get("discount_percent") or 0.0)
+        self._stamp_line_discounts(plates, raw.get("plates") or [], header_percent)
+        self._stamp_line_discounts(piles, raw.get("piles") or [], header_percent)
+        self._stamp_line_discounts(steps, raw.get("steps") or [], header_percent)
+        self._stamp_line_discounts(marches, raw.get("marches") or [], header_percent)
+        self._stamp_line_discounts(bridge_piles, raw.get("bridge_piles") or [], header_percent)
+        self._stamp_line_discounts(
+            composite_piles, raw.get("composite_piles") or [], header_percent
+        )
+        self._stamp_line_discounts(fbs, raw.get("fbs") or [], header_percent)
         product_type = str(raw.get("product_type") or "plates")
         kp_id = int(raw.get("kp_id") or 0)
         completion = None
@@ -1499,6 +1571,15 @@ class ArchiveService:
             )
             for row in rows
         ]
+
+    @staticmethod
+    def _stamp_line_discounts(items: list, rows: list, header: float) -> None:
+        from core.kp_order_data import line_discount_percent
+
+        for item, row in zip(items, rows):
+            text = str(row.get("line_id") or "").strip()
+            item.line_id = text or None
+            item.discount_percent = line_discount_percent(row, header)
 
     @staticmethod
     def _march_item(raw: dict) -> ArchiveMarchItem:

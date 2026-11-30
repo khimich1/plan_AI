@@ -18,6 +18,7 @@ from core.fbs_price_db import get_fbs_price
 from core.march_price_db import get_march_price, normalize_march_mark
 from core.pile_price_db import get_pile_price
 from core.price_db import length_m_to_price_length_dm
+from core.kp_order_data import line_discount_percent
 from core.step_price_db import get_step_price, normalize_step_mark
 
 _log = logging.getLogger(__name__)
@@ -558,8 +559,9 @@ def calculate_total_cost(
     """
     Рассчитывает общую стоимость заказа.
 
-    unit_price в позициях считается уже с НДС. Скидка применяется к сумме плит.
-    Итого к оплате: сумма плит после скидки + услуга по доставке грузов.
+    unit_price в позициях считается уже с НДС. Скидка берётся из процента строки,
+    пустая колонка — процент шапки, без обрезки до 0…100. Доставка в множитель не входит.
+    Итого к оплате: сумма изделий после скидки + услуга по доставке грузов.
     Без флага суммы это стоимость рейса × число машин. С флагом котлы в
     деньгах равны 0, а доставка — округлённая delivery_sum_rub.
 
@@ -574,9 +576,7 @@ def calculate_total_cost(
     total_qty = 0
     plates_total_with_vat = 0.0
     product_line_sums: list[Decimal] = []
-    dp = float(discount_percent or 0.0)
-    dp = min(max(dp, 0.0), 100.0)
-    discount_factor = 1.0 - dp / 100.0
+    header_percent = float(discount_percent or 0.0)
 
     for item in order_data:
         qty = item.get("qty", 0)
@@ -616,6 +616,8 @@ def calculate_total_cost(
                 length_m, width_m, load_class, db_path=db_path
             )
 
+        line_percent = line_discount_percent(item, header_percent)
+        discount_factor = 1.0 - line_percent / 100.0
         discounted_price = float(unit_price) * discount_factor
         item_cost = discounted_price * qty
 

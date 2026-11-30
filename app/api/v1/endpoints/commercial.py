@@ -588,6 +588,9 @@ def patch_draft_line(
     if "unit_price" in payload.model_fields_set:
         unit_price_kwargs["unit_price"] = payload.unit_price
         unit_price_kwargs["unit_price_set"] = True
+    if "discount_percent" in payload.model_fields_set:
+        unit_price_kwargs["discount_percent"] = payload.discount_percent
+        unit_price_kwargs["discount_percent_set"] = True
     return _details(_sync_draft(
         "patch_draft_line",
         lambda: workflow.patch_order_line(

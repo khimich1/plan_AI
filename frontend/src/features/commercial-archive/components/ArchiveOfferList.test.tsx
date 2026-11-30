@@ -156,3 +156,62 @@ describe("ArchiveOfferList composite piles badge", () => {
     expect(screen.getByText("Составные сваи")).toBeInTheDocument();
   });
 });
+
+describe("ArchiveOfferList line discount label", () => {
+  it("shows 5% when every line percent is 5", () => {
+    render(
+      <ArchiveOfferList
+        section="archived"
+        items={[{ ...baseItem, line_discount_percents: [5, 5, 5, 5, 5] }]}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("5%")).toBeInTheDocument();
+  });
+
+  it("shows разная when line percents differ", () => {
+    render(
+      <ArchiveOfferList
+        section="on_approval"
+        items={[{ ...baseItem, line_discount_percents: [10, 0] }]}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("разная")).toBeInTheDocument();
+  });
+
+  it("shows −5% when every line is a markup", () => {
+    render(
+      <ArchiveOfferList
+        section="archived"
+        items={[{ ...baseItem, discount_percent: -5, line_discount_percents: [-5, -5] }]}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("−5%")).toBeInTheDocument();
+  });
+
+  it("keeps the production row on the execution term", () => {
+    render(
+      <ArchiveOfferList
+        section="in_production"
+        items={[{ ...baseItem, execution_terms: "10 дней", line_discount_percents: [10, 0] }]}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("⏰ 10 дней")).toBeInTheDocument();
+    expect(screen.queryByText("разная")).not.toBeInTheDocument();
+  });
+
+  it("keeps a completed row on the creation date", () => {
+    render(
+      <ArchiveOfferList
+        section="completed"
+        items={[{ ...baseItem, creation_date: "01.03.2026", line_discount_percents: [-5, -5] }]}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("📅 01.03.2026")).toBeInTheDocument();
+    expect(screen.queryByText("−5%")).not.toBeInTheDocument();
+  });
+});

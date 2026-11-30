@@ -338,7 +338,7 @@ class CommercialCreateFromFormResponse(CommercialDraftDetailsResponse):
 class CommercialDraftMetaUpdateRequest(BaseModel):
     manager_id: int | None = None
     client_name: str | None = None
-    discount_percent: float | None = None
+    discount_percent: float | None = Field(default=None, ge=-100, le=100)
     conditions_mode: CommercialConditionsMode | None = None
     delivery_conditions: str | None = None
     payment_conditions: str | None = None
@@ -358,6 +358,7 @@ class CommercialDraftLinePatchRequest(BaseModel):
     qty: int | None = None
     source_text: str | None = None
     unit_price: float | None = None
+    discount_percent: float | None = Field(default=None, ge=-100, le=100)
 
 
 class CommercialRestoreLinesRequest(BaseModel):

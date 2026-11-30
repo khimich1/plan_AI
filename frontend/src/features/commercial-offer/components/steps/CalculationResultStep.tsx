@@ -16,21 +16,24 @@ import {
   baseProductsTotal,
   discountPercentFromTargetSum,
   formatDiscountPercentInput,
-  requiresHighDiscountConfirmation,
+  goodsTotalAfterLineDiscounts,
   targetSumFromDiscountPercent,
 } from "@/features/commercial-offer/lib/discountFromTargetSum";
-import { HighDiscountConfirmDialog } from "@/features/commercial-offer/components/HighDiscountConfirmDialog";
 import { Alert } from "@/shared/ui/Alert";
 import { Button } from "@/shared/ui/Button";
 import { Card } from "@/shared/ui/Card";
 import { FieldWrapper, Input } from "@/shared/ui/Field";
 import {
   formatOfferNumber,
-  formatOfferSum,
   formatTotalsMoney,
   toNumber,
 } from "@/features/commercial-offer/lib/formatOfferNumbers";
-import { discountedUnitPrice } from "@/features/commercial-offer/lib/lineDiscountDisplay";
+import {
+  discountPercentInRange,
+  discountedUnitPrice,
+  lineDiscountedSum,
+  resolvedLineDiscount,
+} from "@/features/commercial-offer/lib/lineDiscountDisplay";
 import { LineRowActions } from "@/features/commercial-offer/components/LineRowActions";
 import { LineUndoToast } from "@/features/commercial-offer/components/LineUndoToast";
 import { formatLineSourceText } from "@/features/commercial-offer/lib/formatLineSourceText";
@@ -91,6 +94,60 @@ const formatProductTypeLabel = (productType: unknown): string => {
     return PRODUCT_TYPE_CONFIG[productType as ProductType].labels.nounPlural;
   }
   return productType;
+};
+
+const DISCOUNT_RANGE_ERROR = "Скидка должна быть числом от -100 до 100.";
+
+const LineDiscountField = ({
+  lineId,
+  percent,
+  onCommit,
+}: {
+  lineId: string | null;
+  percent: number;
+  onCommit: (next: number) => void;
+}) => {
+  const [draft, setDraft] = useState(formatDiscountPercentInput(percent));
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDraft(formatDiscountPercentInput(percent));
+    setError(null);
+  }, [percent]);
+
+  const commit = () => {
+    const parsed = toNumber(draft);
+    if (parsed === null || !discountPercentInRange(parsed)) {
+      setError(DISCOUNT_RANGE_ERROR);
+      return;
+    }
+    setError(null);
+    if (Math.abs(parsed - percent) < 0.0000001) {
+      return;
+    }
+    onCommit(parsed);
+  };
+
+  return (
+    <label style={{ display: "grid", gap: 4 }}>
+      <input
+        aria-label={lineId ? `Скидка строки ${lineId}` : "Скидка строки"}
+        value={draft}
+        inputMode="decimal"
+        disabled={lineId === null}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            commit();
+          }
+        }}
+        style={{ width: 88, border: "1px solid #d0d5dd", borderRadius: 8, padding: "0.25rem 0.4rem" }}
+      />
+      {error ? <span style={{ color: "#b42318", fontSize: "0.75rem" }}>{error}</span> : null}
+    </label>
+  );
 };
 
 const thStyle = { textAlign: "left" as const, padding: "0.75rem", borderBottom: "1px solid #e4e7ec" };
@@ -200,7 +257,6 @@ export const CalculationResultStep = ({
   const [discountError, setDiscountError] = useState<string | null>(null);
   const [targetSumError, setTargetSumError] = useState<string | null>(null);
   const [selectedPlateName, setSelectedPlateName] = useState<string | null>(null);
-  const [pendingDiscountPercent, setPendingDiscountPercent] = useState<number | null>(null);
   const pendingSaveRef = useRef<{ mode: SaveMode; executionTermsInput: string } | null>(null);
   const guidCheck = useGuidCheckQuery(draft.draft_id);
   const guidMissing = guidCheck.data?.missing ?? [];
@@ -280,17 +336,12 @@ export const CalculationResultStep = ({
     if (typeof serverTotalWithVat !== "number" || !Number.isFinite(serverTotalWithVat) || baseProducts <= 0) {
       return null;
     }
-    const delivery = serverTotalWithVat - baseProducts * (1 - savedDiscountPercent / 100);
+    const goods = goodsTotalAfterLineDiscounts(draft.order_data, savedDiscountPercent);
+    const delivery = serverTotalWithVat - goods;
     return delivery >= -0.01 ? Math.max(0, delivery) : null;
-  }, [baseProducts, savedDiscountPercent, serverTotalWithVat]);
+  }, [baseProducts, draft.order_data, savedDiscountPercent, serverTotalWithVat]);
   const savedTargetSum =
-    derivedDelivery === null
-      ? null
-      : targetSumFromDiscountPercent({
-          discountPercent: savedDiscountPercent,
-          baseProductsTotalWithVat: baseProducts,
-          deliveryTotal: derivedDelivery,
-        });
+    typeof serverTotalWithVat === "number" && Number.isFinite(serverTotalWithVat) ? serverTotalWithVat : null;
 
   useEffect(() => {
     setDiscountDraft(String(draft.metadata.discount_percent ?? 0));
@@ -339,19 +390,11 @@ export const CalculationResultStep = ({
     setLongTariffError(null);
   }, [longTariffSeed, draft.metadata.long_pile_delivery]);
 
-  const restoreDiscountDrafts = () => {
-    setDiscountDraft(String(savedDiscountPercent));
-    setTargetSumDraft(savedTargetSum === null ? "" : String(savedTargetSum).replace(".", ","));
-    setDiscountError(null);
-    setTargetSumError(null);
-  };
-
   const discardPendingSave = () => {
     pendingSaveRef.current = null;
   };
 
   const applyDiscount = async (discountPercent: number) => {
-    setPendingDiscountPercent(null);
     const pendingSave = pendingSaveRef.current;
     try {
       await onDiscountSubmit(discountPercent);
@@ -371,18 +414,14 @@ export const CalculationResultStep = ({
   };
 
   const requestDiscountApply = (discountPercent: number) => {
-    if (requiresHighDiscountConfirmation(discountPercent)) {
-      setPendingDiscountPercent(discountPercent);
-      return;
-    }
     void applyDiscount(discountPercent);
   };
 
   const handleDiscountSave = () => {
     const parsed = toNumber(discountDraft);
-    if (parsed === null || parsed < 0 || parsed > 100) {
+    if (parsed === null || !discountPercentInRange(parsed)) {
       discardPendingSave();
-      setDiscountError("Скидка должна быть числом от 0 до 100.");
+      setDiscountError(DISCOUNT_RANGE_ERROR);
       return;
     }
     setDiscountError(null);
@@ -398,7 +437,7 @@ export const CalculationResultStep = ({
     });
     if (target === null) {
       discardPendingSave();
-      setDiscountError("Скидка должна быть числом от 0 до 100.");
+      setDiscountError(DISCOUNT_RANGE_ERROR);
       return;
     }
     setTargetSumDraft(String(target).replace(".", ","));
@@ -642,10 +681,10 @@ export const CalculationResultStep = ({
           <thead>
             <tr>
               {(isStepsProduct
-                ? ["№", "Марка", "Кол-во", "Цена", "Сумма"]
+                ? ["№", "Марка", "Кол-во", "Скидка, %", "Цена", "Сумма"]
                 : isGradeSimpleDraft
-                  ? ["№", "Марка", "Класс", "F / W", "Кол-во", "Цена", "Сумма"]
-                  : ["№", "Наименование", "F / W", "Кол-во", "Ед.", "Вес(кг)", "Цена", "Сумма"]
+                  ? ["№", "Марка", "Класс", "F / W", "Кол-во", "Скидка, %", "Цена", "Сумма"]
+                  : ["№", "Наименование", "F / W", "Кол-во", "Ед.", "Вес(кг)", "Скидка, %", "Цена", "Сумма"]
               )
                 .flatMap((column, columnIndex) =>
                   columnIndex === 1 && showTypeColumn ? ["Тип", column] : [column],
@@ -661,10 +700,9 @@ export const CalculationResultStep = ({
           <tbody>
             {draft.order_data.map((item, index) => {
               const itemName = String(item.name ?? item.mark ?? "");
-              const displayUnitPrice = discountedUnitPrice(
-                item.unit_price,
-                draft.metadata.discount_percent,
-              );
+              const linePercent = resolvedLineDiscount(item.discount_percent, draft.metadata.discount_percent);
+              const displayUnitPrice = discountedUnitPrice(item.unit_price, linePercent);
+              const displaySum = lineDiscountedSum(item.unit_price, item.qty, linePercent);
               const canOpenBreakdown = breakdownAvailable && !isBreakdownLoading && itemName.length > 0;
               const lineId = typeof item.line_id === "string" ? item.line_id : null;
               const typeCell = showTypeColumn ? (
@@ -693,6 +731,17 @@ export const CalculationResultStep = ({
                     <td style={tdStyle}>{itemName}</td>
                     <td style={tdStyle}>{String(item.qty ?? "")}</td>
                     <td style={tdStyle}>
+                      <LineDiscountField
+                        lineId={lineId}
+                        percent={linePercent}
+                        onCommit={(next) => {
+                          if (lineId) {
+                            void onSaveLine?.(lineId, { discountPercent: next });
+                          }
+                        }}
+                      />
+                    </td>
+                    <td style={tdStyle}>
                       <div>
                         {formatOfferNumber(displayUnitPrice)}
                         {isOneoffPriceSource(item) ? (
@@ -700,7 +749,7 @@ export const CalculationResultStep = ({
                         ) : null}
                       </div>
                     </td>
-                    <td style={tdStyle}>{formatOfferSum(item.qty, displayUnitPrice)}</td>
+                    <td style={tdStyle}>{formatOfferNumber(displaySum)}</td>
                     {actionCell}
                   </tr>
                 );
@@ -721,6 +770,17 @@ export const CalculationResultStep = ({
                     </td>
                     <td style={tdStyle}>{String(item.qty ?? "")}</td>
                     <td style={tdStyle}>
+                      <LineDiscountField
+                        lineId={lineId}
+                        percent={linePercent}
+                        onCommit={(next) => {
+                          if (lineId) {
+                            void onSaveLine?.(lineId, { discountPercent: next });
+                          }
+                        }}
+                      />
+                    </td>
+                    <td style={tdStyle}>
                       <div>
                         {formatOfferNumber(displayUnitPrice)}
                         {isOneoffPriceSource(item) ? (
@@ -728,7 +788,7 @@ export const CalculationResultStep = ({
                         ) : null}
                       </div>
                     </td>
-                    <td style={tdStyle}>{formatOfferSum(item.qty, displayUnitPrice)}</td>
+                    <td style={tdStyle}>{formatOfferNumber(displaySum)}</td>
                     {actionCell}
                   </tr>
                 );
@@ -771,8 +831,19 @@ export const CalculationResultStep = ({
                   <td style={tdStyle}>{String(item.qty ?? "")}</td>
                   <td style={tdStyle}>шт</td>
                   <td style={tdStyle}>{formatOfferNumber(item.weight)}</td>
+                  <td style={tdStyle}>
+                    <LineDiscountField
+                      lineId={lineId}
+                      percent={linePercent}
+                      onCommit={(next) => {
+                        if (lineId) {
+                          void onSaveLine?.(lineId, { discountPercent: next });
+                        }
+                      }}
+                    />
+                  </td>
                   <td style={tdStyle}>{formatOfferNumber(displayUnitPrice)}</td>
-                  <td style={tdStyle}>{formatOfferSum(item.qty, displayUnitPrice)}</td>
+                  <td style={tdStyle}>{formatOfferNumber(displaySum)}</td>
                   {actionCell}
                 </tr>
               );
@@ -1106,18 +1177,6 @@ export const CalculationResultStep = ({
         onClose={() => setSelectedPlateName(null)}
       />
     )}
-
-    <HighDiscountConfirmDialog
-      open={pendingDiscountPercent !== null}
-      discountPercent={pendingDiscountPercent ?? 0}
-      isPending={isUpdatingDiscount}
-      onConfirm={() => pendingDiscountPercent !== null && void applyDiscount(pendingDiscountPercent)}
-      onCancel={() => {
-        discardPendingSave();
-        setPendingDiscountPercent(null);
-        restoreDiscountDrafts();
-      }}
-    />
 
     {(lastSaveResult?.result_card ?? null) && (
       <Card title="Карточка результата">

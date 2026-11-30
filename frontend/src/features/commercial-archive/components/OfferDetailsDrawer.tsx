@@ -6,6 +6,12 @@ import { Spinner } from "@/shared/ui/Spinner";
 import { Alert } from "@/shared/ui/Alert";
 import { FieldWrapper, Input } from "@/shared/ui/Field";
 import { formatFrostPair } from "@/features/commercial-offer/lib/concreteSpec";
+import {
+  discountPercentInRange,
+  discountPercentsLabel,
+  formatSignedPercent,
+  resolvedLineDiscount,
+} from "@/features/commercial-offer/lib/lineDiscountDisplay";
 import { archiveApi } from "@/features/commercial-archive/api/archiveApi";
 import {
   CounterpartyAutocomplete,
@@ -16,6 +22,7 @@ import {
   useArchiveOfferQuery,
   useArchiveDocumentMutation,
   useUpdateDiscountMutation,
+  useUpdateLineDiscountMutation,
   useUpdateLogisticsCostMutation,
   useBindCounterpartyMutation,
   useCreateAndBindCounterpartyMutation,
@@ -65,14 +72,28 @@ import { getErrorMessage } from "@/shared/lib/apiError";
 import { DeleteConfirmDialog } from "./DeleteConfirmDialog";
 import { MoveToProductionDialog } from "./MoveToProductionDialog";
 import { KpReadinessBlock } from "./KpReadinessBlock";
-import { HighDiscountConfirmDialog } from "@/features/commercial-offer/components/HighDiscountConfirmDialog";
 import {
   baseProductsTotal,
   discountPercentFromTargetSum,
   formatDiscountPercentInput,
-  requiresHighDiscountConfirmation,
   targetSumFromDiscountPercent,
 } from "@/features/commercial-offer/lib/discountFromTargetSum";
+
+const DISCOUNT_RANGE_ERROR = "Скидка должна быть числом от -100 до 100.";
+
+const offerLinePercents = (offer: ArchiveOfferDetails): number[] => {
+  const header = offer.finance.discount_percent;
+  const lines = [
+    ...offer.plates,
+    ...(offer.piles ?? []),
+    ...(offer.steps ?? []),
+    ...(offer.marches ?? []),
+    ...(offer.bridge_piles ?? []),
+    ...(offer.composite_piles ?? []),
+    ...(offer.fbs ?? []),
+  ];
+  return lines.map((line) => resolvedLineDiscount(line.discount_percent, header));
+};
 
 const DELIVERY_SCHEDULE_EDITABLE_STATUSES = new Set(["в работе", "На СГП"]);
 /** График поставки недоступен в секции «В архиве» — только после перевода в производство. */
@@ -351,7 +372,6 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
   const [targetSumError, setTargetSumError] = useState<string | null>(null);
   const [logisticsError, setLogisticsError] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [pendingDiscountPercent, setPendingDiscountPercent] = useState<number | null>(null);
   const [resumePending, setResumePending] = useState(false);
   const [resumeError, setResumeError] = useState<string | null>(null);
   const [bindSelected, setBindSelected] = useState<CounterpartyShort | null>(null);
@@ -368,6 +388,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
   const [assembleOpen, setAssembleOpen] = useState(false);
 
   const discountMutation = useUpdateDiscountMutation();
+  const lineDiscountMutation = useUpdateLineDiscountMutation();
   const logisticsMutation = useUpdateLogisticsCostMutation();
   const bindMutation = useBindCounterpartyMutation();
   const createBindMutation = useCreateAndBindCounterpartyMutation();
@@ -406,6 +427,13 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
   const [warehousePick, setWarehousePick] = useState<null | "create" | "correction">(null);
 
   const offer = query.data;
+  const linePercents = offer ? offerLinePercents(offer) : [];
+  const discountSummary = offer
+    ? linePercents.length > 0
+      ? discountPercentsLabel(linePercents)
+      : formatSignedPercent(offer.finance.discount_percent ?? 0)
+    : "";
+  const discountsDiffer = discountSummary === "разная";
   const contractRecorded =
     offer != null &&
     recordedContract?.kpId === offer.kp_id &&
@@ -501,13 +529,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
   const baseProducts = baseProductsTotal(allProductItems as unknown as Array<Record<string, unknown>>);
   const deliveryTotal = offer?.delivery_service_total_rub ?? 0;
   const savedTargetSum =
-    offer && baseProducts > 0
-      ? targetSumFromDiscountPercent({
-          discountPercent: offer.finance.discount_percent,
-          baseProductsTotalWithVat: baseProducts,
-          deliveryTotal,
-        })
-      : null;
+    offer && Number.isFinite(offer.finance.total_amount) ? offer.finance.total_amount : null;
   const orderItemsCount = isPileOffer
     ? pileItems.length
     : isStepOffer
@@ -553,7 +575,13 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
 
   useEffect(() => {
     if (offer) {
-      setDiscountDraft(String(offer.finance.discount_percent ?? 0));
+      const percents = offerLinePercents(offer);
+      const summary = percents.length > 0 ? discountPercentsLabel(percents) : "";
+      setDiscountDraft(
+        summary === "разная"
+          ? ""
+          : formatDiscountPercentInput(percents[0] ?? offer.finance.discount_percent ?? 0),
+      );
       setTargetSumDraft(savedTargetSum === null ? "" : String(savedTargetSum).replace(".", ","));
       setLogisticsDraft(String(offer.logistics_cost ?? 0).replace(".", ","));
       setPileLogisticsDraft(String(offer.pile_logistics_cost ?? 0).replace(".", ","));
@@ -596,16 +624,6 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
     savedTargetSum,
   ]);
 
-  const restoreDiscountDrafts = () => {
-    if (!offer) {
-      return;
-    }
-    setDiscountDraft(String(offer.finance.discount_percent));
-    setTargetSumDraft(savedTargetSum === null ? "" : String(savedTargetSum).replace(".", ","));
-    setDiscountError(null);
-    setTargetSumError(null);
-  };
-
   const openInConstructor = async (landing: "append" | "result") => {
     if (!offer || resumePending) {
       return;
@@ -638,15 +656,10 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
     if (!offer) {
       return;
     }
-    setPendingDiscountPercent(null);
     await discountMutation.mutateAsync({ kpId: offer.kp_id, discount });
   };
 
   const requestDiscountApply = (discount: number) => {
-    if (requiresHighDiscountConfirmation(discount)) {
-      setPendingDiscountPercent(discount);
-      return;
-    }
     void applyDiscount(discount);
   };
 
@@ -655,8 +668,8 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
       return;
     }
     const parsed = parseNumberField(discountDraft);
-    if (parsed === null || parsed < 0 || parsed > 100) {
-      setDiscountError("Скидка должна быть числом от 0 до 100.");
+    if (parsed === null || !discountPercentInRange(parsed)) {
+      setDiscountError(DISCOUNT_RANGE_ERROR);
       return;
     }
     setDiscountError(null);
@@ -671,6 +684,22 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
     }
     setTargetSumDraft(String(target).replace(".", ","));
     requestDiscountApply(parsed);
+  };
+
+  const saveLineDiscount = (lineId: string | null | undefined, current: number, raw: string) => {
+    if (!offer || !lineId) {
+      return;
+    }
+    const parsed = parseNumberField(raw);
+    if (parsed === null || !discountPercentInRange(parsed)) {
+      setDiscountError(DISCOUNT_RANGE_ERROR);
+      return;
+    }
+    setDiscountError(null);
+    if (Math.abs(parsed - current) < 0.0000001) {
+      return;
+    }
+    void lineDiscountMutation.mutateAsync({ kpId: offer.kp_id, lineId, discount: parsed });
   };
 
   const handleTargetSumChange = (value: string) => {
@@ -1321,8 +1350,45 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                 <div style={{ display: "grid", gap: "0.75rem", alignSelf: "stretch" }}>
                   <FinanceCard
                     label="Скидка"
-                    value={`${formatNumberLocale(Math.max(0, offer.finance.discount_percent ?? 0))} %`}
+                    value={discountSummary}
                   />
+                  <FieldWrapper label="Скидка на все строки" error={discountError}>
+                    <div style={{ position: "relative" }}>
+                      <input
+                        aria-label="Процент скидки"
+                        value={discountDraft}
+                        onChange={(event) => setDiscountDraft(event.target.value)}
+                        inputMode="decimal"
+                        placeholder={discountsDiffer ? "разная" : undefined}
+                        disabled={financePending}
+                        style={{
+                          width: "100%",
+                          border: "1px solid #d0d5dd",
+                          borderRadius: 12,
+                          padding: "0.55rem 6.2rem 0.55rem 0.7rem",
+                          background: "#ffffff",
+                          boxSizing: "border-box",
+                        }}
+                      />
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={handleDiscountOk}
+                        disabled={financePending}
+                        style={{
+                          position: "absolute",
+                          right: "0.35rem",
+                          top: "50%",
+                          transform: "translateY(-50%)",
+                          borderRadius: 8,
+                          padding: "0.25rem 0.6rem",
+                          fontSize: "0.8rem",
+                        }}
+                      >
+                        Применить
+                      </Button>
+                    </div>
+                  </FieldWrapper>
                   <FinanceCard label="Итого с НДС" value={formatMoney(offer.finance.total_amount)} accent />
                 </div>
               </div>
@@ -1484,6 +1550,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
               </div>
 
               <div style={{ display: "grid", gap: "0.75rem", alignSelf: "stretch" }}>
+                <FinanceCard label="Скидка" value={discountSummary} />
                 <div style={{ border: "1px solid #e4e7ec", borderRadius: 12, padding: "0.9rem", background: "#f8fafc" }}>
                   <FieldWrapper label="Целевая сумма (₽)" error={targetSumError}>
                     <div style={{ position: "relative" }}>
@@ -1544,7 +1611,8 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                           }
                         }}
                         inputMode="decimal"
-                        placeholder="Например, 5"
+                        aria-label="Процент скидки"
+                        placeholder={discountsDiffer ? "разная" : "Например, 5"}
                         disabled={financePending}
                         style={{
                           width: "100%",
@@ -1609,6 +1677,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                       <th style={{ padding: "0.5rem 0.75rem" }}>№</th>
                       <th style={{ padding: "0.5rem 0.75rem" }}>Марка</th>
                       <th style={{ padding: "0.5rem 0.75rem" }}>Кол-во</th>
+                      <th style={{ padding: "0.5rem 0.75rem" }}>Скидка, %</th>
                       <th style={{ padding: "0.5rem 0.75rem" }}>Цена</th>
                     </tr>
                   </thead>
@@ -1618,6 +1687,20 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                         <td style={{ padding: "0.5rem 0.75rem" }}>{step.position_number ?? index + 1}</td>
                         <td style={{ padding: "0.5rem 0.75rem" }}>{step.mark || "—"}</td>
                         <td style={{ padding: "0.5rem 0.75rem" }}>{step.qty} шт</td>
+                        <td style={{ padding: "0.5rem 0.75rem" }}>
+                          <ArchiveLineDiscountInput
+                            lineId={step.line_id}
+                            percent={step.discount_percent}
+                            header={offer.finance.discount_percent}
+                            onCommit={(raw) =>
+                              saveLineDiscount(
+                                step.line_id,
+                                resolvedLineDiscount(step.discount_percent, offer.finance.discount_percent),
+                                raw,
+                              )
+                            }
+                          />
+                        </td>
                         <td style={{ padding: "0.5rem 0.75rem" }}>
                           {formatLinePrice(step.discounted_price, step.unit_price)}
                         </td>
@@ -1636,6 +1719,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                       <th style={{ padding: "0.5rem 0.75rem" }}>Класс</th>
                       <th style={{ padding: "0.5rem 0.75rem" }}>F / W</th>
                       <th style={{ padding: "0.5rem 0.75rem" }}>Кол-во</th>
+                      <th style={{ padding: "0.5rem 0.75rem" }}>Скидка, %</th>
                       <th style={{ padding: "0.5rem 0.75rem" }}>Цена</th>
                     </tr>
                   </thead>
@@ -1649,6 +1733,20 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                           {formatFrostPair(march.frost_resistance, march.waterproofness)}
                         </td>
                         <td style={{ padding: "0.5rem 0.75rem" }}>{march.qty} шт</td>
+                        <td style={{ padding: "0.5rem 0.75rem" }}>
+                          <ArchiveLineDiscountInput
+                            lineId={march.line_id}
+                            percent={march.discount_percent}
+                            header={offer.finance.discount_percent}
+                            onCommit={(raw) =>
+                              saveLineDiscount(
+                                march.line_id,
+                                resolvedLineDiscount(march.discount_percent, offer.finance.discount_percent),
+                                raw,
+                              )
+                            }
+                          />
+                        </td>
                         <td style={{ padding: "0.5rem 0.75rem" }}>
                           {formatLinePrice(march.discounted_price, march.unit_price)}
                         </td>
@@ -1667,6 +1765,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                       <th style={{ padding: "0.5rem 0.75rem" }}>Класс</th>
                       <th style={{ padding: "0.5rem 0.75rem" }}>F / W</th>
                       <th style={{ padding: "0.5rem 0.75rem" }}>Кол-во</th>
+                      <th style={{ padding: "0.5rem 0.75rem" }}>Скидка, %</th>
                       <th style={{ padding: "0.5rem 0.75rem" }}>Цена</th>
                     </tr>
                   </thead>
@@ -1680,6 +1779,20 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                           {formatFrostPair(pile.frost_resistance, pile.waterproofness)}
                         </td>
                         <td style={{ padding: "0.5rem 0.75rem" }}>{pile.qty} шт</td>
+                        <td style={{ padding: "0.5rem 0.75rem" }}>
+                          <ArchiveLineDiscountInput
+                            lineId={pile.line_id}
+                            percent={pile.discount_percent}
+                            header={offer.finance.discount_percent}
+                            onCommit={(raw) =>
+                              saveLineDiscount(
+                                pile.line_id,
+                                resolvedLineDiscount(pile.discount_percent, offer.finance.discount_percent),
+                                raw,
+                              )
+                            }
+                          />
+                        </td>
                         <td style={{ padding: "0.5rem 0.75rem" }}>
                           {formatLinePrice(pile.discounted_price, pile.unit_price)}
                         </td>
@@ -1697,6 +1810,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                       <th style={{ padding: "0.5rem 0.75rem" }}>Наименование</th>
                       <th style={{ padding: "0.5rem 0.75rem" }}>F / W</th>
                       <th style={{ padding: "0.5rem 0.75rem" }}>Кол-во</th>
+                      <th style={{ padding: "0.5rem 0.75rem" }}>Скидка, %</th>
                       <th style={{ padding: "0.5rem 0.75rem" }}>Цена</th>
                     </tr>
                   </thead>
@@ -1709,6 +1823,20 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                           {formatFrostPair(plate.frost_resistance, plate.waterproofness)}
                         </td>
                         <td style={{ padding: "0.5rem 0.75rem" }}>{plate.qty} шт</td>
+                        <td style={{ padding: "0.5rem 0.75rem" }}>
+                          <ArchiveLineDiscountInput
+                            lineId={plate.line_id}
+                            percent={plate.discount_percent}
+                            header={offer.finance.discount_percent}
+                            onCommit={(raw) =>
+                              saveLineDiscount(
+                                plate.line_id,
+                                resolvedLineDiscount(plate.discount_percent, offer.finance.discount_percent),
+                                raw,
+                              )
+                            }
+                          />
+                        </td>
                         <td style={{ padding: "0.5rem 0.75rem" }}>
                           {formatLinePrice(plate.discounted_price, plate.unit_price)}
                         </td>
@@ -1800,16 +1928,6 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
             kpId={offer.kp_id}
             initialExecutionTerms={offer.execution_terms}
           />
-          <HighDiscountConfirmDialog
-            open={pendingDiscountPercent !== null}
-            discountPercent={pendingDiscountPercent ?? 0}
-            isPending={discountMutation.isPending}
-            onConfirm={() => pendingDiscountPercent !== null && void applyDiscount(pendingDiscountPercent)}
-            onCancel={() => {
-              setPendingDiscountPercent(null);
-              restoreDiscountDrafts();
-            }}
-          />
           {canShowDeliverySchedule && (
             <DeliveryScheduleDialog
               open={scheduleOpen}
@@ -1859,6 +1977,40 @@ function pileQuestionMarks(offer: ArchiveOfferDetails): string[] {
   }
   return uniqueMarks(marks);
 }
+
+const ArchiveLineDiscountInput = ({
+  lineId,
+  percent,
+  header,
+  onCommit,
+}: {
+  lineId?: string | null;
+  percent?: number | null;
+  header: number;
+  onCommit: (raw: string) => void;
+}) => {
+  const resolved = resolvedLineDiscount(percent, header);
+  return (
+    <input
+      aria-label={lineId ? `Скидка строки ${lineId}` : "Скидка строки"}
+      key={`${lineId ?? "line"}-${resolved}`}
+      defaultValue={formatDiscountPercentInput(resolved)}
+      inputMode="decimal"
+      onBlur={(event) => onCommit(event.currentTarget.value)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.currentTarget.blur();
+        }
+      }}
+      style={{
+        width: 72,
+        border: "1px solid #d0d5dd",
+        borderRadius: 8,
+        padding: "0.2rem 0.35rem",
+      }}
+    />
+  );
+};
 
 const parseNumberField = (raw: string): number | null => {
   const normalized = raw.trim().replace(/\s+/g, "").replace(",", ".");

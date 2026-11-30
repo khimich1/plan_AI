@@ -75,6 +75,13 @@ export const archiveApi = {
       { "Content-Type": "application/json" },
     ),
 
+  updateLineDiscount: (kpId: number, lineId: string, discount: number) =>
+    httpClient.patch<ArchiveOfferDetails>(
+      `${BASE}/${kpId}/lines/${encodeURIComponent(lineId)}/discount`,
+      JSON.stringify({ discount }),
+      { "Content-Type": "application/json" },
+    ),
+
   bindCounterparty: (kpId: number, counterpartyId: number) =>
     httpClient.patch<ArchiveOfferDetails>(
       `${BASE}/${kpId}/counterparty`,

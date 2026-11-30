@@ -14,6 +14,7 @@ from typing import Any, Mapping
 from core.commercial_pricing import calculate_total_cost
 from core.config_and_data import parse_name_to_sizes
 from core.kp_db_nomenclature import load_class_from_plate_name
+from core.kp_order_data import line_discount_percent
 from core.kp_plate_weight import resolve_kp_line_weight_kg
 
 _ONEOFF = "oneoff"
@@ -96,7 +97,7 @@ def build_replacement(
         raise GuidReplaceError(f"Неизвестный вид изделия «{kind}».")
     _guard_oneoff(line, actor, replace_oneoff)
     new = dict(line)
-    factor = _discount_factor(discount_percent)
+    factor = _discount_factor(line_discount_percent(line, discount_percent))
     if line_type == "plates":
         _apply_plate(new, chosen, target.nomenclature_id, factor, pb_db_path)
     else:
@@ -320,8 +321,8 @@ def _line_mark(line: Mapping[str, Any], kind: str) -> str:
 
 
 def _discount_factor(discount_percent: float) -> float:
-    percent = min(max(float(discount_percent or 0.0), 0.0), 100.0)
-    return 1.0 - percent / 100.0
+    """Множитель цены строки. Минус — наценка, без обрезки до нуля."""
+    return 1.0 - float(discount_percent or 0.0) / 100.0
 
 
 def _totals(
@@ -380,18 +381,13 @@ def _money_view(
     discount_percent: float,
     totals: Mapping[str, Any],
 ) -> MoneyView:
-    factor = _discount_factor(discount_percent)
     first = lines[0]
     unit = float(first.get("unit_price") or 0.0)
-    stored = first.get("discounted_price")
-    discounted = float(stored) if stored is not None else unit * factor
+    discounted = _shown_discounted(first, discount_percent)
     line_sum = 0.0
     for line in lines:
         qty = int(line.get("qty") or 0)
-        row_unit = float(line.get("unit_price") or 0.0)
-        row_stored = line.get("discounted_price")
-        row_discounted = float(row_stored) if row_stored is not None else row_unit * factor
-        line_sum += row_discounted * qty
+        line_sum += _shown_discounted(line, discount_percent) * qty
     return MoneyView(
         unit_price=unit,
         unit_discounted=discounted,
@@ -400,3 +396,11 @@ def _money_view(
         subtotal=float(totals["subtotal"]),
         vat_amount=float(totals["vat_amount"]),
     )
+
+
+def _shown_discounted(line: Mapping[str, Any], header_percent: float) -> float:
+    stored = line.get("discounted_price")
+    if stored is not None:
+        return float(stored)
+    factor = _discount_factor(line_discount_percent(line, header_percent))
+    return float(line.get("unit_price") or 0.0) * factor

@@ -216,6 +216,8 @@ class CommercialWorkflowService:
         plate_order_ctx: PlateOrderContext | None = None,
         unit_price: float | None = None,
         unit_price_set: bool = False,
+        discount_percent: float | None = None,
+        discount_percent_set: bool = False,
     ) -> dict[str, Any]:
         return self.draft_lifecycle.patch_order_line(
             draft_id,
@@ -225,6 +227,8 @@ class CommercialWorkflowService:
             plate_order_ctx=plate_order_ctx,
             unit_price=unit_price,
             unit_price_set=unit_price_set,
+            discount_percent=discount_percent,
+            discount_percent_set=discount_percent_set,
         )
 
     def preview_guid_mark(

@@ -39,8 +39,8 @@ export const DiscountEditDialog = ({ open, onClose, kpId, currentDiscount }: Pro
       return;
     }
     const parsed = Number(normalized);
-    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
-      setInputError("Введите значение от 0 до 100");
+    if (!Number.isFinite(parsed) || parsed < -100 || parsed > 100) {
+      setInputError("Введите значение от -100 до 100");
       return;
     }
     setInputError(undefined);
@@ -55,10 +55,10 @@ export const DiscountEditDialog = ({ open, onClose, kpId, currentDiscount }: Pro
   return (
     <Modal open={open} onClose={onClose} title={`Скидка для КП №${kpId}`}>
       <form onSubmit={onSubmit} style={{ display: "grid", gap: "1rem" }}>
-        <FieldWrapper label="Новый процент скидки" hint="Значение от 0 до 100" error={inputError}>
+        <FieldWrapper label="Новый процент скидки" hint="Плюс — скидка, минус — наценка, от -100 до 100" error={inputError}>
           <Input
             type="number"
-            min={0}
+            min={-100}
             max={100}
             step="0.1"
             value={value}

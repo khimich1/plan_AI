@@ -217,6 +217,7 @@ def embed_delivery_in_unit_prices(
     discount_percent: float,
     plate_delivery_total: float,
     pile_delivery_total: float,
+    discount_percent_by_index: list[float] | None = None,
 ) -> EmbedDeliveryResult:
     """Discount the product, then add this pool's delivery share per piece."""
     n = len(qty_by_index)
@@ -225,11 +226,17 @@ def embed_delivery_in_unit_prices(
 
     qtys = [max(0, int(q)) for q in qty_by_index]
     types = [_normalize_product_type(pt) for pt in product_type_by_index]
-    discount = max(0.0, min(100.0, float(discount_percent)))
-    factor = 1.0 - discount / 100.0
+    if discount_percent_by_index is None:
+        discount = max(0.0, min(100.0, float(discount_percent)))
+        factors = [1.0 - discount / 100.0] * n
+    else:
+        if len(discount_percent_by_index) != n:
+            raise ValueError("discount_percent_by_index length must match lines")
+        factors = [1.0 - float(percent) / 100.0 for percent in discount_percent_by_index]
 
     discounted_k = [
-        int(round(float(price) * factor * 100)) for price in unit_price_by_index
+        int(round(float(price) * factor * 100))
+        for price, factor in zip(unit_price_by_index, factors)
     ]
 
     plate_k = _to_kopecks(plate_delivery_total)

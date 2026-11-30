@@ -62,6 +62,7 @@ def _init_schema_impl(db_path: str = DEFAULT_DB) -> None:
                 unit_weight REAL,
                 total_weight REAL,
                 discounted_price REAL,
+                discount_percent REAL,
                 status TEXT DEFAULT 'в производстве',
                 plan_id TEXT,
                 length_dm_raw TEXT,
@@ -411,6 +412,7 @@ def _init_schema_impl(db_path: str = DEFAULT_DB) -> None:
                 qty INTEGER NOT NULL,
                 unit_price REAL NOT NULL,
                 discounted_price REAL NOT NULL,
+                discount_percent REAL,
                 line_id TEXT,
                 FOREIGN KEY (kp_id) REFERENCES KP_offers(kp_id) ON DELETE CASCADE
             )
@@ -429,6 +431,7 @@ def _init_schema_impl(db_path: str = DEFAULT_DB) -> None:
                 qty INTEGER NOT NULL,
                 unit_price REAL NOT NULL,
                 discounted_price REAL NOT NULL,
+                discount_percent REAL,
                 line_id TEXT,
                 FOREIGN KEY (kp_id) REFERENCES KP_offers(kp_id) ON DELETE CASCADE
             )
@@ -448,6 +451,7 @@ def _init_schema_impl(db_path: str = DEFAULT_DB) -> None:
                 qty INTEGER NOT NULL,
                 unit_price REAL NOT NULL,
                 discounted_price REAL NOT NULL,
+                discount_percent REAL,
                 line_id TEXT,
                 FOREIGN KEY (kp_id) REFERENCES KP_offers(kp_id) ON DELETE CASCADE
             )
@@ -467,6 +471,7 @@ def _init_schema_impl(db_path: str = DEFAULT_DB) -> None:
                 qty INTEGER NOT NULL,
                 unit_price REAL NOT NULL,
                 discounted_price REAL NOT NULL,
+                discount_percent REAL,
                 line_id TEXT,
                 FOREIGN KEY (kp_id) REFERENCES KP_offers(kp_id) ON DELETE CASCADE
             )
@@ -486,6 +491,7 @@ def _init_schema_impl(db_path: str = DEFAULT_DB) -> None:
                 qty INTEGER NOT NULL,
                 unit_price REAL NOT NULL,
                 discounted_price REAL NOT NULL,
+                discount_percent REAL,
                 line_id TEXT,
                 FOREIGN KEY (kp_id) REFERENCES KP_offers(kp_id) ON DELETE CASCADE
             )
@@ -505,6 +511,7 @@ def _init_schema_impl(db_path: str = DEFAULT_DB) -> None:
                 qty INTEGER NOT NULL,
                 unit_price REAL NOT NULL,
                 discounted_price REAL NOT NULL,
+                discount_percent REAL,
                 line_id TEXT,
                 FOREIGN KEY (kp_id) REFERENCES KP_offers(kp_id) ON DELETE CASCADE
             )
@@ -538,6 +545,7 @@ def _init_schema_impl(db_path: str = DEFAULT_DB) -> None:
         # kp_plates уже мигрирована выше (try/except рядом с unit_price); остальные — здесь.
         _ensure_line_id_columns(cur)
         _ensure_concrete_spec_columns(cur)
+        _ensure_line_discount_columns(cur)
 
         # === МИГРАЦИЯ: Добавляем nomenclature_id ===
         if 'nomenclature_id' not in columns:
@@ -568,6 +576,30 @@ def _init_schema_impl(db_path: str = DEFAULT_DB) -> None:
         conn.commit()
     finally:
         conn.close()
+
+
+def _ensure_line_discount_columns(cur: sqlite3.Cursor) -> None:
+    """Nullable ``discount_percent`` on every kp_* line table. NULL means the header.
+
+    No DEFAULT and no UPDATE: existing rows stay empty and keep the header percent.
+    """
+    line_tables = (
+        "kp_plates",
+        "kp_piles",
+        "kp_steps",
+        "kp_marches",
+        "kp_bridge_piles",
+        "kp_composite_piles",
+        "kp_fbs",
+    )
+    for table in line_tables:
+        cur.execute(f"PRAGMA table_info({table})")
+        columns = {row[1] for row in cur.fetchall()}
+        if "discount_percent" in columns:
+            continue
+        print(f"[DB] Миграция: добавляем колонку discount_percent в {table}...")
+        cur.execute(f"ALTER TABLE {table} ADD COLUMN discount_percent REAL")
+        print(f"[DB] ✅ Колонка discount_percent добавлена в {table}")
 
 
 def _ensure_line_id_columns(cur: sqlite3.Cursor) -> None:

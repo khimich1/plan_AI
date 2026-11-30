@@ -335,7 +335,7 @@ export const useCommercialOfferWizard = () => {
     }: {
       draftId: string;
       lineId: string;
-      payload: { qty?: number; source_text?: string; unit_price?: number | null };
+      payload: { qty?: number; source_text?: string; unit_price?: number | null; discount_percent?: number };
     }) => commercialOfferApi.patchDraftLine(draftId, lineId, payload),
     onSuccess: (draft, variables) => {
       setDraftCache(variables.draftId, draft);

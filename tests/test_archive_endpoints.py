@@ -269,6 +269,36 @@ def test_update_discount_ok(
     fake_service.update_discount.assert_called_once_with(42, 10.0, user=TESTER_USER)
 
 
+def test_update_line_discount_route(
+    client: TestClient,
+    auth_cookie: dict[str, str],
+    fake_service: MagicMock,
+) -> None:
+    fake_service.update_line_discount.return_value = _fake_details()
+    response = client.patch(
+        "/api/v1/commercial/archive/42/lines/ln-1/discount",
+        json={"discount": 10},
+        cookies=auth_cookie,
+    )
+    assert response.status_code == 200
+    fake_service.update_line_discount.assert_called_once_with(
+        42, "ln-1", 10.0, user=TESTER_USER
+    )
+
+
+def test_update_line_discount_rejects_out_of_range(
+    client: TestClient,
+    auth_cookie: dict[str, str],
+) -> None:
+    for value in (100.01, -100.01):
+        response = client.patch(
+            "/api/v1/commercial/archive/42/lines/ln-1/discount",
+            json={"discount": value},
+            cookies=auth_cookie,
+        )
+        assert response.status_code == 422
+
+
 def test_bind_counterparty_ok(
     client: TestClient,
     auth_cookie: dict[str, str],

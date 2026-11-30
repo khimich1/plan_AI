@@ -9,6 +9,12 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Literal, Mapping
 
 from core.delivery_invoice_parity import ParityLine, delivery_invoice_lines
+from core.kp_order_data import (
+    line_discount_percent,
+    line_invoice_discount_amount,
+    line_invoice_payable,
+    uses_legacy_invoice_discount,
+)
 
 INVOICE_DOCUMENT = "КоммерческоеПредложение"
 INVOICE_WAREHOUSES = (
@@ -148,9 +154,20 @@ def _stored_line(
     }
     if item.get("unit_price") is not None:
         line["price"] = item.get("unit_price")
-    if order_discount is not None:
-        line["discount_percent"] = order_discount
+    resolved = _snapshot_line_discount(item, order_discount)
+    if resolved is not None:
+        line["discount_percent"] = resolved
     return line
+
+
+def _snapshot_line_discount(item: Mapping[str, Any], order_discount: Any) -> Any:
+    """Резолвнутый процент снимка. Пустая колонка остаётся тем же числом, что шапка."""
+    if "discount_percent" not in item:
+        return order_discount
+    raw = item.get("discount_percent")
+    if raw is None or raw == "":
+        return order_discount
+    return raw
 
 
 def _required_update_ids(
@@ -243,6 +260,11 @@ def _goods_and_totals(
     lines: list[Mapping[str, Any]],
     shares: list[int],
 ) -> tuple[list[dict[str, Any]], dict[str, Decimal | float]]:
+    percents = [
+        line_discount_percent(line, offer.get("discount_percent")) for line in lines
+    ]
+    if not uses_legacy_invoice_discount(percents):
+        return _goods_from_own_percents(offer, lines, shares, percents)
     parity = _parity_lines(offer, lines, shares)
     if parity is not None:
         return _goods_from_parity(lines, shares, parity)
@@ -257,6 +279,56 @@ def _goods_and_totals(
         discount += money["discount"]
         goods.append(_goods_line(offer, line, money))
     return goods, {"payable": payable, "vat": vat, "discount": discount}
+
+
+def _goods_from_own_percents(
+    offer: Mapping[str, Any],
+    lines: list[Mapping[str, Any]],
+    shares: list[int],
+    percents: list[float],
+) -> tuple[list[dict[str, Any]], dict[str, Decimal | float]]:
+    """Смесь или минус: каждая строка со своим процентом, без общей скидки документа."""
+    goods: list[dict[str, Any]] = []
+    payable = Decimal(0)
+    vat = Decimal(0)
+    discount = Decimal(0)
+    base = Decimal(0)
+    for line, kopecks, percent in zip(lines, shares, percents):
+        price_raw = line.get("price") if "price" in line else 0
+        qty = _qty(line.get("qty"))
+        share = None if kopecks == 0 else _kopecks_to_rub(kopecks)
+        line_discount = line_invoice_discount_amount(price_raw, qty, percent, share)
+        line_payable = line_invoice_payable(price_raw, qty, percent, share)
+        line_vat = (line_payable * _VAT_INCLUDED).quantize(_KOPECK, rounding=ROUND_HALF_UP)
+        payable += line_payable
+        vat += line_vat
+        discount += line_discount
+        if qty > 0:
+            base += _decimal(price_raw) * qty
+        goods.append(
+            _goods_line(
+                offer,
+                line,
+                {
+                    "payable": line_payable,
+                    "vat": line_vat,
+                    "net": line_payable - line_vat,
+                    "discount": line_discount,
+                    "delivery": _kopecks_to_rub(kopecks),
+                },
+            )
+        )
+    header = (
+        Decimal(0)
+        if base == 0
+        else (discount / base * Decimal(100)).quantize(_KOPECK, rounding=ROUND_HALF_UP)
+    )
+    return goods, {
+        "payable": payable,
+        "vat": vat,
+        "discount": discount,
+        "discount_percent": _json_rub(header),
+    }
 
 
 def _parity_lines(

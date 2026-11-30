@@ -5,6 +5,10 @@ import type {
 } from "@/features/commercial-archive/types/archive";
 import { formatMoney, truncate } from "@/features/commercial-archive/lib/format";
 import {
+  discountPercentsLabel,
+  formatSignedPercent,
+} from "@/features/commercial-offer/lib/lineDiscountDisplay";
+import {
   holdBadgeLabel,
   holdCreatedByTitle,
   usePromiseHoldsMap,
@@ -93,8 +97,12 @@ const rowStyle: React.CSSProperties = {
 const trailingMeta = (section: ArchiveSection, item: ArchiveOfferListItem): string => {
   switch (section) {
     case "archived":
-    case "on_approval":
-      return `${item.discount_percent}%`;
+    case "on_approval": {
+      const percents = item.line_discount_percents ?? [];
+      return percents.length > 0
+        ? discountPercentsLabel(percents)
+        : formatSignedPercent(item.discount_percent);
+    }
     case "in_production":
       return item.execution_terms ? `⏰ ${item.execution_terms}` : "без срока";
     case "completed":

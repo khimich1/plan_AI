@@ -1092,13 +1092,13 @@ def test_update_kp_discount_rejects_empty_order(tmp_path) -> None:
     assert float(row["delivery_sum_rub"]) == MANUAL_SUM
 
 
-def test_update_kp_discount_rejects_percent_outside_0_100(tmp_path) -> None:
+def test_update_kp_discount_rejects_percent_outside_minus_100_100(tmp_path) -> None:
     from core.kp.offers_write import update_kp_discount
 
     db_path, kp_id = _save_sum_offer(tmp_path, [_plate_line()], product_type="plates")
     before = float(_offer_money(db_path, kp_id)["total_amount"])
 
-    assert update_kp_discount(kp_id, -1, db_path) is False
+    assert update_kp_discount(kp_id, -100.01, db_path) is False
     assert update_kp_discount(kp_id, 100.01, db_path) is False
 
     after = _offer_money(db_path, kp_id)
@@ -1106,3 +1106,8 @@ def test_update_kp_discount_rejects_percent_outside_0_100(tmp_path) -> None:
     assert float(after["delivery_sum_rub"]) == MANUAL_SUM
     _, discounted = _stored_price(db_path, "kp_plates", kp_id)
     assert discounted == pytest.approx(PLATE_PRICE)
+
+    assert update_kp_discount(kp_id, -1, db_path) is True
+    marked_up = _offer_money(db_path, kp_id)
+    assert float(marked_up["total_amount"]) == pytest.approx(PLATE_PRICE * 1.01 + MANUAL_SUM)
+    assert float(marked_up["delivery_sum_rub"]) == MANUAL_SUM

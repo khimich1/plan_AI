@@ -90,6 +90,7 @@ from core.commercial_offer_layout import (  # noqa: E402
     line_product_type,
     product_type_label,
 )
+from core.kp_order_data import line_discount_percent  # noqa: E402
 from core.commercial_pricing import (  # noqa: E402
     VAT_RATE,
     calculate_total_cost as _calculate_total_cost,
@@ -282,16 +283,52 @@ def _parity_lines_for_embed(
     totals: Dict,
     catalog_path: Optional[str],
 ):
-    """Цели строк — сегодняшний _line_payable. None, если доставки нет."""
-    from core.delivery_invoice_parity import delivery_invoice_lines
+    """Цели строк. Равный неотрицательный процент — сегодняшняя общая скидка.
+
+    Смесь или минус считает каждую строку своим процентом и не вызывает
+    ``delivery_invoice_lines``.
+    """
+    from decimal import ROUND_HALF_UP
+
+    from core.delivery_invoice_parity import ParityLine, delivery_invoice_lines
     from core.invoice_export import _line_payable
+    from core.kp_order_data import (
+        line_discount_percent,
+        line_invoice_discount_amount,
+        line_invoice_payable,
+        uses_legacy_invoice_discount,
+    )
 
     shares = _delivery_shares_for_embed(order_data, totals, catalog_path)
     if sum(shares) <= 0:
         return None
     prices = [Decimal(str(price)) for price in unit_prices]
     counts = [max(0, int(item.get("qty") or 0)) for item in order_data]
-    offer = {"discount_percent": discount_percent}
+    percents = [line_discount_percent(item, discount_percent) for item in order_data]
+    if not uses_legacy_invoice_discount(percents):
+        rows: list[ParityLine] = []
+        vat_rate = Decimal(22) / Decimal(122)
+        kopeck = Decimal("0.01")
+        for price, count, percent, kopecks in zip(prices, counts, percents, shares):
+            share = None if kopecks == 0 else Decimal(kopecks) / Decimal(100)
+            payable = line_invoice_payable(price, count, percent, share)
+            discount = line_invoice_discount_amount(price, count, percent, share)
+            vat = (payable * vat_rate).quantize(kopeck, rounding=ROUND_HALF_UP)
+            unit = (payable / count).quantize(kopeck, rounding=ROUND_HALF_UP) if count else price
+            rows.append(
+                ParityLine(
+                    price=price.quantize(kopeck, rounding=ROUND_HALF_UP),
+                    discount_percent=Decimal(str(percent)),
+                    discount_amount=discount,
+                    net=payable - vat,
+                    vat=vat,
+                    payable=payable,
+                    invoice_unit_price=unit,
+                )
+            )
+        return rows
+    common = percents[0] if percents else float(discount_percent or 0)
+    offer = {"discount_percent": common}
     targets = [
         _line_payable(offer, {"price": price, "qty": count}, kopecks)
         for price, count, kopecks in zip(prices, counts, shares)
@@ -439,7 +476,8 @@ def generate_commercial_offer_xlsx(
         qty = item.get('qty', 0)
         unit_price = _resolve_line_unit_price(item, order_mode=order_mode)
         resolved_unit_prices.append(unit_price)
-        discounted_price = unit_price * (1 - discount_percent / 100)
+        line_percent = line_discount_percent(item, discount_percent)
+        discounted_price = unit_price * (1 - line_percent / 100)
 
         if unified:
             pt = line_product_type(item)

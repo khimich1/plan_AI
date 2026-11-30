@@ -1040,10 +1040,22 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
     setLineRowError(null);
     setStepError(null);
     try {
-      const body =
-        payload.sourceText !== undefined
-          ? { source_text: payload.sourceText }
-          : { qty: payload.qty };
+      const body: {
+        qty?: number;
+        source_text?: string;
+        discount_percent?: number;
+      } = {};
+      if (payload.discountPercent !== undefined) {
+        body.discount_percent = payload.discountPercent;
+      }
+      if (payload.sourceText !== undefined) {
+        body.source_text = payload.sourceText;
+        if (payload.qty !== undefined) {
+          body.qty = payload.qty;
+        }
+      } else if (payload.qty !== undefined) {
+        body.qty = payload.qty;
+      }
       const draft = await patchDraftLineMutation.mutateAsync({
         draftId: state.draftId,
         lineId,
