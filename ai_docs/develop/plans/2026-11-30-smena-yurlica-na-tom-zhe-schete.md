@@ -4,6 +4,7 @@
 **Status:** IMPLEMENT
 **Spec:** [`ai_docs/specs/smena-yurlica-na-tom-zhe-schete.md`](../../specs/smena-yurlica-na-tom-zhe-schete.md)
 **Idea:** [`ai_docs/ideas/smena-yurlica-na-tom-zhe-schete.md`](../../ideas/smena-yurlica-na-tom-zhe-schete.md)
+**Порядок записи заменён:** [`2026-11-30-knopka-ispravleniya-posle-smeny-yurlica.md`](2026-11-30-knopka-ispravleniya-posle-smeny-yurlica.md).
 
 ## Overview
 

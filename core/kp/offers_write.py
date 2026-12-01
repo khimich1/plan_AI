@@ -647,31 +647,66 @@ def commit_invoice_snapshot(
     *,
     status: str | None = None,
     warehouse: str | None = None,
+    counterparty_id: int | None = None,
 ) -> None:
-    """Пишет хеш снимка и, если задан, статус. Одна транзакция после файла."""
+    """Пишет хеш снимка и, если задан, статус. Одна транзакция после файла.
+
+    ``counterparty_id`` — клиент этого файла. Без аргумента колонка не меняется.
+    """
     conn = _connect(db_path)
     try:
         cur = conn.cursor()
-        if warehouse is None:
-            cur.execute(
-                "UPDATE KP_offers SET invoice_snapshot_hash = ? WHERE kp_id = ?",
-                (snapshot_hash, kp_id),
-            )
-        else:
-            cur.execute(
-                """
-                UPDATE KP_offers
-                SET invoice_snapshot_hash = ?, invoice_warehouse = ?
-                WHERE kp_id = ?
-                """,
-                (snapshot_hash, warehouse, kp_id),
-            )
+        assignments = ["invoice_snapshot_hash = ?"]
+        params: list[object] = [snapshot_hash]
+        if warehouse is not None:
+            assignments.append("invoice_warehouse = ?")
+            params.append(warehouse)
+        if counterparty_id is not None:
+            assignments.append("invoice_sent_counterparty_id = ?")
+            params.append(int(counterparty_id))
+        params.append(kp_id)
+        cur.execute(
+            f"UPDATE KP_offers SET {', '.join(assignments)} WHERE kp_id = ?",
+            params,
+        )
         if cur.rowcount == 0:
             raise ValueError("kp_missing")
         if status is not None and not update_kp_status(
             kp_id, status, db_path, _external_conn=conn
         ):
             raise ValueError("status_missing")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def remember_invoice_sent_counterparty_if_empty(
+    kp_id: int,
+    counterparty_id: int,
+    db_path: str = DEFAULT_DB,
+) -> None:
+    """Пишет клиента последнего файла, только если колонка ещё пустая."""
+    conn = _connect(db_path)
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            UPDATE KP_offers
+            SET invoice_sent_counterparty_id = ?
+            WHERE kp_id = ? AND invoice_sent_counterparty_id IS NULL
+            """,
+            (int(counterparty_id), int(kp_id)),
+        )
+        if cur.rowcount == 0:
+            exists = cur.execute(
+                "SELECT 1 FROM KP_offers WHERE kp_id = ?",
+                (int(kp_id),),
+            ).fetchone()
+            if exists is None:
+                raise ValueError("kp_missing")
         conn.commit()
     except Exception:
         conn.rollback()

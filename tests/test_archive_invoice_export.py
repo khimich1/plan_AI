@@ -513,6 +513,28 @@ def _snapshot(db_path: str) -> str | None:
     return row[0]
 
 
+def _card_counterparty(db_path: str, kp_id: int = 22) -> int | None:
+    with sqlite3.connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT counterparty_id FROM KP_offers WHERE kp_id = ?",
+            (kp_id,),
+        ).fetchone()
+    if row is None or row[0] is None:
+        return None
+    return int(row[0])
+
+
+def _sent_counterparty(db_path: str, kp_id: int = 22) -> int | None:
+    with sqlite3.connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT invoice_sent_counterparty_id FROM KP_offers WHERE kp_id = ?",
+            (kp_id,),
+        ).fetchone()
+    if row is None or row[0] is None:
+        return None
+    return int(row[0])
+
+
 def test_invoice_export_without_counterparty_keeps_archive_and_writes_no_file(
     tmp_path: Path,
 ) -> None:
@@ -664,6 +686,7 @@ def test_invoice_export_file_error_does_not_change_status(
 
     assert _status(db_path) == "в архиве"
     assert _warehouse(db_path) is None
+    assert _sent_counterparty(db_path) is None
 
 
 def _patch_gates(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1075,3 +1098,137 @@ def test_schema_without_kp31_does_not_insert_order_ids(tmp_path: Path) -> None:
 
     assert count[0] == 0
     assert _order_ids(db_path, 31) is None
+
+
+def test_sent_counterparty_column_stays_null_for_existing_rows(tmp_path: Path) -> None:
+    from core.kp_db_schema import _init_schema_impl, ensure_schema
+
+    db_path = str(tmp_path / "plita.db")
+    _init_schema_impl(db_path)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO KP_offers (creation_date, invoice_snapshot_hash)
+            VALUES ('01.01.2026', 'kept')
+            """
+        )
+        kp_id = int(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
+        conn.execute("ALTER TABLE KP_offers DROP COLUMN invoice_sent_counterparty_id")
+        conn.commit()
+
+    _init_schema_impl(db_path)
+    _init_schema_impl(db_path)
+    ensure_schema(db_path)
+    ensure_schema(db_path)
+
+    with sqlite3.connect(db_path) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(KP_offers)")}
+        stored = conn.execute(
+            """
+            SELECT invoice_snapshot_hash, invoice_sent_counterparty_id
+            FROM KP_offers WHERE kp_id = ?
+            """,
+            (kp_id,),
+        ).fetchone()
+    assert "invoice_sent_counterparty_id" in columns
+    assert stored == ("kept", None)
+
+
+def test_commit_invoice_snapshot_without_counterparty_still_writes_hash(
+    tmp_path: Path,
+) -> None:
+    from core.kp.offers_write import commit_invoice_snapshot
+
+    db_path = _seed_kp(tmp_path, status="на согласовании", snapshot="old")
+    party = _card_counterparty(db_path)
+
+    commit_invoice_snapshot(22, "hash-1", db_path)
+
+    assert _snapshot(db_path) == "hash-1"
+    assert _sent_counterparty(db_path) is None
+
+    commit_invoice_snapshot(22, "hash-2", db_path, counterparty_id=party)
+
+    assert _snapshot(db_path) == "hash-2"
+    assert _sent_counterparty(db_path) == party
+
+    commit_invoice_snapshot(22, "hash-3", db_path)
+
+    assert _snapshot(db_path) == "hash-3"
+    assert _sent_counterparty(db_path) == party
+
+
+def test_invoice_export_remembers_card_counterparty_after_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = _seed_kp(tmp_path)
+    export_dir = tmp_path / "exchange"
+    _patch_gates(monkeypatch)
+    service = _service(db_path, export_dir)
+    party = _card_counterparty(db_path)
+
+    details = service.export_invoice(
+        22, user={"id": 1, "role": "admin"}, warehouse=_WAREHOUSE
+    )
+
+    assert list(export_dir.glob("new_22_*.json"))
+    assert _sent_counterparty(db_path) == party == details.counterparty_id
+    assert details.correction_pending is False
+    assert "invoice_sent_counterparty_id" not in details.model_dump()
+
+
+def test_invoice_correction_remembers_card_counterparty_after_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = _seed_kp(tmp_path)
+    export_dir = tmp_path / "exchange"
+    _patch_gates(monkeypatch)
+    service = _service(db_path, export_dir)
+    service.export_invoice(22, user={"id": 1, "role": "admin"}, warehouse=_WAREHOUSE)
+    party = _card_counterparty(db_path)
+    _set_order_ids(db_path, "ЯР-77")
+    _set_qty(db_path, 5)
+
+    details = service.export_invoice_correction(22, user={"id": 1, "role": "admin"})
+
+    assert list(export_dir.glob("delta_22_*.json"))
+    assert _sent_counterparty(db_path) == party == details.counterparty_id
+    assert details.correction_pending is False
+    assert "invoice_sent_counterparty_id" not in details.model_dump()
+
+
+def test_null_sent_counterparty_same_composition_is_not_pending(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services.archive_service import ArchiveValidationError
+    from core.invoice_export import card_offer_from_kp, invoice_snapshot_hash
+
+    db_path = _seed_kp(
+        tmp_path,
+        status="на согласовании",
+        order_number="ЯР-1",
+        uid_order=_UID_ORDER,
+        uid_kp=_UID_KP,
+        snapshot="placeholder",
+    )
+    export_dir = tmp_path / "exchange"
+    _patch_gates(monkeypatch)
+    service = _service(db_path, export_dir)
+    raw = service.repository.get_by_id(22)
+    assert raw is not None
+    current = invoice_snapshot_hash(card_offer_from_kp(raw))
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "UPDATE KP_offers SET invoice_snapshot_hash = ? WHERE kp_id = 22",
+            (current,),
+        )
+        conn.commit()
+
+    details = service.get_details(22, user={"id": 1, "role": "admin"})
+
+    assert _sent_counterparty(db_path) is None
+    assert details.correction_pending is False
+    with pytest.raises(ArchiveValidationError, match="не изменил"):
+        service.export_invoice_correction(22, user={"id": 1, "role": "admin"})
+    assert _sent_counterparty(db_path) is None
+    assert list(export_dir.glob("*.json")) == []

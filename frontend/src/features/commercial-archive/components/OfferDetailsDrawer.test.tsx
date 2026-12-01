@@ -1917,10 +1917,24 @@ describe("OfferDetailsDrawer order card shelves", () => {
 
     expect(screen.getByText("Счёт 469")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Отправить исправление" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Отправить в 1С" })).not.toBeInTheDocument();
     expect(screen.getByLabelText("Процент скидки")).toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: /номер/i })).not.toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(uidOrder);
     expect(document.body).not.toHaveTextContent(uidKp);
+  });
+
+  it("does not show Отправить исправление while the offer is still in the archive", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве", null, { correction_pending: true, counterparty_id: 15 }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+
+    expect(screen.getByRole("button", { name: "Отправить в 1С" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Отправить исправление" })).not.toBeInTheDocument();
   });
 
   it("asks for payment when the invoice number is already stored", () => {

@@ -102,6 +102,7 @@ class KpArchiveRepository:
         *,
         status: str | None = None,
         warehouse: str | None = None,
+        counterparty_id: int | None = None,
     ) -> None:
         offers_write.commit_invoice_snapshot(
             kp_id,
@@ -109,6 +110,12 @@ class KpArchiveRepository:
             self.db_path,
             status=status,
             warehouse=warehouse,
+            counterparty_id=counterparty_id,
+        )
+
+    def remember_sent_counterparty_if_empty(self, kp_id: int, counterparty_id: int) -> None:
+        offers_write.remember_invoice_sent_counterparty_if_empty(
+            kp_id, counterparty_id, self.db_path
         )
 
     def set_paid_at(self, kp_id: int, paid_at: str | None) -> bool:

@@ -124,6 +124,17 @@ def _snapshot(db: str, kp_id: int) -> tuple:
         ).fetchone()
 
 
+def _sent_party(db: str, kp_id: int) -> int | None:
+    with sqlite3.connect(db) as conn:
+        row = conn.execute(
+            "SELECT invoice_sent_counterparty_id FROM KP_offers WHERE kp_id = ?",
+            (kp_id,),
+        ).fetchone()
+    if row is None or row[0] is None:
+        return None
+    return int(row[0])
+
+
 def _exchange_files(tmp_path: Path) -> list[Path]:
     directory = tmp_path / "exchange"
     if not directory.exists():
@@ -177,6 +188,7 @@ def test_swap_in_archive_without_contract_keeps_the_card(tmp_path: Path) -> None
         "7701000001",
         "770101001",
     )
+    assert _sent_party(db, kp_id) is None
     assert _exchange_files(tmp_path) == []
 
 
@@ -393,8 +405,42 @@ def test_swap_on_approval_writes_delta_then_card(
     _stamp_approval(db, kp_id, snapshot=current)
     before = _frozen_invoice(db, kp_id)
     client_id = int(seeded["client"]["id"])
+    other_id = int(seeded["other"]["id"])
 
-    details = service.bind_counterparty(kp_id, int(seeded["other"]["id"]), user=ADMIN)
+    details = service.bind_counterparty(kp_id, other_id, user=ADMIN)
+
+    assert _delta_files(tmp_path, kp_id) == []
+    assert _exchange_files(tmp_path) == []
+    assert details.customer_name == "ЛЮТИК ООО"
+    assert details.customer_inn == "7702000002"
+    assert details.customer_kpp == "770202002"
+    assert details.status == "на согласовании"
+    assert details.correction_pending is True
+    assert "invoice_sent_counterparty_id" not in details.model_dump()
+    assert _composition_hash(service, kp_id) == current
+    assert _sent_party(db, kp_id) == client_id
+    frozen, meta = _frozen_invoice(db, kp_id)
+    assert frozen[:5] == before[0][:5]
+    assert frozen[5] == current
+    assert meta == ("на согласовании", _PAID_AT)
+
+    back = service.bind_counterparty(kp_id, client_id, user=ADMIN)
+
+    assert _exchange_files(tmp_path) == []
+    assert back.customer_name == "РОМАШКА ООО"
+    assert back.correction_pending is False
+    assert _sent_party(db, kp_id) == client_id
+    with pytest.raises(ArchiveValidationError, match="Состав не изменился"):
+        service.export_invoice_correction(kp_id, user=ADMIN)
+    assert _exchange_files(tmp_path) == []
+
+    again = service.bind_counterparty(kp_id, other_id, user=ADMIN)
+
+    assert _exchange_files(tmp_path) == []
+    assert again.customer_name == "ЛЮТИК ООО"
+    assert again.correction_pending is True
+    assert _sent_party(db, kp_id) == client_id
+    sent = service.export_invoice_correction(kp_id, user=ADMIN)
 
     files = _delta_files(tmp_path, kp_id)
     assert len(files) == 1
@@ -408,20 +454,23 @@ def test_swap_on_approval_writes_delta_then_card(
     assert payload["Контрагент"]["Наименование"] == "ЛЮТИК ООО"
     assert payload["Контрагент"]["Код"] == "00-other"
     assert payload["Контрагент"]["ИНН"] == "7702000002"
+    assert payload["Контрагент"]["GUID"] in (None, "")
     assert payload["НомерДоговора"] == "1034/11/26"
     assert payload["Статус"] == "в архиве"
     assert payload["Склад"] == _WAREHOUSE
-    assert details.customer_name == "ЛЮТИК ООО"
-    assert details.customer_inn == "7702000002"
-    assert details.customer_kpp == "770202002"
-    assert details.status == "на согласовании"
-    assert details.correction_pending is False
-    frozen, meta = _frozen_invoice(db, kp_id)
-    assert frozen[:5] == before[0][:5]
-    assert frozen[5] == current
-    assert meta == ("на согласовании", _PAID_AT)
+    assert payload["Товары"][0]["Количество"] == 1
+    assert sent.correction_pending is False
+    assert sent.status == "на согласовании"
+    assert _sent_party(db, kp_id) == other_id
+    assert _frozen_invoice(db, kp_id)[0][5] == current
+    assert _frozen_invoice(db, kp_id)[1] == ("на согласовании", _PAID_AT)
 
-    back = service.bind_counterparty(kp_id, client_id, user=ADMIN)
+    returned = service.bind_counterparty(kp_id, client_id, user=ADMIN)
+
+    assert len(_delta_files(tmp_path, kp_id)) == 1
+    assert returned.customer_name == "РОМАШКА ООО"
+    assert returned.correction_pending is True
+    second_send = service.export_invoice_correction(kp_id, user=ADMIN)
     files = _delta_files(tmp_path, kp_id)
     assert len(files) == 2
     second = json.loads(files[-1].read_text(encoding="utf-8"))
@@ -433,8 +482,9 @@ def test_swap_on_approval_writes_delta_then_card(
     assert second["Контрагент"]["Код"] == "00-client"
     assert second["НомерДоговора"] == "0962/05/26"
     assert second["СуммаДокумента"] == payload["СуммаДокумента"]
-    assert back.customer_name == "РОМАШКА ООО"
-    assert back.status == "на согласовании"
+    assert second["Статус"] == "в архиве"
+    assert second_send.correction_pending is False
+    assert _sent_party(db, kp_id) == client_id
 
 
 def test_swap_on_approval_keeps_blank_inn_and_kpp(
@@ -443,6 +493,8 @@ def test_swap_on_approval_keeps_blank_inn_and_kpp(
     """Пустые ИНН и КПП нового юрлица не подменяются карточкой прежнего клиента."""
     db, service, kp_id, seeded = _approval_case(tmp_path, monkeypatch)
     other_id = int(seeded["other"]["id"])
+    current = _composition_hash(service, kp_id)
+    _stamp_approval(db, kp_id, snapshot=current)
     before = _snapshot(db, kp_id)
     assert before[2] == "7701000001"
     assert before[3] == "770101001"
@@ -454,6 +506,17 @@ def test_swap_on_approval_keeps_blank_inn_and_kpp(
         conn.commit()
 
     details = service.bind_counterparty(kp_id, other_id, user=ADMIN)
+
+    assert _delta_files(tmp_path, kp_id) == []
+    stored = _snapshot(db, kp_id)
+    assert stored[2] is None
+    assert stored[3] is None
+    assert details.status == "на согласовании"
+    assert details.customer_inn is None
+    assert details.customer_kpp is None
+    assert details.correction_pending is True
+
+    service.export_invoice_correction(kp_id, user=ADMIN)
 
     files = _delta_files(tmp_path, kp_id)
     assert len(files) == 1
@@ -467,14 +530,8 @@ def test_swap_on_approval_keeps_blank_inn_and_kpp(
     assert payload["Контрагент"]["КПП"] != before[3]
     assert payload["Контрагент"]["ИНН"] is None
     assert payload["Контрагент"]["КПП"] is None
-    stored = _snapshot(db, kp_id)
-    assert stored[2] is None
-    assert stored[3] is None
     assert stored[2] == payload["Контрагент"]["ИНН"]
     assert stored[3] == payload["Контрагент"]["КПП"]
-    assert details.status == "на согласовании"
-    assert details.customer_inn is None
-    assert details.customer_kpp is None
 
 
 def test_swap_on_approval_commits_hash_only_when_composition_already_differed(
@@ -486,13 +543,31 @@ def test_swap_on_approval_commits_hash_only_when_composition_already_differed(
         conn.commit()
     current = _composition_hash(service, kp_id)
     assert service.get_details(kp_id, user=ADMIN).correction_pending is True
+    client_id = int(seeded["client"]["id"])
 
     details = service.bind_counterparty(kp_id, int(seeded["other"]["id"]), user=ADMIN)
 
-    assert len(_delta_files(tmp_path, kp_id)) == 1
-    assert _frozen_invoice(db, kp_id)[0][5] == current
+    assert _delta_files(tmp_path, kp_id) == []
+    assert _frozen_invoice(db, kp_id)[0][5] == "stored-hash"
     assert details.status == "на согласовании"
-    assert details.correction_pending is False
+    assert details.correction_pending is True
+    assert _sent_party(db, kp_id) == client_id
+    assert _frozen_invoice(db, kp_id)[1] == ("на согласовании", _PAID_AT)
+
+    sent = service.export_invoice_correction(kp_id, user=ADMIN)
+
+    files = _delta_files(tmp_path, kp_id)
+    assert len(files) == 1
+    payload = json.loads(files[0].read_text(encoding="utf-8"))
+    assert payload["Клиент"] == "ЛЮТИК ООО"
+    assert payload["НомерДоговора"] == "1034/11/26"
+    assert payload["Номер_ЗК"] == _ORDER_NUMBER
+    assert payload["Товары"][0]["Количество"] == 2
+    assert payload["Статус"] == "в архиве"
+    assert sent.correction_pending is False
+    assert sent.status == "на согласовании"
+    assert _frozen_invoice(db, kp_id)[0][5] == current
+    assert _sent_party(db, kp_id) == int(seeded["other"]["id"])
     assert _frozen_invoice(db, kp_id)[1] == ("на согласовании", _PAID_AT)
 
 
@@ -525,6 +600,7 @@ def test_swap_on_approval_without_invoice_ids_writes_nothing(
 
     assert str(caught.value) == MSG_WAIT_NUMBER
     assert _snapshot(db, kp_id)[0] == "СТАРОЕ ИМЯ"
+    assert _sent_party(db, kp_id) is None
     assert _delta_files(tmp_path, kp_id) == []
     assert _exchange_files(tmp_path) == []
 
@@ -547,11 +623,14 @@ def test_swap_on_approval_bad_warehouse_writes_nothing(
         tmp_path, monkeypatch, warehouse=warehouse
     )
 
-    with pytest.raises(ArchiveValidationError) as caught:
-        service.bind_counterparty(kp_id, int(seeded["other"]["id"]), user=ADMIN)
+    details = service.bind_counterparty(kp_id, int(seeded["other"]["id"]), user=ADMIN)
 
+    assert details.customer_name == "ЛЮТИК ООО"
+    assert _exchange_files(tmp_path) == []
+    with pytest.raises(ArchiveValidationError) as caught:
+        service.export_invoice_correction(kp_id, user=ADMIN)
     assert str(caught.value) == message
-    assert _snapshot(db, kp_id)[0] == "СТАРОЕ ИМЯ"
+    assert _snapshot(db, kp_id)[0] == "ЛЮТИК ООО"
     assert _exchange_files(tmp_path) == []
 
 
@@ -559,17 +638,29 @@ def test_swap_file_error_keeps_the_card(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db, service, kp_id, seeded = _approval_case(tmp_path, monkeypatch)
+    current = _composition_hash(service, kp_id)
+    _stamp_approval(db, kp_id, snapshot=current)
+    calls: list[str] = []
 
     def boom(*_args, **_kwargs):
+        calls.append("write")
         raise OSError("disk")
 
     monkeypatch.setattr(service, "_write_invoice_file", boom)
 
-    with pytest.raises(OSError, match="disk"):
-        service.bind_counterparty(kp_id, int(seeded["other"]["id"]), user=ADMIN)
+    details = service.bind_counterparty(kp_id, int(seeded["other"]["id"]), user=ADMIN)
 
-    assert _snapshot(db, kp_id)[0] == "СТАРОЕ ИМЯ"
+    assert calls == []
+    assert details.customer_name == "ЛЮТИК ООО"
     assert _exchange_files(tmp_path) == []
+
+    with pytest.raises(OSError, match="disk"):
+        service.export_invoice_correction(kp_id, user=ADMIN)
+
+    assert calls == ["write"]
+    assert _snapshot(db, kp_id)[0] == "ЛЮТИК ООО"
+    assert _exchange_files(tmp_path) == []
+    assert service.get_details(kp_id, user=ADMIN).correction_pending is True
 
 
 def test_swap_card_error_keeps_file_and_old_name(
@@ -586,14 +677,15 @@ def test_swap_card_error_keeps_file_and_old_name(
     with pytest.raises(RuntimeError, match="card"):
         service.bind_counterparty(kp_id, int(seeded["other"]["id"]), user=ADMIN)
 
-    assert len(_delta_files(tmp_path, kp_id)) == 1
+    assert _delta_files(tmp_path, kp_id) == []
+    assert _exchange_files(tmp_path) == []
     assert _snapshot(db, kp_id)[0] == "СТАРОЕ ИМЯ"
     assert _frozen_invoice(db, kp_id)[0][5] == "stored-hash"
 
     monkeypatch.setattr(service.repository, "update_counterparty", original)
     details = service.bind_counterparty(kp_id, int(seeded["other"]["id"]), user=ADMIN)
 
-    assert len(_delta_files(tmp_path, kp_id)) == 2
+    assert _delta_files(tmp_path, kp_id) == []
     assert details.customer_name == "ЛЮТИК ООО"
     assert _snapshot(db, kp_id)[0] == "ЛЮТИК ООО"
 
@@ -620,6 +712,7 @@ def test_new_code_on_approval_without_contract_inserts_before_refusal(
     assert row is not None
     assert row["source"] == "manual"
     assert _snapshot(db, kp_id)[0] == "СТАРОЕ ИМЯ"
+    assert _sent_party(db, kp_id) is None
     assert _exchange_files(tmp_path) == []
 
 
@@ -642,4 +735,160 @@ def test_swap_rejects_statuses_after_approval(
 
     assert _snapshot(db, kp_id)[0] == "СТАРОЕ ИМЯ"
     assert _snapshot(db, kp_id)[1] == seeded["client"]["id"]
+    assert _sent_party(db, kp_id) is None
     assert _exchange_files(tmp_path) == []
+
+
+def test_same_party_on_approval_does_not_light_correction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, service, kp_id, seeded = _approval_case(tmp_path, monkeypatch)
+    current = _composition_hash(service, kp_id)
+    _stamp_approval(db, kp_id, snapshot=current)
+    client_id = int(seeded["client"]["id"])
+
+    details = service.bind_counterparty(kp_id, client_id, user=ADMIN)
+
+    assert details.customer_name == "СТАРОЕ ИМЯ"
+    assert details.correction_pending is False
+    assert _sent_party(db, kp_id) is None
+    assert _exchange_files(tmp_path) == []
+    assert _snapshot(db, kp_id)[0] == "СТАРОЕ ИМЯ"
+
+
+def test_payment_and_custom_specification_do_not_light_correction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import date
+
+    from core.specification_text import SpecificationChoice, specification_document
+
+    db, service, kp_id, seeded = _approval_case(tmp_path, monkeypatch)
+    current = _composition_hash(service, kp_id)
+    document = specification_document(
+        SpecificationChoice(
+            payment="custom",
+            term="by_date",
+            delivery="pickup",
+            custom_text="Оплата по счёту покупателя",
+            term_date=date(2026, 10, 1),
+        ),
+        spec_date="2026-09-18",
+        composition_hash=current,
+        has_piles=False,
+    )
+    stored_spec = json.dumps(document, ensure_ascii=False)
+    _stamp_approval(db, kp_id, snapshot=current)
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "UPDATE kp_meta SET paid_at = ? WHERE kp_id = ?",
+            ("2026-11-01T00:00:00", kp_id),
+        )
+        conn.execute(
+            "UPDATE KP_offers SET specification_json = ? WHERE kp_id = ?",
+            (stored_spec, kp_id),
+        )
+        conn.commit()
+
+    quiet = service.get_details(kp_id, user=ADMIN)
+
+    assert quiet.correction_pending is False
+    assert quiet.specification_stale_custom is False
+    assert quiet.paid_at == "2026-11-01T00:00:00"
+
+    swapped = service.bind_counterparty(kp_id, int(seeded["other"]["id"]), user=ADMIN)
+
+    assert _exchange_files(tmp_path) == []
+    assert swapped.correction_pending is True
+    assert swapped.specification_stale_custom is False
+    assert swapped.paid_at == "2026-11-01T00:00:00"
+    assert _frozen_invoice(db, kp_id)[0][4] == stored_spec
+    assert _composition_hash(service, kp_id) == current
+
+
+def test_archive_swap_then_invoice_remembers_the_new_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = fx.make_iso_db(tmp_path)
+    seeded = _seed_clients(db)
+    client_id = int(seeded["client"]["id"])
+    other_id = int(seeded["other"]["id"])
+    kp_id = _save_swap_kp(db, counterparty_id=client_id)
+    _insert_contract(db, counterparty_id=client_id, number="0962/05/26")
+    _insert_contract(db, counterparty_id=other_id, number="1034/11/26")
+    monkeypatch.setattr("app.services.archive_service.assert_invoice_guids", _allow_guid)
+    service = _service(db, tmp_path)
+
+    swapped = service.bind_counterparty(kp_id, other_id, user=ADMIN)
+
+    assert swapped.status == "в архиве"
+    assert swapped.customer_name == "ЛЮТИК ООО"
+    assert swapped.correction_pending is False
+    assert _exchange_files(tmp_path) == []
+    assert _sent_party(db, kp_id) == client_id
+
+    sent = service.export_invoice(kp_id, user=ADMIN, warehouse=_WAREHOUSE)
+
+    files = list((tmp_path / "exchange").glob(f"new_{kp_id}_*.json"))
+    assert len(files) == 1
+    assert list((tmp_path / "exchange").glob(f"delta_{kp_id}_*.json")) == []
+    payload = json.loads(files[0].read_text(encoding="utf-8"))
+    assert payload["Клиент"] == "ЛЮТИК ООО"
+    assert payload["НомерДоговора"] == "1034/11/26"
+    assert sent.status == "на согласовании"
+    assert sent.counterparty_id == other_id
+    assert sent.correction_pending is False
+    assert _sent_party(db, kp_id) == other_id
+
+
+def test_new_code_on_approval_with_contract_writes_card_without_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, service, kp_id, seeded = _approval_case(tmp_path, monkeypatch)
+    current = _composition_hash(service, kp_id)
+    _stamp_approval(db, kp_id, snapshot=current)
+    client_id = int(seeded["client"]["id"])
+
+    def active(_self, counterparty_id: int):
+        return {
+            "counterparty_id": int(counterparty_id),
+            "status": "нет",
+            "number": "1034/11/26",
+        }
+
+    monkeypatch.setattr(
+        "app.services.archive_service.SupplyContractRepository.get_active_by_counterparty",
+        active,
+    )
+
+    details = service.create_and_bind_counterparty(
+        kp_id,
+        name="МЭКОС ООО",
+        code_1c="00-00003495",
+        inn="3528264720",
+        kpp="201501001",
+        user=ADMIN,
+    )
+
+    assert details.customer_name == "МЭКОС ООО"
+    assert details.customer_inn == "3528264720"
+    assert details.customer_kpp == "201501001"
+    assert details.correction_pending is True
+    assert _exchange_files(tmp_path) == []
+    assert _sent_party(db, kp_id) == client_id
+    row = CounterpartiesRepository(db_path=db).get_by_code_1c("00-00003495")
+    assert row is not None
+    assert row["source"] == "manual"
+
+    sent = service.export_invoice_correction(kp_id, user=ADMIN)
+
+    files = _delta_files(tmp_path, kp_id)
+    assert len(files) == 1
+    payload = json.loads(files[0].read_text(encoding="utf-8"))
+    assert payload["Клиент"] == "МЭКОС ООО"
+    assert payload["Контрагент"]["ИНН"] == "3528264720"
+    assert payload["Контрагент"]["КПП"] == "201501001"
+    assert payload["НомерДоговора"] == "1034/11/26"
+    assert payload["Номер_ЗК"] == _ORDER_NUMBER
+    assert sent.correction_pending is False
+    assert _sent_party(db, kp_id) == details.counterparty_id

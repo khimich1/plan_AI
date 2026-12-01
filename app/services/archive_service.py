@@ -358,8 +358,8 @@ class ArchiveService:
         party = self._active_client(counterparty_id)
         if self._same_party(raw, party):
             return self.get_details(kp_id, user=user)
-        contract = self._contract_ready_for_swap(int(party["id"]))
-        self._apply_party_swap(kp_id, raw, party, contract)
+        self._contract_ready_for_swap(int(party["id"]))
+        self._record_party_swap(kp_id, raw, party)
         return self.get_details(kp_id, user=user)
 
     def create_and_bind_counterparty(
@@ -385,8 +385,8 @@ class ArchiveService:
         )
         if self._same_party(raw, party):
             return self.get_details(kp_id, user=user)
-        contract = self._contract_ready_for_swap(int(party["id"]))
-        self._apply_party_swap(kp_id, raw, party, contract)
+        self._contract_ready_for_swap(int(party["id"]))
+        self._record_party_swap(kp_id, raw, party)
         return self.get_details(kp_id, user=user)
 
     def _offer_for_party_swap(self, kp_id: int, user: dict) -> dict:
@@ -441,59 +441,28 @@ class ArchiveService:
             raise ArchiveValidationError(MSG_NEED_CONTRACT)
         return contract
 
-    def _apply_party_swap(
-        self,
-        kp_id: int,
-        raw: dict,
-        party: dict,
-        contract: dict,
-    ) -> None:
-        document = self._swap_document(raw, party, contract)
-        if document is not None:
-            self._write_invoice_file(kp_id, "update", document)
+    def _record_party_swap(self, kp_id: int, raw: dict, party: dict) -> None:
+        self._require_invoice_ids_when_on_approval(raw)
+        self._remember_sent_party_if_empty(kp_id, raw)
         self._write_party_snapshot(kp_id, party)
-        if document is not None:
-            self._commit_diverged_snapshot(kp_id, raw)
 
-    def _swap_document(
-        self,
-        raw: dict,
-        party: dict,
-        contract: dict,
-    ) -> dict[str, Any] | None:
+    def _require_invoice_ids_when_on_approval(self, raw: dict) -> None:
         if raw.get("status") != STATUS_ON_APPROVAL:
-            return None
-        ids = _invoice_order_ids(raw)
-        if ids is None:
+            return
+        if _invoice_order_ids(raw) is None:
             raise ArchiveValidationError(MSG_WAIT_INVOICE_NUMBER)
-        number, uid_order, uid_kp = ids
-        warehouse = _warehouse_for_correction(raw, None)
-        # raw ещё карточка прежнего клиента: имя, ИНН и КПП только из новой строки.
-        offer = self._invoice_offer_for_party(raw, party, from_party_only=True)
-        document, _ = self._build_stamped_invoice(
-            raw,
-            offer,
-            contract,
-            action="update",
-            warehouse=warehouse,
-            order_number=number,
-            uid_order=uid_order,
-            uid_kp=uid_kp,
-            party_id=int(party["id"]),
-        )
-        return document
 
-    def _commit_diverged_snapshot(self, kp_id: int, raw: dict) -> None:
-        # Та же формула, что у исправления состава: клиент в хеш не входит.
-        stored = str(raw.get("invoice_snapshot_hash") or "").strip()
-        current = invoice_snapshot_hash(card_offer_from_kp(raw))
-        if not stored or stored == current:
+    def _remember_sent_party_if_empty(self, kp_id: int, raw: dict) -> None:
+        if raw.get("invoice_sent_counterparty_id") is not None:
+            return
+        current = raw.get("counterparty_id")
+        if current is None:
             return
         try:
-            self.repository.commit_invoice_snapshot(kp_id, current)
+            self.repository.remember_sent_counterparty_if_empty(kp_id, int(current))
         except Exception as exc:
-            logger.exception("party swap snapshot commit failed for kp_id=%s", kp_id)
-            raise ArchiveError(f"Не удалось обновить снимок КП №{kp_id}") from exc
+            logger.exception("sent counterparty remember failed for kp_id=%s", kp_id)
+            raise ArchiveError(f"Не удалось запомнить клиента КП №{kp_id}") from exc
 
     def _write_party_snapshot(self, kp_id: int, party: dict) -> None:
         if not self.repository.update_counterparty(
@@ -537,7 +506,11 @@ class ArchiveService:
         self._write_invoice_file(kp_id, "create", document)
         try:
             self.repository.commit_invoice_snapshot(
-                kp_id, digest, status=STATUS_ON_APPROVAL, warehouse=name
+                kp_id,
+                digest,
+                status=STATUS_ON_APPROVAL,
+                warehouse=name,
+                counterparty_id=int(raw["counterparty_id"]),
             )
         except Exception as exc:
             logger.exception("invoice status commit failed for kp_id=%s", kp_id)
@@ -561,7 +534,8 @@ class ArchiveService:
             raise ArchiveValidationError(MSG_ORDER_IDS_MISSING)
         number, uid_order, uid_kp = ids
         current = invoice_snapshot_hash(card_offer_from_kp(raw))
-        if str(raw.get("invoice_snapshot_hash") or "") == current:
+        same_composition = str(raw.get("invoice_snapshot_hash") or "") == current
+        if same_composition and not _sent_party_differs(raw):
             raise ArchiveValidationError("Состав не изменился")
         offer, contract = self._invoice_offer(raw)
         name = _warehouse_for_correction(raw, warehouse)
@@ -577,7 +551,12 @@ class ArchiveService:
         )
         self._write_invoice_file(kp_id, "update", document)
         try:
-            self.repository.commit_invoice_snapshot(kp_id, digest, warehouse=name)
+            self.repository.commit_invoice_snapshot(
+                kp_id,
+                digest,
+                warehouse=name,
+                counterparty_id=int(raw["counterparty_id"]),
+            )
         except Exception as exc:
             logger.exception("invoice correction commit failed for kp_id=%s", kp_id)
             raise ArchiveError(f"Не удалось обновить снимок КП №{kp_id}") from exc
@@ -820,7 +799,8 @@ class ArchiveService:
         stored = str(raw.get("invoice_snapshot_hash") or "").strip()
         if not stored:
             return False
-        return invoice_snapshot_hash(card_offer_from_kp(raw)) != stored
+        composition_changed = invoice_snapshot_hash(card_offer_from_kp(raw)) != stored
+        return composition_changed or _sent_party_differs(raw)
 
     def _invoice_export_block(self, raw: dict) -> str | None:
         if raw.get("status") != STATUS_ARCHIVE:
@@ -2092,6 +2072,17 @@ def _concrete_spec_kwargs(raw: dict) -> dict[str, str | None]:
         "concrete_aggregate": aggregate,
         "concrete_spec_source": source,
     }
+
+
+def _sent_party_differs(raw: dict) -> bool:
+    """Пустая колонка сама по себе клиента не считает сменившимся."""
+    sent = raw.get("invoice_sent_counterparty_id")
+    if sent is None:
+        return False
+    current = raw.get("counterparty_id")
+    if current is None:
+        return True
+    return int(sent) != int(current)
 
 
 def _invoice_order_ids(raw: dict) -> tuple[str, str, str] | None:

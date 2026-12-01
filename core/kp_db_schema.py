@@ -797,6 +797,7 @@ def _init_supply_contract_schema(cur: sqlite3.Cursor) -> None:
         "ALTER TABLE KP_offers ADD COLUMN uid_order_1c TEXT",
         "ALTER TABLE KP_offers ADD COLUMN uid_kp_1c TEXT",
         "ALTER TABLE KP_offers ADD COLUMN invoice_snapshot_hash TEXT",
+        "ALTER TABLE KP_offers ADD COLUMN invoice_sent_counterparty_id INTEGER",
         "ALTER TABLE KP_offers ADD COLUMN invoice_warehouse TEXT",
         "ALTER TABLE KP_offers ADD COLUMN specification_json TEXT",
         "ALTER TABLE supply_contract ADD COLUMN okved TEXT",
