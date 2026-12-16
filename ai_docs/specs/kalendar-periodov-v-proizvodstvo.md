@@ -8,6 +8,8 @@
 > [`zavod-emkost-vizual-gate.md`](zavod-emkost-vizual-gate.md) (подневной гейт — не копировать клетку=день в этот диалог),
 > [`chestnyy-start-otlivki.md`](chestnyy-start-otlivki.md) (**поправка 2026-09-04:** дробь `occupied/ручка` в клетках и «Начало» = первый день с остатком; клик по-прежнему неделя, холды не красить в дни),
 > `MoveToProductionDialog.tsx`, `PromiseWeekStrip.tsx`, `app/services/promise_service.py`
+>
+> Жест «нажал Ёмкость» для этого диалога снят спекой [`emkost-ryadom-s-perevodom.md`](emkost-ryadom-s-perevodom.md): календарь виден сразу. Клетки, клик по неделе и поле срока эта спека не пересматривает.
 
 ---
 

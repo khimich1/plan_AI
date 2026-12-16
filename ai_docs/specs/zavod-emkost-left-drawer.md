@@ -7,6 +7,7 @@
 > **Статус:** approved — UX delta; automated verify ✅; Human QA pending; коммит только по просьбе  
 > **Связанные:** `Drawer` (`side="left"`), `MoveToProductionDialog`, `DeliveryScheduleDialog`,
 > `FactoryCapacityPanel`
+> **Снято для «В производство»:** открытие по кнопке отменено спекой [`emkost-ryadom-s-perevodom.md`](emkost-ryadom-s-perevodom.md). График поставок по-прежнему открывает ёмкость этой кнопкой.
 
 Эта спека **меняет только размещение UI**. Алгоритм светофора, backend gate,
 `capacity-snapshot`, отсутствие override — без изменений из родительской спеки.
