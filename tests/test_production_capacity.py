@@ -27,6 +27,21 @@ def test_get_day_capacity_default() -> None:
     assert get_day_capacity(date(2026, 8, 12), {}) == int(TRACKS_PER_DAY_DEFAULT)
 
 
+def test_unset_day_is_three_override_five_allowed_six_not_above_cap() -> None:
+    """День без настройки = 3. Переопределение 5 допустимо, 6 не остаётся 6."""
+    assert int(TRACKS_PER_DAY_DEFAULT) == 3
+    assert TRACKS_PER_DAY_HARD_CAP == 5
+    assert get_day_capacity("2026-08-12", {}) == 3
+    assert get_day_capacity("2026-08-12", {"2026-08-12": 5}) == 5
+    assert get_day_capacity("2026-08-12", {"2026-08-12": 6}) == TRACKS_PER_DAY_HARD_CAP
+
+
+def test_five_tracks_already_in_plan_leave_zero_free() -> None:
+    """День с 5 дорожками в плане даёт free = 0 и не уходит в минус."""
+    assert day_free_tracks("2026-08-12", {"2026-08-12": 5}, {"2026-08-12": 5}) == 0
+    assert day_free_tracks("2026-08-12", {}, {"2026-08-12": 5}) == 0
+
+
 def test_get_day_capacity_override_by_str_and_date_keys() -> None:
     overrides = {
         "2026-08-12": 4,

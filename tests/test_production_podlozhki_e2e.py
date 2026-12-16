@@ -20,7 +20,6 @@ FILL_TARGETS = [
     {"date": "2026-04-20", "tracks": 5},
     {"date": "2026-04-21", "tracks": 3},
 ]
-DEADLINE_UNTIL = "2026-04-25"
 URGENT_NAME = "ПБ 57-7,2"
 LATE_NAME = "ПБ 57-4,8"
 
@@ -207,7 +206,10 @@ def test_podlozhki_happy_path(
 
     analyze = production_api_client.post(
         f"{API_PREFIX}/analyze-substrates",
-        json={"fill_targets": FILL_TARGETS, "deadline_until": DEADLINE_UNTIL},
+        json={
+            "marked_kps": [{"kp_id": 1, "plate_ids": [urgent_plate_id]}],
+            "launch_date": "2026-04-20",
+        },
         cookies=production_admin_cookie,
     )
     assert analyze.status_code == 200, analyze.text

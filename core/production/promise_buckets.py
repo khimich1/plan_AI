@@ -7,7 +7,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from core.production.capacity import TRACKS_PER_DAY_HARD_CAP
+from core.production.capacity import TRACKS_PER_DAY_HARD_CAP, get_day_capacity
 from core.production_capacity import MAX_TRACK_LENGTH_M
 from core.work_calendar import is_working_day
 
@@ -68,6 +68,7 @@ class PromiseQuote:
     weeks: tuple[WeekBucket, ...]
     knob: int
     buffer: float
+    pour_days: tuple[tuple[date, int], ...] = ()
 
 
 def estimate_tracks(
@@ -81,12 +82,119 @@ def estimate_tracks(
     return max(0, int(math.ceil(raw - 1e-12)))
 
 
+def sum_track_estimates(
+    meters_by_kp: Sequence[float],
+    buffer: float = DEFAULT_TRACK_BUFFER,
+) -> int:
+    """Сумма ceil по каждому КП. Не ceil от суммы метров."""
+    return sum(estimate_tracks(meters, buffer) for meters in meters_by_kp)
+
+
 def clamp_promise_knob(value: int) -> int:
     return max(1, min(int(value), TRACKS_PER_DAY_HARD_CAP))
 
 
-def day_free(occupied: int, knob: int) -> int:
-    return max(0, int(knob) - max(0, int(occupied)))
+def day_free(
+    occupied: int,
+    knob: int,
+    *,
+    day_capacity: int | None = None,
+    workday: bool = True,
+) -> int:
+    """Свободно в слоте: ``max(0, min(ручка, ёмкость дня) − занято)``.
+
+    Без ``day_capacity`` остаётся прежняя формула ``ручка − занято``.
+    """
+    if not workday:
+        return 0
+    limit = int(knob)
+    if day_capacity is not None:
+        limit = min(limit, int(day_capacity))
+    return max(0, limit - max(0, int(occupied)))
+
+
+@dataclass(frozen=True, slots=True)
+class PoolStart:
+    day: date
+    free: int
+
+
+def slot_cap(
+    day: date,
+    *,
+    is_workday: Callable[[date], bool],
+    knob: int,
+    day_capacity: Mapping[date | str, int] | None = None,
+) -> int:
+    """0 в нерабочий день и в день с ёмкостью 0, иначе ``min(ручка, ёмкость)``."""
+    if not is_workday(day):
+        return 0
+    return max(0, min(int(knob), get_day_capacity(day, day_capacity or {})))
+
+
+def pool_start(
+    today: date,
+    is_workday: Callable[[date], bool],
+    day_free_of: Callable[[date], int],
+) -> PoolStart | None:
+    """Первый день не раньше завтра, который ``is_workday`` считает слотом."""
+    day = today + timedelta(days=1)
+    for _ in range(_HORIZON_SCAN_DAYS):
+        if is_workday(day):
+            return PoolStart(day=day, free=int(day_free_of(day)))
+        day += timedelta(days=1)
+    return None
+
+
+def avail(
+    start: PoolStart,
+    until: date,
+    day_free_of: Callable[[date], int],
+    is_workday: Callable[[date], bool],
+) -> int:
+    """Сумма свободного от ``start.day`` до ``until``. В день старта берётся ``start.free``."""
+    if until < start.day:
+        return 0
+    total = int(start.free)
+    day = start.day + timedelta(days=1)
+    while day <= until:
+        if is_workday(day):
+            total += int(day_free_of(day))
+        day += timedelta(days=1)
+    return total
+
+
+def earliest_date(
+    today: date,
+    is_workday: Callable[[date], bool],
+    day_free_of: Callable[[date], int],
+) -> date | None:
+    start = pool_start(today, is_workday, day_free_of)
+    return None if start is None else start.day
+
+
+def check_from_pool(
+    need: int,
+    today: date,
+    until: date,
+    is_workday: Callable[[date], bool],
+    day_free_of: Callable[[date], int],
+) -> bool:
+    start = pool_start(today, is_workday, day_free_of)
+    if start is None:
+        return False
+    return avail(start, until, day_free_of, is_workday) >= int(need)
+
+
+def layout_from_pool(
+    today: date,
+    is_workday: Callable[[date], bool],
+    day_free_of: Callable[[date], int],
+) -> tuple[tuple[date, int], ...]:
+    start = pool_start(today, is_workday, day_free_of)
+    if start is None:
+        return ()
+    return ((start.day, start.free),)
 
 
 def solo_days(tracks: int, knob: int) -> int:
@@ -171,16 +279,26 @@ def _count_remaining_workdays(
     range_end: date,
     occupancy: OccupancyMap,
     is_workday: Callable[[date], bool],
-) -> tuple[int, int]:
+    *,
+    knob: int,
+    day_capacity: Mapping[date | str, int] | None = None,
+) -> tuple[int, int, int]:
     workdays = 0
     planned = 0
+    capacity = 0
     day = range_start
     while day <= range_end:
         if is_workday(day):
             workdays += 1
+            capacity += slot_cap(
+                day,
+                is_workday=is_workday,
+                knob=knob,
+                day_capacity=day_capacity,
+            )
             planned += _lookup_int(occupancy, day)
         day += timedelta(days=1)
-    return workdays, planned
+    return workdays, planned, capacity
 
 
 def build_weeks(
@@ -192,6 +310,7 @@ def build_weeks(
     knob: int = DEFAULT_PROMISE_TRACKS_PER_DAY,
     week_count: int = 12,
     is_workday: Callable[[date], bool] | None = None,
+    day_capacity: Mapping[date | str, int] | None = None,
 ) -> list[WeekBucket]:
     """ISO weeks from tomorrow (first week is partial). Occupancy is required."""
     occ = _require_occupancy(occupancy)
@@ -204,14 +323,19 @@ def build_weeks(
     weeks: list[WeekBucket] = []
     for _ in range(max(0, int(week_count))):
         sunday = cursor + timedelta(days=_WEEK_DAYS - 1)
-        workdays, planned = _count_remaining_workdays(
-            max(tomorrow, cursor), sunday, occ, workday_fn
+        workdays, planned, capacity = _count_remaining_workdays(
+            max(tomorrow, cursor),
+            sunday,
+            occ,
+            workday_fn,
+            knob=k,
+            day_capacity=day_capacity,
         )
         weeks.append(
             WeekBucket(
                 week_start=cursor,
                 workdays=workdays,
-                capacity=workdays * k,
+                capacity=capacity,
                 planned=planned,
                 promised=_lookup_int(promised, cursor),
                 held=_lookup_int(held, cursor),
@@ -310,20 +434,46 @@ def pack_pour(
     knob: int,
     is_workday: Callable[[date], bool],
     horizon_days: int = _HORIZON_SCAN_DAYS,
+    day_capacity: Mapping[date | str, int] | None = None,
 ) -> PourPlan | None:
     """Daily pour from tomorrow: day remainder, week.free leftover, remaining tracks."""
     if tracks <= 0:
         return None
     k = clamp_promise_knob(knob)
+    caps = day_capacity or {}
+
+    def _open(day: date) -> bool:
+        return bool(is_workday(day)) and slot_cap(
+            day, is_workday=is_workday, knob=k, day_capacity=caps
+        ) > 0
+
+    def _free(day: date) -> int:
+        return day_free(
+            _lookup_int(occupancy, day),
+            k,
+            day_capacity=get_day_capacity(day, caps),
+            workday=bool(is_workday(day)),
+        )
+
+    start = pool_start(today, _open, _free)
+    if start is None:
+        return None
     buckets = {week.week_start: week for week in weeks}
     taken_in_week: dict[date, int] = {}
     remaining = int(tracks)
     allocs: list[tuple[date, int]] = []
-    for offset in range(1, max(1, int(horizon_days)) + 1):
-        day = today + timedelta(days=offset)
-        if not is_workday(day):
+    limit = today + timedelta(days=max(1, int(horizon_days)))
+    day = start.day
+    while day <= limit:
+        if day == start.day:
+            day_left = start.free
+        elif _open(day):
+            day_left = _free(day)
+        else:
+            day_left = 0
+        if day_left <= 0:
+            day += timedelta(days=1)
             continue
-        day_left = day_free(_lookup_int(occupancy, day), k)
         week = iso_week_start(day)
         bucket = buckets.get(week)
         week_left = (bucket.free - taken_in_week.get(week, 0)) if bucket else 0
@@ -334,6 +484,7 @@ def pack_pour(
             taken_in_week[week] = taken_in_week.get(week, 0) + take
         if remaining == 0:
             break
+        day += timedelta(days=1)
     if not allocs or remaining > 0:
         return None
     first = allocs[0][0]
@@ -343,7 +494,12 @@ def pack_pour(
         return None
     return PourPlan(
         first_pour_date=first,
-        first_pour_free=day_free(_lookup_int(occupancy, first), k),
+        first_pour_free=day_free(
+            _lookup_int(occupancy, first),
+            k,
+            day_capacity=get_day_capacity(first, caps),
+            workday=True,
+        ),
         solo_date=solo,
         solo_week_end_date=week_end,
         allocations=tuple(allocs),
@@ -369,6 +525,7 @@ def build_quote(
     buffer: float = DEFAULT_TRACK_BUFFER,
     is_workday: Callable[[date], bool] | None = None,
     occupancy: OccupancyMap | None = None,
+    day_capacity: Mapping[date | str, int] | None = None,
 ) -> PromiseQuote:
     workday_fn = _resolve_workday(is_workday)
     k = clamp_promise_knob(knob)
@@ -376,7 +533,13 @@ def build_quote(
     days = solo_days(tracks, k)
     occ: OccupancyMap = occupancy if occupancy is not None else {}
     pour = pack_pour(
-        tracks, occ, weeks, today=today, knob=k, is_workday=workday_fn
+        tracks,
+        occ,
+        weeks,
+        today=today,
+        knob=k,
+        is_workday=workday_fn,
+        day_capacity=day_capacity,
     )
     if pour is None:
         finish = nth_workday_on_or_after(today + timedelta(days=1), days, workday_fn)
@@ -395,6 +558,7 @@ def build_quote(
             weeks=tuple(weeks),
             knob=k,
             buffer=buffer,
+            pour_days=(),
         )
     return PromiseQuote(
         tracks=tracks,
@@ -408,6 +572,7 @@ def build_quote(
         weeks=tuple(weeks),
         knob=k,
         buffer=buffer,
+        pour_days=tuple((day, take) for day, take in pour.allocations if take >= 1),
     )
 
 
@@ -419,12 +584,20 @@ __all__ = [
     "PromiseQuote",
     "PromiseWindow",
     "WeekBucket",
+    "PoolStart",
     "allocate",
+    "avail",
     "build_quote",
     "build_weeks",
+    "check_from_pool",
     "clamp_promise_knob",
     "day_free",
+    "earliest_date",
     "estimate_tracks",
+    "sum_track_estimates",
+    "layout_from_pool",
+    "pool_start",
+    "slot_cap",
     "iso_week_start",
     "last_workday_of_week",
     "nth_workday_on_or_after",

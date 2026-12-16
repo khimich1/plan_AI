@@ -2,10 +2,12 @@ import { useEffect, useMemo, useRef } from "react";
 import { Input } from "@/shared/ui/Field";
 import type { KpCandidateItem } from "@/features/production/types/production";
 import type { ProductionEstimate } from "@/features/production/lib/productionEstimate";
+import { columnDue, inProductionTracks, poursWithLabel } from "@/features/production/lib/dueColumn";
 import { subTdStyle, subThStyle, tdStyle } from "./tableStyles";
 
 export type KpCandidateRowProps = {
   kp: KpCandidateItem;
+  peers?: KpCandidateItem[];
   isExpanded: boolean;
   isChecked: boolean;
   isIndeterminate: boolean;
@@ -24,6 +26,7 @@ export type KpCandidateRowProps = {
 
 export const KpCandidateRow = ({
   kp,
+  peers,
   isExpanded,
   isChecked,
   isIndeterminate,
@@ -49,6 +52,10 @@ export const KpCandidateRow = ({
   }, [isIndeterminate]);
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const due = columnDue(kp);
+  const together = poursWithLabel(kp, peers ?? [kp]);
+  const tracks = inProductionTracks(kp);
+  const invoice = (kp.order_number_1c ?? "").trim();
 
   return (
     <>
@@ -83,12 +90,37 @@ export const KpCandidateRow = ({
         </td>
         <td style={tdStyle}>{kp.kp_id}</td>
         <td style={tdStyle}>{kp.customer_name || "—"}</td>
-        <td style={tdStyle}>{kp.execution_terms || "—"}</td>
+        <td style={tdStyle}>
+          <div
+            aria-label="Выполнить до"
+            title={due.termsHint ?? undefined}
+            data-overdue={due.overdue ? "true" : "false"}
+            style={{
+              color: due.overdue ? "#b42318" : "#101828",
+              fontWeight: due.overdue ? 700 : 400,
+            }}
+          >
+            <span>{due.label}</span>
+            {kp.has_delivery_batch ? (
+              <span aria-label="Партия поставки" style={{ marginLeft: "0.35rem" }}>
+                ●
+              </span>
+            ) : null}
+            {together ? (
+              <div style={{ color: "#475467", fontWeight: 400, fontSize: "0.8rem" }}>
+                {together}
+              </div>
+            ) : null}
+          </div>
+        </td>
+        <td style={tdStyle} aria-label="Счёт 1С">
+          {invoice || "—"}
+        </td>
         <td style={tdStyle}>{kp.completion_pct.toFixed(0)}%</td>
         <td style={tdStyle}>{kp.in_plan_pct.toFixed(0)}%</td>
         <td style={tdStyle}>{kp.total_length_m.toFixed(1)}</td>
-        <td style={tdStyle}>
-          {rowEstimate ? `~${rowEstimate.estimated_tracks}` : "—"}
+        <td style={tdStyle} aria-label="Оценка дорожек">
+          {tracks}
         </td>
         <td style={tdStyle}>
           {rowEstimate ? `~${rowEstimate.estimated_days}` : "—"}
@@ -102,7 +134,7 @@ export const KpCandidateRow = ({
       {isExpanded && (
         <tr style={{ background: "#fafbff" }}>
           <td style={{ padding: 0 }} />
-          <td colSpan={10} style={{ padding: "0.5rem 0.75rem 0.85rem" }}>
+          <td colSpan={11} style={{ padding: "0.5rem 0.75rem 0.85rem" }}>
             {totalPlates === 0 ? (
               <div style={{ color: "#475467" }}>
                 У этой КП нет плит со статусом «в производстве».

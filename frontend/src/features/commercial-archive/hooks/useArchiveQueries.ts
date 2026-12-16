@@ -9,6 +9,8 @@ import type {
   ArchiveSearchState,
   ArchiveSection,
   KpReadinessPositionsResponse,
+  ProductionCompanion,
+  ProductionCompanyPreview,
   ProductionEstimate,
   SpecificationChoicePayload,
   SpecificationView,
@@ -33,6 +35,9 @@ export const archiveKeys = {
   detail: (kpId: number) => ["archive", "offer", kpId] as const,
   specification: (kpId: number) => ["archive", "specification", kpId] as const,
   readinessPositions: (kpId: number) => ["archive", "readiness-positions", kpId] as const,
+  companions: (kpId: number) => ["archive", "production-companions", kpId] as const,
+  companyPreview: (kpId: number, kpIds: number[]) =>
+    ["archive", "production-company-preview", kpId, kpIds] as const,
   search: (state: ArchiveSearchState) =>
     [
       "archive",
@@ -234,11 +239,32 @@ export const useDeleteOfferMutation = () => {
   });
 };
 
+export const useProductionCompanionsQuery = (kpId: number | null) =>
+  useQuery<ProductionCompanion[]>({
+    queryKey: archiveKeys.companions(kpId ?? -1),
+    queryFn: () => archiveApi.listProductionCompanions(kpId as number),
+    enabled: kpId !== null,
+  });
+
+export const useProductionCompanyPreviewQuery = (kpId: number | null, kpIds: number[]) =>
+  useQuery<ProductionCompanyPreview>({
+    queryKey: archiveKeys.companyPreview(kpId ?? -1, kpIds),
+    queryFn: () => archiveApi.previewProductionCompany(kpId as number, kpIds),
+    enabled: kpId !== null && kpIds.length > 0,
+  });
+
 export const useMoveToProductionMutation = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ kpId, executionTerms }: { kpId: number; executionTerms: string }) =>
-      archiveApi.moveToProduction(kpId, executionTerms),
+    mutationFn: ({
+      kpId,
+      executionTerms,
+      kpIds = [],
+    }: {
+      kpId: number;
+      executionTerms: string;
+      kpIds?: number[];
+    }) => archiveApi.moveToProduction(kpId, executionTerms, kpIds),
     onSuccess: (offer) => {
       queryClient.setQueryData(archiveKeys.detail(offer.kp_id), offer);
       queryClient.invalidateQueries({ queryKey: archiveKeys.all });

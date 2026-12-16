@@ -669,7 +669,9 @@ def test_move_to_production_ok(
 
     assert response.status_code == 200
     assert response.json()["status"] == "в работе"
-    fake_service.move_to_production.assert_called_once_with(42, "5 дней", user=TESTER_USER)
+    fake_service.move_to_production.assert_called_once_with(
+        42, "5 дней", user=TESTER_USER, kp_ids=[]
+    )
 
 
 def test_move_to_production_validation_error(
@@ -709,6 +711,62 @@ def test_move_to_production_promise_gate_returns_earliest(
 
     assert response.status_code == 400
     assert "04.09.2026" in response.json()["detail"]
+
+
+def test_move_to_production_passes_kp_ids(
+    client: TestClient,
+    auth_cookie: dict[str, str],
+    fake_service: MagicMock,
+) -> None:
+    fake_service.move_to_production.return_value = _fake_details(status="в работе")
+
+    response = client.post(
+        "/api/v1/commercial/archive/42/move-to-production",
+        json={"execution_terms": "15.10.2026", "kp_ids": [2, 2, 1]},
+        cookies=auth_cookie,
+    )
+
+    assert response.status_code == 200
+    fake_service.move_to_production.assert_called_once_with(
+        42, "15.10.2026", user=TESTER_USER, kp_ids=[2, 2, 1]
+    )
+
+
+def test_move_to_production_no_room_body_has_no_new_fields(
+    client: TestClient,
+    auth_cookie: dict[str, str],
+    fake_service: MagicMock,
+) -> None:
+    from datetime import date
+
+    from app.services.promise_service import PromiseNoRoomError
+
+    fake_service.move_to_production.side_effect = PromiseNoRoomError(
+        requested_date=date(2026, 9, 3),
+        earliest_date=date(2026, 9, 7),
+        blocker=None,
+        far_warning=False,
+        far_weeks=4,
+    )
+
+    response = client.post(
+        "/api/v1/commercial/archive/42/move-to-production",
+        json={"execution_terms": "03.09.2026", "kp_ids": [2]},
+        cookies=auth_cookie,
+    )
+
+    assert response.status_code == 409
+    body = response.json()["detail"]
+    assert set(body) == {
+        "code",
+        "requested_date",
+        "earliest_date",
+        "blocker",
+        "far_warning",
+        "far_weeks",
+    }
+    assert body["code"] == "promise_no_room"
+    assert body["earliest_date"] == "2026-09-07"
 
 
 def test_move_to_production_archive_error_returns_500(
@@ -2758,5 +2816,345 @@ def test_specification_file_pdf_without_soffice_is_503_not_xlsx(
     assert response.json()["detail"] == _LIBREOFFICE_DETAIL
     assert response.headers["content-type"].startswith("application/json")
     assert not response.content.startswith(b"PK")
+
+
+def _companions_client(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    opened: dict,
+    rows: list[dict],
+) -> CsrfAwareTestClient:
+    from app.services.archive_service import ArchiveService
+
+    repository = MagicMock()
+    repository.db_path = str(tmp_path / "plita.db")
+    repository.get_by_id.return_value = opened
+    repository.list_by_status.return_value = rows
+    monkeypatch.setenv("APP_SECRET_KEY", "test-secret-key-for-pytest-must-be-32-chars-min")
+    get_settings.cache_clear()
+    patch_auth_users(
+        monkeypatch,
+        [
+            {
+                "id": 1,
+                "username": "tester",
+                "role": "admin",
+                "manager_id": None,
+                "is_active": 1,
+                "created_at": "2026-01-01 00:00:00",
+                "session_version": 0,
+            }
+        ],
+    )
+    app = create_app()
+    service = ArchiveService(repository=repository, outputs_dir=tmp_path)
+    app.dependency_overrides[get_archive_service] = lambda: service
+    return CsrfAwareTestClient(app)
+
+
+def _companion_http_row(kp_id: int, **extra: object) -> dict:
+    base = {
+        "kp_id": kp_id,
+        "customer_name": f"Клиент {kp_id}",
+        "order_number_1c": f"СЧ-{kp_id}",
+        "status": "на согласовании",
+        "paid_at": "2026-09-28T10:00:00",
+        "product_type": "plates",
+        "specification_json": (
+            '{"payment":"prepay_100","term":"by_date","term_date":"2026-10-01",'
+            '"delivery":"pickup","spec_date":"2026-09-18","composition_hash":"x"}'
+        ),
+        "counterparty_id": 15,
+        "plates": [{"length_m": 10, "qty": 1}],
+        "owner_user_id": 1,
+    }
+    base.update(extra)
+    return base
+
+
+def test_production_companions_returns_ready_plates(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """HTTP-список: плиты и пустой тип, без чужих типов и серого гейта."""
+    from core.production.promise_buckets import estimate_tracks
+
+    spec_stale = (
+        '{"payment":"custom","term":"by_date","term_date":"2026-10-01",'
+        '"delivery":"pickup","spec_date":"2026-09-18",'
+        '"custom_text":"Два транша по договорённости сторон.",'
+        '"composition_hash":"stale"}'
+    )
+    opened = _companion_http_row(25)
+    http = _companions_client(
+        tmp_path,
+        monkeypatch,
+        opened=opened,
+        rows=[
+            _companion_http_row(30),
+            opened,
+            _companion_http_row(12),
+            _companion_http_row(20, product_type=""),
+            _companion_http_row(18, counterparty_id=None, customer_name="Без контрагента"),
+            _companion_http_row(40, product_type="mixed"),
+            _companion_http_row(41, product_type="piles"),
+            _companion_http_row(42, product_type="steps"),
+            _companion_http_row(43, product_type="marches"),
+            _companion_http_row(44, product_type="bridge_piles"),
+            _companion_http_row(45, product_type="composite_piles"),
+            _companion_http_row(46, product_type="fbs"),
+            _companion_http_row(50, order_number_1c=""),
+            _companion_http_row(51, paid_at=None),
+            _companion_http_row(52, specification_json=None),
+            _companion_http_row(53, specification_json=spec_stale),
+            _companion_http_row(54, status="в работе"),
+        ],
+    )
+
+    response = http.get(
+        "/api/v1/commercial/archive/25/production-companions",
+        cookies=_tester_cookie(),
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["kp_id"] for item in body] == [25, 12, 18, 20, 30]
+    assert body[0]["locked"] is True
+    assert all(item["locked"] is False for item in body[1:])
+    assert body[0]["customer_name"] == "Клиент 25"
+    assert body[0]["order_number_1c"] == "СЧ-25"
+    assert body[0]["tracks"] == estimate_tracks(10)
+    assert body[2]["customer_name"] == "Без контрагента"
+
+
+def test_production_companions_empty_for_open_mixed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opened = _companion_http_row(7, product_type="mixed", customer_name="Смесь")
+    http = _companions_client(
+        tmp_path,
+        monkeypatch,
+        opened=opened,
+        rows=[opened, _companion_http_row(8)],
+    )
+
+    response = http.get(
+        "/api/v1/commercial/archive/7/production-companions",
+        cookies=_tester_cookie(),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def _preview_http(
+    db_path: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> CsrfAwareTestClient:
+    from app.services.promise_service import PromiseService
+
+    monkeypatch.setenv("APP_SECRET_KEY", "test-secret-key-for-pytest-must-be-32-chars-min")
+    get_settings.cache_clear()
+    patch_auth_users(
+        monkeypatch,
+        [
+            {
+                "id": 1,
+                "username": "tester",
+                "role": "admin",
+                "manager_id": None,
+                "is_active": 1,
+                "created_at": "2026-01-01 00:00:00",
+                "session_version": 0,
+            }
+        ],
+    )
+    app = create_app()
+    app.dependency_overrides[get_promise_service] = lambda: PromiseService(
+        db_path=db_path,
+        occupancy_loader=lambda: {},
+        today=date(2026, 9, 2),
+        is_workday=lambda day: day.weekday() < 5,
+        week_count=3,
+    )
+    return CsrfAwareTestClient(app)
+
+
+def test_production_company_preview_returns_sum_day(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core.production_capacity import MAX_TRACK_LENGTH_M
+    from tests.test_promise_service import _fresh_db, _seed_ready_plate
+    from core.kp_db_common import _connect
+
+    db_path = _fresh_db(tmp_path, "preview.db")
+    with _connect(db_path) as conn:
+        _seed_ready_plate(conn, 1, length_m=MAX_TRACK_LENGTH_M * 4)
+        _seed_ready_plate(conn, 2, length_m=MAX_TRACK_LENGTH_M * 4)
+        conn.commit()
+    http = _preview_http(db_path, monkeypatch)
+
+    response = http.get(
+        "/api/v1/commercial/archive/1/production-company-preview?kp_ids=2,2,1",
+        cookies=_tester_cookie(),
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["tracks"] == 8
+    assert body["solo_date"] == "2026-09-07"
+    assert body["pour_days"] == [
+        {"date": "2026-09-03", "tracks": 3},
+        {"date": "2026-09-04", "tracks": 3},
+        {"date": "2026-09-07", "tracks": 2},
+    ]
+
+
+def test_production_company_preview_foreign_type_is_400(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core.production_capacity import MAX_TRACK_LENGTH_M
+    from tests.test_promise_service import _fresh_db, _promise_count, _seed_ready_plate
+    from core.kp_db_common import _connect
+
+    db_path = _fresh_db(tmp_path, "preview-400.db")
+    with _connect(db_path) as conn:
+        _seed_ready_plate(conn, 1, length_m=MAX_TRACK_LENGTH_M)
+        _seed_ready_plate(conn, 2, length_m=MAX_TRACK_LENGTH_M, product_type="piles")
+        conn.commit()
+    before = _promise_count(db_path)
+    http = _preview_http(db_path, monkeypatch)
+
+    response = http.get(
+        "/api/v1/commercial/archive/1/production-company-preview?kp_ids=2",
+        cookies=_tester_cookie(),
+    )
+
+    assert response.status_code == 400
+    assert _promise_count(db_path) == before
+
+
+def test_promise_hold_body_uses_the_field_date(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core.kp_db_common import _connect
+    from core.production_capacity import MAX_TRACK_LENGTH_M
+    from tests.test_promise_service import _fresh_db, _seed_ready_plate, _service
+
+    db_path = _fresh_db(tmp_path, "hold-date.db")
+    with _connect(db_path) as conn:
+        _seed_ready_plate(conn, 1, length_m=MAX_TRACK_LENGTH_M)
+        conn.commit()
+    week_end = _service(db_path).get_quote(1, user={"id": 1, "role": "admin"}).window
+    assert week_end is not None
+    http = _preview_http(db_path, monkeypatch)
+
+    response = http.post(
+        "/api/v1/commercial/archive/1/promise-hold",
+        json={"execution_terms": "10.09.2026"},
+        cookies=_tester_cookie(),
+    )
+
+    assert response.status_code == 201
+    assert response.json()["promised_date"] == "2026-09-10"
+    assert response.json()["promised_date"] != week_end.promised_date.isoformat()
+    with _connect(db_path) as conn:
+        status = conn.execute(
+            "SELECT status FROM kp_meta WHERE kp_id = 1"
+        ).fetchone()[0]
+    assert status == "на согласовании"
+
+
+def test_promise_hold_without_body_uses_week_end(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core.kp_db_common import _connect
+    from core.production_capacity import MAX_TRACK_LENGTH_M
+    from tests.test_promise_service import _fresh_db, _seed_ready_plate, _service
+
+    db_path = _fresh_db(tmp_path, "hold-week.db")
+    with _connect(db_path) as conn:
+        _seed_ready_plate(conn, 1, length_m=MAX_TRACK_LENGTH_M)
+        conn.commit()
+    week_end = _service(db_path).get_quote(1, user={"id": 1, "role": "admin"}).window
+    assert week_end is not None
+    http = _preview_http(db_path, monkeypatch)
+
+    response = http.post(
+        "/api/v1/commercial/archive/1/promise-hold",
+        cookies=_tester_cookie(),
+    )
+
+    assert response.status_code == 201
+    assert response.json()["promised_date"] == week_end.promised_date.isoformat()
+
+
+def test_promise_hold_no_room_is_409_and_writes_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core.kp_db_common import _connect
+    from core.production_capacity import MAX_TRACK_LENGTH_M
+    from tests.test_promise_service import _fresh_db, _promise_count, _seed_ready_plate
+
+    db_path = _fresh_db(tmp_path, "hold-409.db")
+    with _connect(db_path) as conn:
+        _seed_ready_plate(conn, 1, length_m=MAX_TRACK_LENGTH_M)
+        conn.commit()
+    http = _preview_http(db_path, monkeypatch)
+
+    response = http.post(
+        "/api/v1/commercial/archive/1/promise-hold",
+        json={"execution_terms": "05.09.2026"},
+        cookies=_tester_cookie(),
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "promise_no_room"
+    assert _promise_count(db_path) == 0
+
+
+def test_promise_hold_delete_releases_and_keeps_status(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core.kp_db_common import _connect
+    from core.production_capacity import MAX_TRACK_LENGTH_M
+    from tests.test_promise_service import _fresh_db, _seed_ready_plate
+
+    db_path = _fresh_db(tmp_path, "hold-delete.db")
+    with _connect(db_path) as conn:
+        _seed_ready_plate(conn, 1, length_m=MAX_TRACK_LENGTH_M)
+        conn.commit()
+    http = _preview_http(db_path, monkeypatch)
+    created = http.post(
+        "/api/v1/commercial/archive/1/promise-hold",
+        json={"execution_terms": "10.09.2026"},
+        cookies=_tester_cookie(),
+    )
+    assert created.status_code == 201
+
+    response = http.delete(
+        "/api/v1/commercial/archive/1/promise-hold",
+        cookies=_tester_cookie(),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "released"
+    with _connect(db_path) as conn:
+        status = conn.execute(
+            "SELECT status FROM kp_meta WHERE kp_id = 1"
+        ).fetchone()[0]
+        kind = conn.execute(
+            "SELECT kind, status FROM kp_promise WHERE kp_id = 1"
+        ).fetchone()
+    assert status == "на согласовании"
+    assert tuple(kind) == ("hold", "released")
 
 

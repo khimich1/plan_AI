@@ -18,6 +18,9 @@ class KpArchiveRepository:
         self.db_path = db_path or str(settings.plita_db_path)
         self._offers = KpOffersRepository(self.db_path)
 
+    def list_by_status(self, status: str) -> list[dict]:
+        return self._offers.list_by_status(status)
+
     def list_by_section(
         self,
         section: ArchiveSection,

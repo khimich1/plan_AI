@@ -6,6 +6,12 @@ import {
 
 type Props = {
   quote: PromiseQuote;
+  /** День конца заливки текущего выбора. Без пропа — solo_date открытого КП. */
+  clientDate?: string | null;
+  /** Сумма выбора. Без пропа — дорожки открытого КП. */
+  selectionTracks?: number;
+  /** Кто вошёл в сумму, без разбивки по дням: «КП №10: 26 + КП №5: 15». */
+  participants?: string;
 };
 
 const wrapStyle: CSSProperties = {
@@ -38,15 +44,25 @@ function startLabel(quote: PromiseQuote): string {
   return `Начало: ${day} · остаток ${quote.first_pour_free ?? 0} дор.`;
 }
 
-export const PromiseQuoteBlock = ({ quote }: Props) => {
-  const promised = formatQuoteDayMonth(quote.window?.promised_date);
+export const PromiseQuoteBlock = ({
+  quote,
+  clientDate,
+  selectionTracks,
+  participants,
+}: Props) => {
+  const promised = formatQuoteDayMonth(clientDate === undefined ? quote.solo_date : clientDate);
   const solo = formatQuoteDayMonth(quote.solo_date);
   const soloWeekEnd = formatQuoteDayMonth(quote.solo_week_end_date);
+  const tracks = selectionTracks ?? quote.tracks;
+  const who = participants ? ` · ${participants}` : "";
 
   return (
     <aside data-testid="promise-quote-block" style={wrapStyle}>
-      <div style={{ fontSize: "0.85rem", color: "#667085" }}>~{quote.tracks} дорожек</div>
+      <div data-testid="promise-tracks-head" style={{ fontSize: "0.85rem", color: "#667085" }}>
+        ~{tracks} дорожек{who}
+      </div>
       <div style={primaryStyle}>Обещать к {promised}</div>
+      <div>дата клиенту {promised}</div>
       <div style={secondaryStyle}>
         <div>{startLabel(quote)}</div>
         <div>Если только его: {solo}</div>

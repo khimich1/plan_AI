@@ -40,9 +40,17 @@ from app.schemas.archive import (
     ArchivePaymentRequest,
     InvoiceExportRequest,
     MoveToProductionRequest,
+    ProductionCompanion,
+    ProductionCompanyPreview,
     SpecificationChoiceIn,
     SpecificationView,
+    PromiseFarWeeksRequest,
+    PromiseFarWeeksResponse,
+    PromiseKeepResponse,
+    PromiseRescheduleRequest,
+    PromiseHoldCreateRequest,
     PromiseHoldResponse,
+    PromiseNoRoomBody,
     PromiseQuoteResponse,
     PromiseTracksPerDayRequest,
     PromiseTracksPerDayResponse,
@@ -84,8 +92,12 @@ from app.services.promise_service import (
     PromiseHoldForbiddenError,
     PromiseHoldNotFoundError,
     PromiseHoldUnavailableError,
+    PromiseFarWeeksInvalidError,
+    PromiseGateError,
     PromiseKnobInvalidError,
+    PromiseNoRoomError,
     PromiseNotFoundError,
+    PromisePreviewError,
     PromiseService,
     PromiseWeekInvalidError,
 )
@@ -1236,6 +1248,72 @@ def set_archive_payment(
         )
 
 
+def _parse_company_kp_ids(text: str) -> list[int]:
+    ids: list[int] = []
+    for part in text.split(","):
+        piece = part.strip()
+        if not piece:
+            continue
+        try:
+            ids.append(int(piece))
+        except ValueError as exc:
+            raise PromisePreviewError("Некорректный номер КП") from exc
+    return ids
+
+
+@router.get(
+    "/{kp_id}/production-company-preview",
+    response_model=ProductionCompanyPreview,
+)
+def get_production_company_preview(
+    kp_id: int,
+    kp_ids: str = Query(default=""),
+    user: dict = Depends(require_roles("admin", "manager")),
+    service: PromiseService = Depends(get_promise_service),
+) -> ProductionCompanyPreview:
+    try:
+        return service.preview_production_company(
+            kp_id, _parse_company_kp_ids(kp_ids), user=user
+        )
+    except PromisePreviewError as exc:
+        raise_bad_request_client_error(
+            exc,
+            where="archive.production_company_preview",
+            detail=str(exc) or MSG_VALIDATION,
+        )
+    except PromiseNotFoundError as exc:
+        raise_not_found_client_error(
+            exc,
+            where="archive.production_company_preview",
+            detail=MSG_ARCHIVE_NOT_FOUND,
+        )
+    except OccupancyUnavailableError as exc:
+        logger.exception("company preview occupancy unavailable for kp_id=%s", kp_id)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc) or MSG_OCCUPANCY_UNAVAILABLE,
+        ) from exc
+
+
+@router.get(
+    "/{kp_id}/production-companions",
+    response_model=list[ProductionCompanion],
+)
+def list_production_companions(
+    kp_id: int,
+    user: dict = Depends(require_roles("admin", "manager")),
+    service: ArchiveService = Depends(get_archive_service),
+) -> list[ProductionCompanion]:
+    try:
+        return service.list_production_companions(kp_id, user=user)
+    except ArchiveNotFoundError as exc:
+        raise_not_found_client_error(
+            exc,
+            where="archive.list_production_companions",
+            detail=MSG_ARCHIVE_NOT_FOUND,
+        )
+
+
 @router.post("/{kp_id}/move-to-production", response_model=ArchiveOfferDetails)
 def move_archive_offer_to_production(
     kp_id: int,
@@ -1244,7 +1322,17 @@ def move_archive_offer_to_production(
     service: ArchiveService = Depends(get_archive_service),
 ) -> ArchiveOfferDetails:
     try:
-        return service.move_to_production(kp_id, payload.execution_terms, user=user)
+        return service.move_to_production(
+            kp_id,
+            payload.execution_terms,
+            user=user,
+            kp_ids=payload.kp_ids,
+        )
+    except PromiseNoRoomError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=PromiseNoRoomBody.model_validate(exc.body()).model_dump(mode="json"),
+        ) from exc
     except ArchiveNotFoundError as exc:
         raise_not_found_client_error(
             exc,
@@ -1259,6 +1347,71 @@ def move_archive_offer_to_production(
         )
     except ArchiveError as exc:
         raise_unexpected_server_error(exc, where="archive.move_to_production")
+
+
+@router.post("/{kp_id}/promise/reschedule", response_model=PromiseKeepResponse)
+def reschedule_promise(
+    kp_id: int,
+    payload: PromiseRescheduleRequest,
+    user: dict = Depends(require_roles("admin", "manager")),
+    service: PromiseService = Depends(get_promise_service),
+) -> PromiseKeepResponse:
+    try:
+        service.reschedule_promise(kp_id, payload.date, user=user)
+    except PromiseNoRoomError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=PromiseNoRoomBody.model_validate(exc.body()).model_dump(mode="json"),
+        ) from exc
+    except PromiseGateError as exc:
+        raise_bad_request_client_error(
+            exc,
+            where="archive.reschedule_promise",
+            detail=str(exc) or MSG_VALIDATION,
+        )
+    except PromiseNotFoundError as exc:
+        raise_not_found_client_error(
+            exc,
+            where="archive.reschedule_promise",
+            detail=MSG_ARCHIVE_NOT_FOUND,
+        )
+    return _promise_date_response(service, kp_id)
+
+
+@router.post("/{kp_id}/promise/keep", response_model=PromiseKeepResponse)
+def keep_promise_date(
+    kp_id: int,
+    user: dict = Depends(require_roles("admin", "manager")),
+    service: PromiseService = Depends(get_promise_service),
+) -> PromiseKeepResponse:
+    try:
+        service.keep_promise_date(kp_id, user=user)
+    except PromiseNotFoundError as exc:
+        raise_not_found_client_error(
+            exc,
+            where="archive.keep_promise_date",
+            detail=MSG_ARCHIVE_NOT_FOUND,
+        )
+    return _promise_date_response(service, kp_id)
+
+
+def _promise_date_response(service: PromiseService, kp_id: int) -> PromiseKeepResponse:
+    row = service.repository.get_active_promise(kp_id)
+    if row is None:
+        raise_not_found_client_error(
+            PromiseNotFoundError("Активное обещание не найдено."),
+            where="archive.promise_date",
+            detail=MSG_ARCHIVE_NOT_FOUND,
+        )
+    offer = service._load_kp(kp_id)
+    return PromiseKeepResponse(
+        kp_id=kp_id,
+        promised_date=row["promised_date"]
+        if isinstance(row["promised_date"], date)
+        else date.fromisoformat(str(row["promised_date"])),
+        execution_terms=str(offer.get("execution_terms") or ""),
+        risk_state=row.get("risk_state"),
+    )
 
 
 @router.get("/{kp_id}/promise-quote", response_model=PromiseQuoteResponse)
@@ -1324,11 +1477,27 @@ def get_promise_week_occupants(
 )
 def create_promise_hold(
     kp_id: int,
+    payload: PromiseHoldCreateRequest | None = None,
     user: dict = Depends(require_roles("admin", "manager")),
     service: PromiseService = Depends(get_promise_service),
 ) -> PromiseHoldResponse:
     try:
-        return service.create_hold(kp_id, user=user)
+        return service.create_hold(
+            kp_id,
+            user=user,
+            execution_terms=None if payload is None else payload.execution_terms,
+        )
+    except PromiseNoRoomError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=PromiseNoRoomBody.model_validate(exc.body()).model_dump(mode="json"),
+        ) from exc
+    except PromiseGateError as exc:
+        raise_bad_request_client_error(
+            exc,
+            where="archive.create_promise_hold",
+            detail=str(exc) or MSG_VALIDATION,
+        )
     except PromiseNotFoundError as exc:
         raise_not_found_client_error(
             exc,
@@ -1469,6 +1638,36 @@ def put_promise_tracks_per_day(
         raise_unprocessable_client_error(
             exc,
             where="archive.put_promise_tracks_per_day",
+            detail=str(exc) or MSG_VALIDATION,
+        )
+
+
+@settings_router.get(
+    "/promise-far-weeks",
+    response_model=PromiseFarWeeksResponse,
+)
+def get_promise_far_weeks(
+    user: dict = Depends(require_roles("admin", "manager")),
+    service: PromiseService = Depends(get_promise_service),
+) -> PromiseFarWeeksResponse:
+    return service.get_far_weeks(user=user)
+
+
+@settings_router.put(
+    "/promise-far-weeks",
+    response_model=PromiseFarWeeksResponse,
+)
+def put_promise_far_weeks(
+    payload: PromiseFarWeeksRequest,
+    user: dict = Depends(require_roles("admin", "manager")),
+    service: PromiseService = Depends(get_promise_service),
+) -> PromiseFarWeeksResponse:
+    try:
+        return service.set_far_weeks(payload.far_weeks, user=user)
+    except PromiseFarWeeksInvalidError as exc:
+        raise_unprocessable_client_error(
+            exc,
+            where="archive.put_promise_far_weeks",
             detail=str(exc) or MSG_VALIDATION,
         )
 

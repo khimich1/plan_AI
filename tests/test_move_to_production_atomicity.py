@@ -10,6 +10,20 @@ from core.kp import offers_write
 from tests.helpers.kp_db_fixtures import make_iso_db, seed_kp_offer, seed_plate, seed_test_counterparty
 
 
+def _promise_on(db_path: str):
+    """Сегодня зафиксировано: срок 15.10.2026 остаётся впереди пула."""
+    from datetime import date
+
+    from app.services.promise_service import PromiseService
+
+    return PromiseService(
+        db_path=db_path,
+        occupancy_loader=lambda: {},
+        today=date(2026, 9, 2),
+        is_workday=lambda day: day.weekday() < 5,
+    )
+
+
 def _state(db_path: str, kp_id: int) -> dict:
     with sqlite3.connect(db_path) as conn:
         meta = conn.execute(
@@ -153,6 +167,7 @@ def test_archive_service_move_to_production_freezes_m(tmp_path) -> None:
     service = ArchiveService(
         repository=KpArchiveRepository(db_path=db_path),
         outputs_dir=tmp_path / "out",
+        promise_service=_promise_on(db_path),
     )
     admin = {"id": 1, "role": "admin"}
 
@@ -180,6 +195,7 @@ def test_archive_service_move_to_production_rolls_back_on_freeze_fail(
     service = ArchiveService(
         repository=KpArchiveRepository(db_path=db_path),
         outputs_dir=tmp_path / "out",
+        promise_service=_promise_on(db_path),
     )
 
     with pytest.raises(ArchiveError):
@@ -197,7 +213,10 @@ def test_offers_service_move_to_production_freezes_m(tmp_path) -> None:
 
     db_path = make_iso_db(tmp_path)
     _seed_archived_with_plates(db_path, 30, qty=7)
-    service = OffersService(kp_repository=KpRepository(db_path=db_path))
+    service = OffersService(
+        kp_repository=KpRepository(db_path=db_path),
+        promise_service=_promise_on(db_path),
+    )
     admin = {"id": 1, "role": "admin"}
 
     result = service.move_to_production(30, "15.10.2026", user=admin)
@@ -220,7 +239,10 @@ def test_offers_service_move_to_production_rolls_back_on_freeze_fail(
         "core.kp_db_plates_completion.freeze_ordered_qty_if_needed",
         lambda cur, kp_id: (_ for _ in ()).throw(RuntimeError("freeze boom")),
     )
-    service = OffersService(kp_repository=KpRepository(db_path=db_path))
+    service = OffersService(
+        kp_repository=KpRepository(db_path=db_path),
+        promise_service=_promise_on(db_path),
+    )
 
     with pytest.raises(ValueError, match="move_to_production_failed"):
         service.move_to_production(31, "15.10.2026", user={"id": 1, "role": "admin"})
@@ -452,8 +474,8 @@ def test_archive_service_rejects_early_date_with_earliest(tmp_path) -> None:
         ),
     )
 
-    with pytest.raises(ArchiveValidationError, match="04.09.2026"):
-        service.move_to_production(52, "03.09.2026", user={"id": 1, "role": "admin"})
+    with pytest.raises(ArchiveValidationError, match="раньше"):
+        service.move_to_production(52, "02.09.2026", user={"id": 1, "role": "admin"})
 
     assert _state(db_path, 52)["status"] == "на согласовании"
     assert _promise_rows(db_path, 52) == []
@@ -481,10 +503,10 @@ def test_offers_service_rejects_early_date_with_earliest(tmp_path) -> None:
     )
 
     with pytest.raises(HTTPException) as exc_info:
-        service.move_to_production(53, "03.09.2026", user={"id": 1, "role": "admin"})
+        service.move_to_production(53, "02.09.2026", user={"id": 1, "role": "admin"})
 
     assert exc_info.value.status_code == 400
-    assert "04.09.2026" in str(exc_info.value.detail)
+    assert "раньше" in str(exc_info.value.detail)
     assert _state(db_path, 53)["status"] == "в архиве"
     assert _promise_rows(db_path, 53) == []
 
@@ -617,3 +639,92 @@ def test_commit_move_to_production_rolls_back_plate_status_stamp(
     assert _state(db_path, 71)["status"] == "на согласовании"
     assert _state(db_path, 71)["ordered_qty"] is None
     assert _plates(db_path, 71) == [("empty", None, None)]
+
+
+def test_two_parallel_company_requests_leave_one_promise(tmp_path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import date
+
+    from app.services.promise_service import PromiseNoRoomError, PromiseService
+
+    db_path = make_iso_db(tmp_path)
+    for kp_id in (1, 2):
+        seed_kp_offer(db_path, kp_id, customer_name=f"КП{kp_id}", status="в архиве")
+        seed_plate(
+            db_path,
+            kp_id=kp_id,
+            plate_name="ПБ",
+            length_m=101.0,
+            width_m=1.2,
+            qty=1,
+            status="в производстве",
+        )
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO day_capacity_override (date, max_tracks, updated_at)
+            VALUES ('2026-09-02', 2, '2026-09-01T12:00:00')
+            """
+        )
+        conn.commit()
+
+    def attempt(kp_id: int) -> str:
+        service = PromiseService(
+            db_path=db_path,
+            today=date(2026, 9, 1),
+            is_workday=lambda day: day.weekday() < 5,
+            occupancy_loader=lambda: {},
+        )
+        try:
+            service.commit_company_move(
+                kp_id,
+                "02.09.2026",
+                [],
+                user={"id": 1, "role": "admin"},
+                gate=lambda _member, _conn: None,
+            )
+        except PromiseNoRoomError:
+            return "room"
+        return "ok"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(attempt, (1, 2)))
+
+    assert sorted(results) == ["ok", "room"]
+    with sqlite3.connect(db_path) as conn:
+        count = conn.execute(
+            "SELECT COUNT(*) FROM kp_promise WHERE kind = 'promise'"
+        ).fetchone()[0]
+    assert count == 1
+
+
+def test_offers_patch_moves_one_number_not_a_company(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.repositories.kp_repository import KpRepository
+    from app.schemas.offers import MoveOfferToProductionRequest
+    from app.services.offers_service import OffersService
+
+    body = MoveOfferToProductionRequest.model_validate(
+        {"execution_terms_input": "15.10.2026", "kp_ids": [81]}
+    )
+    assert "kp_ids" not in body.model_dump()
+
+    db_path = make_iso_db(tmp_path)
+    for kp_id in (80, 81):
+        _seed_archived_with_plates(db_path, kp_id, qty=1)
+    promises = _promise_on(db_path)
+
+    def _company_is_not_the_patch(*_args, **_kwargs):
+        raise AssertionError("commit_company_move")
+
+    monkeypatch.setattr(promises, "commit_company_move", _company_is_not_the_patch)
+    service = OffersService(
+        kp_repository=KpRepository(db_path=db_path),
+        promise_service=promises,
+    )
+
+    result = service.move_to_production(80, body.execution_terms_input, user={"id": 1, "role": "admin"})
+
+    assert result["offer"]["status"] == "в работе"
+    assert _state(db_path, 81)["status"] == "в архиве"

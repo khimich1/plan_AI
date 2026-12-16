@@ -6,7 +6,7 @@ import json
 import sqlite3
 from collections.abc import Collection, Sequence
 from contextlib import contextmanager
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 
 from core.kp_db_common import _connect
 from core.kp_db_schema import ensure_schema
@@ -17,12 +17,27 @@ from core.production.promise_buckets import (
 )
 
 SETTING_TRACKS_PER_DAY = "promise_tracks_per_day"
+SETTING_FAR_WEEKS = "promise_far_weeks"
+DEFAULT_FAR_WEEKS = 4
+FAR_WEEKS_MAX = 26
 SETTING_BUFFER = "promise_buffer"
 
 _HOLD_COLS = (
     "id, kp_id, tracks_total, promised_date, kind, status, "
     "created_by, created_at, expires_at"
 )
+
+
+def _excluded_kp_ids(
+    exclude_kp_id: int | None,
+    exclude_kp_ids: Collection[int] | None,
+) -> list[int]:
+    excluded: set[int] = set()
+    if exclude_kp_id is not None:
+        excluded.add(int(exclude_kp_id))
+    if exclude_kp_ids:
+        excluded.update(int(item) for item in exclude_kp_ids)
+    return sorted(excluded)
 
 
 def _iso_dt(value: datetime) -> str:
@@ -103,6 +118,60 @@ class PromiseRepository:
             )
         return self.get_promise_tracks_per_day_row()
 
+    def get_promise_far_weeks(self) -> int:
+        return int(self.get_promise_far_weeks_row()["far_weeks"])
+
+    def get_promise_far_weeks_row(self) -> dict:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT value, updated_by, updated_at FROM kp_setting WHERE key = ?",
+                (SETTING_FAR_WEEKS,),
+            ).fetchone()
+        if row is None:
+            return {
+                "far_weeks": DEFAULT_FAR_WEEKS,
+                "updated_by": None,
+                "updated_at": None,
+            }
+        try:
+            value = int(row[0])
+        except (TypeError, ValueError):
+            value = DEFAULT_FAR_WEEKS
+        if value < 1 or value > FAR_WEEKS_MAX:
+            value = DEFAULT_FAR_WEEKS
+        return {
+            "far_weeks": value,
+            "updated_by": None if row[1] is None else str(row[1]),
+            "updated_at": None if row[2] is None else str(row[2]),
+        }
+
+    def set_promise_far_weeks(
+        self,
+        value: int,
+        *,
+        updated_by: str,
+        updated_at: datetime,
+    ) -> dict:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO kp_setting (key, value, updated_by, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    value = excluded.value,
+                    updated_by = excluded.updated_by,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    SETTING_FAR_WEEKS,
+                    str(int(value)),
+                    updated_by,
+                    _iso_dt(updated_at),
+                ),
+            )
+            conn.commit()
+        return self.get_promise_far_weeks_row()
+
     def get_promise_buffer(self) -> float:
         raw = self.get_setting(SETTING_BUFFER)
         if raw is None:
@@ -113,8 +182,17 @@ class PromiseRepository:
             return DEFAULT_TRACK_BUFFER
         return value if value > 0 else DEFAULT_TRACK_BUFFER
 
-    def sum_promised_by_week(self, *, exclude_kp_id: int | None = None) -> dict[date, int]:
-        return self._sum_allocs_by_week(kind="promise", exclude_kp_id=exclude_kp_id)
+    def sum_promised_by_week(
+        self,
+        *,
+        exclude_kp_id: int | None = None,
+        exclude_kp_ids: Collection[int] | None = None,
+    ) -> dict[date, int]:
+        return self._sum_allocs_by_week(
+            kind="promise",
+            exclude_kp_id=exclude_kp_id,
+            exclude_kp_ids=exclude_kp_ids,
+        )
 
     def sum_held_by_week(
         self,
@@ -169,9 +247,250 @@ class PromiseRepository:
         with self._connect() as conn:
             return self._expire_stale_holds(conn, now=moment)
 
-    def get_active_hold(self, kp_id: int, *, now: datetime | None = None) -> dict | None:
-        moment = now or datetime.now()
+    def sum_production_meters(self, kp_id: int, *, _external_conn=None) -> float:
+        """Метры плит «в производстве». Подложки и выбор дней сюда не входят."""
+        own = _external_conn is None
+        conn = self._connect() if own else _external_conn
+        try:
+            row = conn.execute(
+                """
+                SELECT COALESCE(SUM(length_m * qty), 0)
+                FROM kp_plates
+                WHERE kp_id = ?
+                  AND status = 'в производстве'
+                  AND qty > 0
+                  AND COALESCE(length_m, 0) > 0
+                """,
+                (int(kp_id),),
+            ).fetchone()
+            return float(row[0] or 0)
+        finally:
+            if own:
+                conn.close()
+
+    def list_promises_for_reconcile(self, conn, kp_ids: Collection[int] | None) -> list[dict]:
+        """Активные обещания и закрытые по резерву. Дату метод не читает для сдвига."""
+        sql = """
+            SELECT p.id, p.kp_id, p.status, p.promised_date, p.risk_state,
+                   a.id, a.status, a.due_date
+            FROM kp_promise p
+            JOIN kp_promise_alloc a ON a.promise_id = p.id
+            WHERE p.kind = 'promise'
+              AND p.status IN ('active', 'consumed')
+        """
+        params: list[object] = []
+        if kp_ids is not None:
+            ids = tuple(int(kp_id) for kp_id in kp_ids)
+            if not ids:
+                return []
+            sql += f" AND p.kp_id IN ({','.join('?' * len(ids))})"
+            params.extend(ids)
+        sql += " ORDER BY p.id, a.id"
+        grouped: dict[int, dict] = {}
+        for row in conn.execute(sql, params).fetchall():
+            promise_id = int(row[0])
+            item = grouped.get(promise_id)
+            if item is None:
+                item = {
+                    "id": promise_id,
+                    "kp_id": int(row[1]),
+                    "status": str(row[2]),
+                    "promised_date": str(row[3]),
+                    "risk_state": None if row[4] is None else str(row[4]),
+                    "allocs": [],
+                }
+                grouped[promise_id] = item
+            item["allocs"].append(
+                {
+                    "id": int(row[5]),
+                    "status": str(row[6]),
+                    "due": None if row[7] is None else date.fromisoformat(str(row[7])),
+                }
+            )
+        return list(grouped.values())
+
+    def move_exact_promise_date(
+        self,
+        conn,
+        kp_id: int,
+        due: date,
+        execution_terms: str,
+    ) -> None:
+        """Дата обещания и срок КП в одной транзакции вызывающего."""
+        monday = (due - timedelta(days=due.weekday())).isoformat()
+        due_iso = due.isoformat()
+        row = conn.execute(
+            """
+            SELECT id FROM kp_promise
+            WHERE kp_id = ? AND kind = 'promise' AND status = 'active'
+            ORDER BY id DESC LIMIT 1
+            """,
+            (int(kp_id),),
+        ).fetchone()
+        if row is None:
+            raise LookupError(f"Активное обещание КП {kp_id} не найдено")
+        promise_id = int(row[0])
+        conn.execute(
+            """
+            UPDATE kp_promise
+            SET promised_date = ?, risk_state = NULL
+            WHERE id = ?
+            """,
+            (due_iso, promise_id),
+        )
+        conn.execute(
+            """
+            UPDATE kp_promise_alloc
+            SET due_date = ?, week_start = ?, status = 'active'
+            WHERE promise_id = ? AND due_date IS NOT NULL
+            """,
+            (due_iso, monday, promise_id),
+        )
+        conn.execute(
+            "UPDATE KP_offers SET execution_terms = ? WHERE kp_id = ?",
+            (execution_terms, int(kp_id)),
+        )
+
+    def set_promise_consumed(self, conn, promise_id: int) -> None:
+        """Закрыть обещание. Хранимый overdue старой недельной строки не трогаем."""
+        conn.execute(
+            """
+            UPDATE kp_promise_alloc
+            SET status = 'consumed'
+            WHERE promise_id = ? AND status = 'active'
+            """,
+            (int(promise_id),),
+        )
+        conn.execute(
+            "UPDATE kp_promise SET status = 'consumed' WHERE id = ? AND kind = 'promise'",
+            (int(promise_id),),
+        )
+
+    def reopen_exact_promise(self, conn, promise_id: int) -> None:
+        """Снова active. promised_date не меняется."""
+        conn.execute(
+            """
+            UPDATE kp_promise
+            SET status = 'active'
+            WHERE id = ? AND kind = 'promise' AND status = 'consumed'
+            """,
+            (int(promise_id),),
+        )
+        conn.execute(
+            """
+            UPDATE kp_promise_alloc
+            SET status = 'active'
+            WHERE promise_id = ? AND status = 'consumed' AND due_date IS NOT NULL
+            """,
+            (int(promise_id),),
+        )
+
+    def set_promise_risk_state(self, conn, promise_id: int, risk_state: str | None) -> None:
+        conn.execute(
+            "UPDATE kp_promise SET risk_state = ? WHERE id = ?",
+            (risk_state, int(promise_id)),
+        )
+
+    def set_promise_needs_review_on(self, conn, promise_id: int) -> None:
+        conn.execute(
+            "UPDATE kp_promise SET needs_review = 1 WHERE id = ?",
+            (int(promise_id),),
+        )
+
+    def mark_promise_needs_review(self, promise_id: int) -> None:
+        """Короткая отдельная транзакция: сбой проверки не откатывает вызывающего."""
         with self._connect() as conn:
+            conn.execute(
+                "UPDATE kp_promise SET needs_review = 1 WHERE id = ?",
+                (int(promise_id),),
+            )
+            conn.commit()
+
+    def sum_issue_meters(self, kp_id: int, *, _external_conn=None) -> float:
+        """Метры, которые перевод в производство ставит в резерв.
+
+        Уже «в производстве» и ещё пустые строки. «В плане» не считаются.
+        """
+        own = _external_conn is None
+        conn = self._connect() if own else _external_conn
+        try:
+            row = conn.execute(
+                """
+                SELECT COALESCE(SUM(length_m * qty), 0)
+                FROM kp_plates
+                WHERE kp_id = ?
+                  AND qty > 0
+                  AND COALESCE(length_m, 0) > 0
+                  AND (
+                    status IS NULL OR TRIM(status) = ''
+                    OR status = 'в производстве'
+                  )
+                  AND (plan_id IS NULL OR TRIM(plan_id) = '')
+                """,
+                (int(kp_id),),
+            ).fetchone()
+            return float(row[0] or 0)
+        finally:
+            if own:
+                conn.close()
+
+    def list_open_obligations(self, *, now: datetime, _external_conn=None) -> list[dict]:
+        """Активные обещания и холды. Просроченный холд на этом соединении гаснет."""
+        own = _external_conn is None
+        conn = self._connect() if own else _external_conn
+        try:
+            self._expire_stale_holds(conn, now=now)
+            rows = conn.execute(
+                """
+                SELECT p.id, p.kp_id, p.kind, a.tracks, a.week_start, a.due_date,
+                       COALESCE(o.customer_name, '')
+                FROM kp_promise p
+                JOIN kp_promise_alloc a ON a.promise_id = p.id
+                LEFT JOIN KP_offers o ON o.kp_id = p.kp_id
+                WHERE p.status = 'active'
+                  AND a.status = 'active'
+                  AND p.kind IN ('promise', 'hold')
+                ORDER BY p.id, a.id
+                """
+            ).fetchall()
+            if own:
+                conn.commit()
+            result = []
+            for row in rows:
+                due_raw = row[5]
+                result.append(
+                    {
+                        "issued_seq": int(row[0]),
+                        "kp_id": int(row[1]),
+                        "kind": str(row[2]),
+                        "tracks": int(row[3]),
+                        "week_start": date.fromisoformat(str(row[4])),
+                        "due": None if due_raw is None else date.fromisoformat(str(due_raw)),
+                        "label": str(row[6] or "").strip() or str(row[1]),
+                    }
+                )
+            return result
+        finally:
+            if own:
+                conn.close()
+
+    def connect_for_update(self):
+        """Одно соединение с ``BEGIN IMMEDIATE``: проверка и запись без гонки."""
+        conn = self._connect()
+        conn.execute("BEGIN IMMEDIATE")
+        return conn
+
+    def get_active_hold(
+        self,
+        kp_id: int,
+        *,
+        now: datetime | None = None,
+        _external_conn=None,
+    ) -> dict | None:
+        moment = now or datetime.now()
+        own = _external_conn is None
+        conn = self._connect() if own else _external_conn
+        try:
             self._expire_stale_holds(conn, now=moment)
             row = conn.execute(
                 f"SELECT {_HOLD_COLS} FROM kp_promise "
@@ -179,7 +498,13 @@ class PromiseRepository:
                 "ORDER BY id DESC LIMIT 1",
                 (int(kp_id),),
             ).fetchone()
-            return None if row is None else self._hold_from_row(conn, row)
+            found = None if row is None else self._hold_from_row(conn, row)
+            if own:
+                conn.commit()
+            return found
+        finally:
+            if own:
+                conn.close()
 
     def get_latest_hold(self, kp_id: int, *, now: datetime | None = None) -> dict | None:
         moment = now or datetime.now()
@@ -204,6 +529,7 @@ class PromiseRepository:
         created_at: datetime,
         expires_at: datetime,
         now: datetime | None = None,
+        due_date: date | None = None,
     ) -> dict:
         moment = now or created_at
         with self._connect() as conn:
@@ -231,14 +557,15 @@ class PromiseRepository:
                 ),
             )
             promise_id = int(cur.lastrowid)
+            due_iso = None if due_date is None else due_date.isoformat()
             for week_start, tracks in allocations:
                 cur.execute(
                     """
                     INSERT INTO kp_promise_alloc (
-                        promise_id, week_start, tracks, status
-                    ) VALUES (?, ?, ?, 'active')
+                        promise_id, week_start, tracks, status, due_date
+                    ) VALUES (?, ?, ?, 'active', ?)
                     """,
-                    (promise_id, week_start.isoformat(), int(tracks)),
+                    (promise_id, week_start.isoformat(), int(tracks), due_iso),
                 )
             row = conn.execute(
                 f"SELECT {_HOLD_COLS} FROM kp_promise WHERE id = ?",
@@ -266,6 +593,7 @@ class PromiseRepository:
         *,
         week_starts: Sequence[date] | None = None,
         include_all_overdue: bool = True,
+        today: date | None = None,
     ) -> list[dict]:
         """Active/overdue promise allocations for the planner wizard.
 
@@ -275,7 +603,7 @@ class PromiseRepository:
         """
         sql = """
             SELECT p.kp_id, p.promised_date, p.tracks_total,
-                   a.week_start, a.tracks, a.status
+                   a.week_start, a.tracks, a.status, a.due_date
             FROM kp_promise_alloc a
             JOIN kp_promise p ON p.id = a.promise_id
             WHERE p.kind = 'promise'
@@ -304,19 +632,51 @@ class PromiseRepository:
                 return []
         sql += " ORDER BY a.week_start, p.kp_id, a.id"
 
+        moment = today or date.today()
         with self._connect() as conn:
             rows = conn.execute(sql, params).fetchall()
-        return [
-            {
-                "kp_id": int(row[0]),
-                "promised_date": date.fromisoformat(str(row[1])),
-                "tracks_total": int(row[2]),
-                "week_start": date.fromisoformat(str(row[3])),
-                "tracks": int(row[4]),
-                "status": str(row[5]),
-            }
-            for row in rows
-        ]
+            reserved = self._kp_ids_with_production_length(
+                conn, {int(row[0]) for row in rows}
+            )
+        visible: list[dict] = []
+        for row in rows:
+            due_raw = row[6]
+            status = str(row[5])
+            if due_raw and status == "active":
+                due = date.fromisoformat(str(due_raw)[:10])
+                if due < moment and int(row[0]) in reserved:
+                    status = "overdue"
+            visible.append(
+                {
+                    "kp_id": int(row[0]),
+                    "promised_date": date.fromisoformat(str(row[1])),
+                    "tracks_total": int(row[2]),
+                    "week_start": date.fromisoformat(str(row[3])),
+                    "tracks": int(row[4]),
+                    "status": status,
+                }
+            )
+        return visible
+
+    @staticmethod
+    def _kp_ids_with_production_length(
+        conn: sqlite3.Connection, kp_ids: Collection[int]
+    ) -> set[int]:
+        if not kp_ids:
+            return set()
+        placeholders = ",".join("?" * len(kp_ids))
+        rows = conn.execute(
+            f"""
+            SELECT DISTINCT kp_id
+            FROM kp_plates
+            WHERE kp_id IN ({placeholders})
+              AND status = 'в производстве'
+              AND qty > 0
+              AND COALESCE(length_m, 0) > 0
+            """,
+            tuple(kp_ids),
+        ).fetchall()
+        return {int(row[0]) for row in rows}
 
     def list_overdue_allocations(self, *, _external_conn=None) -> list[dict]:
         sql = """
@@ -325,6 +685,7 @@ class PromiseRepository:
             JOIN kp_promise p ON p.id = a.promise_id
             WHERE p.kind = 'promise'
               AND a.status = 'overdue'
+              AND a.due_date IS NULL
             ORDER BY a.week_start, p.kp_id, a.id
         """
         with self._using(_external_conn) as conn:
@@ -369,6 +730,7 @@ class PromiseRepository:
                 WHERE p.kind = 'promise'
                   AND p.status = 'active'
                   AND a.status = 'active'
+                  AND a.due_date IS NULL
                   AND a.week_start IN ({placeholders})
                 """,
                 weeks,
@@ -395,6 +757,7 @@ class PromiseRepository:
                     WHERE p.kind = 'promise'
                       AND p.status = 'active'
                       AND a.status = 'active'
+                      AND a.due_date IS NULL
                       AND p.kp_id IN ({",".join("?" * len(entered))})
                       AND NOT EXISTS (
                           SELECT 1 FROM kp_plates pl
@@ -844,6 +1207,18 @@ class PromiseRepository:
             ).fetchone()
             return self._hold_from_row(conn, updated)
 
+    def release_active_hold_on(self, conn, kp_id: int, *, now: datetime) -> None:
+        """Отпуск активного холда на соединении вызывающего. Коммит не делает."""
+        self._expire_stale_holds(conn, now=now)
+        conn.execute(
+            """
+            UPDATE kp_promise
+            SET status = 'released'
+            WHERE kp_id = ? AND kind = 'hold' AND status = 'active'
+            """,
+            (int(kp_id),),
+        )
+
     def _expire_stale_holds(self, conn, *, now: datetime) -> int:
         cur = conn.execute(
             """
@@ -863,6 +1238,7 @@ class PromiseRepository:
         *,
         kind: str,
         exclude_kp_id: int | None = None,
+        exclude_kp_ids: Collection[int] | None = None,
     ) -> dict[date, int]:
         sql = """
             SELECT a.week_start, SUM(a.tracks)
@@ -873,9 +1249,11 @@ class PromiseRepository:
               AND a.status = 'active'
         """
         params: list[object] = [kind]
-        if exclude_kp_id is not None:
-            sql += " AND p.kp_id != ?"
-            params.append(int(exclude_kp_id))
+        excluded = _excluded_kp_ids(exclude_kp_id, exclude_kp_ids)
+        if excluded:
+            marks = ",".join("?" * len(excluded))
+            sql += f" AND p.kp_id NOT IN ({marks})"
+            params.extend(excluded)
         sql += " GROUP BY a.week_start"
 
         with self._connect() as conn:

@@ -43,11 +43,12 @@ def _analyze(
     tracks: int,
     day: str = DATE_KEY,
 ) -> Any:
+    _ = tracks
     return client.post(
         f"{API_PREFIX}/analyze-substrates",
         json={
-            "fill_targets": [{"date": day, "tracks": tracks}],
-            "deadline_until": day,
+            "marked_kps": [{"kp_id": KP_ID, "plate_ids": []}],
+            "launch_date": day,
         },
         cookies=cookies,
     )
@@ -95,12 +96,12 @@ def _seed_free_sgp_row(db_path: str, *, qty: int = 1) -> int:
 # ---------------------------------------------------------------------------
 
 
-def test_analyze_rejects_fill_over_free_slots_when_day_occupied(
+def test_analyze_does_not_reject_occupied_day(
     production_api_client: TestClient,
     production_admin_cookie: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """occupancy=3, max=5 → free=2; fill tracks=4 must be 422 (сейчас analyze игнорирует occupancy → 200)."""
+    """Корзина дней ушла с analyze: занятость дня больше не даёт 422."""
     _mock_substrate_optimizer(monkeypatch)
     monkeypatch.setattr(
         PlanRepository,
@@ -113,10 +114,17 @@ def test_analyze_rejects_fill_over_free_slots_when_day_occupied(
         production_admin_cookie,
         tracks=4,
     )
-    assert response.status_code == 422, response.text
-    detail = response.json().get("detail", "")
-    detail_text = detail if isinstance(detail, str) else str(detail)
-    assert "свободн" in detail_text.lower()
+    assert response.status_code == 200, response.text
+
+    legacy = production_api_client.post(
+        f"{API_PREFIX}/analyze-substrates",
+        json={
+            "fill_targets": [{"date": DATE_KEY, "tracks": 4}],
+            "deadline_until": DATE_KEY,
+        },
+        cookies=production_admin_cookie,
+    )
+    assert legacy.status_code == 422, legacy.text
 
 
 def test_analyze_allows_fill_within_free_slots_when_day_occupied(
@@ -124,12 +132,12 @@ def test_analyze_allows_fill_within_free_slots_when_day_occupied(
     production_admin_cookie: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """occupancy=3, max=5 → free=2; fill tracks=2 → 200."""
+    """День без настройки = 3, занято 1 → свободно 2; fill tracks=2 → 200."""
     _mock_substrate_optimizer(monkeypatch)
     monkeypatch.setattr(
         PlanRepository,
         "get_global_occupancy",
-        lambda self, exclude_plan_id=None: {DATE_KEY: 3},
+        lambda self, exclude_plan_id=None: {DATE_KEY: 1},
     )
 
     response = _analyze(
@@ -163,11 +171,16 @@ def test_fill_tracks_above_hard_cap_returns_422(
     production_api_client: TestClient,
     production_admin_cookie: dict[str, str],
 ) -> None:
-    """tracks=6 > TRACKS_PER_DAY_HARD_CAP(5) → 422 at schema boundary."""
-    response = _analyze(
-        production_api_client,
-        production_admin_cookie,
-        tracks=6,
+    """tracks=6 > TRACKS_PER_DAY_HARD_CAP(5) → 422 на оставшемся build."""
+    response = production_api_client.post(
+        f"{API_PREFIX}/plans/build",
+        json={
+            "start_date": DATE_KEY,
+            "tracks_count": 3,
+            "filter_method": "all",
+            "fill_targets": [{"date": DATE_KEY, "tracks": 6}],
+        },
+        cookies=production_admin_cookie,
     )
     assert response.status_code == 422, response.text
 

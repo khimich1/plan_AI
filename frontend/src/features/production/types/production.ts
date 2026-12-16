@@ -51,6 +51,8 @@ export interface DayPlateInfo {
   plate_name: string;
   kp_date: string;
   kp_id: number | null;
+  /** Номер счёта 1С из KP_offers.order_number_1c. Пусто и нет КП — null. */
+  order_number_1c: string | null;
   length_m: number;
   width_mm: number;
   qty: number;
@@ -198,6 +200,10 @@ export interface KpCandidateItem {
   on_sgp_qty?: number;
   plates: KpCandidatePlateItem[];
   promise?: CandidatePromiseMeta | null;
+  /** Номер счёта 1С, колонка KP_offers.order_number_1c. Пусто — нет счёта. */
+  order_number_1c?: string | null;
+  /** У КП есть партия графика поставки. Дату колонки не задаёт. */
+  has_delivery_batch?: boolean;
 }
 
 export interface KpCandidatesResponse {
@@ -302,10 +308,17 @@ export interface SaveDayCapacityResponse {
 export type ProductionTab = "calendar" | "create" | "plans" | "in-work" | "work-calendar" | "sgp";
 // `create` — скрытый programmatic route с корзины календаря (не в ProductionTabs).
 
+/** Отмеченные плиты КП для анализа подложек. */
+export interface AnalyzeMarkedKp {
+  kp_id: number;
+  plate_ids: number[];
+}
+
 /** POST /production/analyze-substrates */
 export interface AnalyzeSubstratesRequest {
-  fill_targets: FillTargetItem[];
-  deadline_until: string;
+  marked_kps: AnalyzeMarkedKp[];
+  /** Самая ранняя дата колонки среди отмеченных. Пусто — даты нет. */
+  launch_date: string | null;
 }
 
 export interface UrgentDeadlineDetail {

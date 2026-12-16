@@ -58,6 +58,18 @@ export const parseApiErrorPayload = (
     };
   }
 
+  if (record.detail && typeof record.detail === "object" && !Array.isArray(record.detail)) {
+    const detail = record.detail as Record<string, unknown>;
+    if (detail.code === "promise_no_room") {
+      const blocker = typeof detail.blocker === "string" ? detail.blocker : "";
+      return {
+        message: blocker || "Нет места на эту дату.",
+        code: "promise_no_room",
+        details: detail,
+      };
+    }
+  }
+
   if (typeof record.detail === "string" && record.detail.trim()) {
     const rest = { ...record };
     delete rest.detail;

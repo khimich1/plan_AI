@@ -4,6 +4,12 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import { commercialOfferApi } from "@/features/commercial-offer/api/commercialOfferApi";
 import { archiveKeys } from "@/features/commercial-archive/hooks/useArchiveQueries";
+import { PromiseShiftDialog } from "@/features/commercial-archive/components/PromiseShiftDialog";
+import {
+  readPromiseNoRoom,
+  useReschedulePromiseMutation,
+  type PromiseNoRoom,
+} from "@/features/factory-capacity/api/promiseQuote";
 import { planApplyAiSessionSync } from "@/features/commercial-offer/lib/applyAiSession";
 import { getBatches, getCurrentBatchReviewText, mergeEditedBatchIntoFullText } from "@/features/commercial-offer/lib/batchReview";
 import { getDraftBatchCount } from "@/features/commercial-offer/lib/getDraftBatchCount";
@@ -94,6 +100,12 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
 
   const [aiInstruction, setAiInstruction] = useState("");
   const [stepError, setStepError] = useState<string | null>(null);
+  const [savedShift, setSavedShift] = useState<{
+    kpId: number;
+    check: PromiseNoRoom;
+    resume: boolean;
+  } | null>(null);
+  const reschedulePromise = useReschedulePromiseMutation();
   const [lineUndoToastMessage, setLineUndoToastMessage] = useState<string | null>(null);
   const [lineRowError, setLineRowError] = useState<{ lineId: string; message: string } | null>(null);
   const lineUndoRef = useRef<
@@ -795,7 +807,7 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
     }
     setStepError(null);
     try {
-      await saveDraftMutation.mutateAsync({
+      const saved = await saveDraftMutation.mutateAsync({
         draftId: currentDraft.draft_id,
         mode: payload.mode,
         executionTermsInput: payload.executionTermsInput,
@@ -804,7 +816,19 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
       sourceImageQueue.clear();
       const resumeKpId =
         currentDraft.metadata.resume_kp_id ?? state.lastDraft?.metadata.resume_kp_id ?? null;
-      if (resumeKpId != null && Number(resumeKpId) > 0) {
+      const resume = resumeKpId != null && Number(resumeKpId) > 0;
+      if (saved.promise_check && saved.result_card.kp_id != null) {
+        if (resume) {
+          await queryClient.invalidateQueries({ queryKey: archiveKeys.all });
+        }
+        setSavedShift({
+          kpId: saved.result_card.kp_id,
+          check: saved.promise_check,
+          resume,
+        });
+        return;
+      }
+      if (resume) {
         await queryClient.invalidateQueries({ queryKey: archiveKeys.all });
         setStepError(null);
         setWidePlateError(null);
@@ -815,6 +839,47 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
       }
     } catch (error) {
       setStepError(getErrorMessage(error));
+    }
+  };
+
+  const finishResume = () => {
+    setStepError(null);
+    setWidePlateError(null);
+    multiPage.reset();
+    clearRecognizedImagePreview();
+    dispatch({ type: "reset" });
+    navigate("/archive");
+  };
+
+  const placeSavedShift = async () => {
+    if (!savedShift?.check.earliest_date) {
+      return;
+    }
+    try {
+      await reschedulePromise.mutateAsync({
+        kpId: savedShift.kpId,
+        date: savedShift.check.earliest_date,
+      });
+      const resume = savedShift.resume;
+      setSavedShift(null);
+      if (resume) {
+        finishResume();
+      }
+    } catch (error) {
+      const again = readPromiseNoRoom(error);
+      if (again) {
+        setSavedShift((current) => (current ? { ...current, check: again } : current));
+        return;
+      }
+      setStepError(getErrorMessage(error));
+    }
+  };
+
+  const cancelSavedShift = () => {
+    const resume = savedShift?.resume ?? false;
+    setSavedShift(null);
+    if (resume) {
+      finishResume();
     }
   };
 
@@ -1517,6 +1582,14 @@ export const CommercialOfferWizard = ({ productType: productTypeProp }: { produc
           </aside>
         </div>
       )}
+      <PromiseShiftDialog
+        open={savedShift != null}
+        shift={savedShift?.check ?? null}
+        onPlace={() => {
+          void placeSavedShift();
+        }}
+        onCancel={cancelSavedShift}
+      />
     </div>
   );
 };

@@ -394,10 +394,82 @@ def top_up_tracks_from_following(
     return result
 
 
+@dataclass(slots=True)
+class SavedTailTopUp:
+    """Допись в уже сохранённый хвост. Плиты переносятся, не копируются."""
+
+    moved_plates: int = 0
+    moved_m: float = 0.0
+
+
+def top_up_saved_tail(
+    tail_track: dict[str, Any],
+    new_tracks: list[dict[str, Any]],
+    *,
+    max_length_m: float = TRACK_LENGTH_M,
+    eps: float = DEFAULT_EPS_M,
+) -> SavedTailTopUp:
+    """Дописывает в хвост плиты новых дорожек, прошедшие ``is_eligible_donor``.
+
+    Заполняется только хвост. ``top_up_tracks_from_following`` здесь не
+    вызывается. Старые items хвоста остаются теми же объектами и в том же
+    порядке. Пустые новые дорожки удаляются из ``new_tracks``.
+    """
+    result = SavedTailTopUp()
+    if not isinstance(tail_track, dict):
+        return result
+
+    tracks: list[dict[str, Any]] = [tail_track]
+    tracks.extend(track for track in new_tracks if isinstance(track, dict))
+    used_ids: set[str] = set()
+    recalc_track(tail_track)
+    gap = max_length_m - float(tail_track.get("length") or 0)
+
+    while gap > eps:
+        _discard_empty_donors(tracks, 0)
+        chosen = _best_donor(
+            tracks,
+            0,
+            gap=gap,
+            max_reinforcement=_track_max_reinforcement(tail_track),
+            receiver_grade=_receiver_grade(tail_track),
+            used_ids=used_ids,
+        )
+        if chosen is None:
+            break
+
+        _key, donor_idx, item_idx = chosen
+        donor_track = tracks[donor_idx]
+        donor_items = donor_track.setdefault("items", [])
+        if item_idx is None:
+            moved_items = list(donor_items)
+            donor_items.clear()
+        else:
+            moved_items = [donor_items.pop(item_idx)]
+
+        for moved in moved_items:
+            tail_track.setdefault("items", []).append(moved)
+            used_ids.add(_item_uid(moved))
+            added = _item_length_m(moved)
+            result.moved_plates += 1
+            result.moved_m += added
+
+        recalc_track(donor_track)
+        recalc_track(tail_track)
+        if not donor_items:
+            del tracks[donor_idx]
+        gap = max_length_m - float(tail_track.get("length") or 0)
+
+    new_tracks[:] = [track for track in tracks[1:] if track.get("items")]
+    return result
+
+
 __all__ = [
+    "SavedTailTopUp",
     "TopUpResult",
     "is_eligible_donor",
     "plate_grade",
     "recalc_track",
+    "top_up_saved_tail",
     "top_up_tracks_from_following",
 ]

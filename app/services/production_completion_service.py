@@ -59,9 +59,11 @@ class ProductionCompletionService:
         *,
         db_path: str,
         plan_repository: PlanRepository | None = None,
+        promise_service: Any | None = None,
     ) -> None:
         self.db_path = db_path
         self.plan_repository = plan_repository or PlanRepository()
+        self._promise_service = promise_service
 
     def send_to_sgp(
         self,
@@ -264,6 +266,7 @@ class ProductionCompletionService:
         finally:
             conn.close()
 
+        self._reconcile_after_commit("complete_day")
         return {
             "moved_plates": total_moved,
             "rejected_returned": rejected_returned,
@@ -277,6 +280,16 @@ class ProductionCompletionService:
             **completion_stats,
             "completed": day_completed,
         }
+
+    def _reconcile_after_commit(self, reason: str) -> None:
+        """Пересчёт после уже зафиксированного закрытия дня. Откат дня не делает."""
+        try:
+            from app.services.promise_service import PromiseService
+
+            service = self._promise_service or PromiseService(db_path=self.db_path)
+            service.reconcile(None, reason)
+        except Exception:
+            _log.exception("promise reconcile after %s failed", reason)
 
     def complete_day(
         self,

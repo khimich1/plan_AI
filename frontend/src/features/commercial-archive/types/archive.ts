@@ -187,6 +187,7 @@ export type ArchiveOfferDetails = {
   manager_name: string | null;
   status: string | null;
   execution_terms: string | null;
+  promise_label?: string | null;
   delivery_conditions: string | null;
   payment_conditions: string | null;
   finance: ArchiveOfferFinance;
@@ -326,4 +327,18 @@ export type ProductionEstimate = {
   total_length_m: number;
   estimated_tracks: number;
   estimated_days: number;
+};
+
+export type ProductionCompanion = {
+  kp_id: number;
+  customer_name: string;
+  order_number_1c: string;
+  tracks: number;
+  locked: boolean;
+};
+
+export type ProductionCompanyPreview = {
+  tracks: number;
+  solo_date: string | null;
+  pour_days?: { date: string; tracks: number }[];
 };

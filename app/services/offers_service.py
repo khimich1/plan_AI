@@ -18,7 +18,11 @@ from app.services.counterparties_service import (
     CounterpartyValidationError,
 )
 from app.services.guid_queue_sync import sync_guid_queue_with_kp
-from app.services.promise_service import PromiseGateError, PromiseService
+from app.services.promise_service import (
+    PromiseGateError,
+    PromiseNoRoomError,
+    PromiseService,
+)
 from core.kp_persistence_service import KpPersistenceService
 from core.execution_terms import parse_execution_terms
 from core.commercial_offer import generate_commercial_offer_pdf
@@ -154,6 +158,8 @@ class OffersService:
             )
         except HTTPException:
             raise
+        except PromiseNoRoomError as exc:
+            raise HTTPException(status_code=409, detail=exc.body()) from exc
         except PromiseGateError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except OccupancyUnavailableError as exc:

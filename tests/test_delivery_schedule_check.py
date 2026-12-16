@@ -233,11 +233,18 @@ def test_two_batches_compete_later_turns_red() -> None:
     assert by_id[2].hint is not None
 
 
+def test_missing_occupancy_day_is_three_tracks() -> None:
+    """День вне occupancy берёт значение по умолчанию 3, не потолок 5."""
+    from core.delivery_schedule_check import _day_free_capacity
+
+    assert _day_free_capacity("2026-08-12", {}) == 3.0
+
+
 def test_r2_date_outside_occupancy_uses_default_tracks() -> None:
     """Дата вне occupancy → свободный день с max=TRACKS_PER_DAY_DEFAULT."""
     today = _TODAY
-    # Occupancy пустой: весь горизонт — R2-дефолт (5 дорожек/день).
-    batches = [_batch(1, "2026-03-20", qty=5)]
+    day_tracks = int(TRACKS_PER_DAY_DEFAULT)
+    batches = [_batch(1, "2026-03-20", qty=day_tracks)]
     results = check_batches(
         batches=batches,
         occupancy={},
@@ -245,22 +252,20 @@ def test_r2_date_outside_occupancy_uses_default_tracks() -> None:
         produced={},
         today=today,
     )
-    assert results[0].tracks_needed == 5
-    # 5 дорожек за один дефолтный день → ready = today.
+    assert results[0].tracks_needed == day_tracks
     assert results[0].ready_date == today
     assert results[0].status == "green"
 
-    # Контроль: если «сегодня» полностью занят в occupancy, а завтра вне словаря —
-    # завтра даёт 5 по R2.
+    # Сегодня занят до потолка 5. Завтра вне словаря — значение по умолчанию.
     occupancy_today_full = {today: {"occupied": 5, "max": 5}}
     results2 = check_batches(
-        batches=[_batch(1, "2026-03-20", qty=5)],
+        batches=[_batch(1, "2026-03-20", qty=day_tracks)],
         occupancy=occupancy_today_full,
         workdays=_mon_fri_workdays(today),
         produced={},
         today=today,
     )
-    assert results2[0].ready_date == "2026-03-03"  # Tue, вне occupancy → 5
+    assert results2[0].ready_date == "2026-03-03"
 
 
 def test_red_hint_contains_nuzhno_and_dd_mm_yyyy() -> None:

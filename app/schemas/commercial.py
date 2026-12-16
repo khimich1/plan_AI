@@ -493,6 +493,7 @@ class CommercialSaveOfferResponse(BaseModel):
     offer_identity: CommercialOfferIdentity
     result_card: CommercialSaveResultCard
     file_notice: str | None = None
+    promise_check: dict[str, Any] | None = None
 
 
 class GuidCheckMissingItem(BaseModel):

@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 
+from core.production_capacity import TRACKS_PER_DAY_DEFAULT
+
 FilterMethod = Literal["all", "kp"]
 LayoutReinforcementOrder = Literal["asc", "desc"]
 
@@ -76,8 +78,8 @@ class OptimizeResult:
     optimization_result: dict[str, Any] = field(default_factory=dict)
 
 
-# Mirrors app.planning.plan_storage.MAX_TRACKS_PER_DAY (core must not import app).
-DEFAULT_MAX_TRACKS_PER_DAY = 5
+# Unset day size. The hard ceiling stays 5 (TRACKS_PER_DAY_HARD_CAP / MAX_TRACKS_PER_DAY).
+DEFAULT_MAX_TRACKS_PER_DAY = int(TRACKS_PER_DAY_DEFAULT)
 
 
 @dataclass(frozen=True, slots=True)

@@ -65,8 +65,8 @@ def test_distribute_skips_overbooked_day_and_pushes_forward():
 def test_distribute_caps_chunk_to_available_free_slots():
     """``tracks_per_day`` кэпится остатком ``max_per_day - occupancy``."""
     occupancy = {
-        "2026-04-21": 3,  # свободно 2
-        "2026-04-22": 0,  # свободно 5
+        "2026-04-21": 3,  # при потолке 5 свободно 2
+        "2026-04-22": 0,
     }
 
     result = plan_manager.distribute_tracks_by_days(
@@ -74,6 +74,7 @@ def test_distribute_caps_chunk_to_available_free_slots():
         start_date="2026-04-21",
         tracks_per_day=4,
         global_occupancy=occupancy,
+        max_per_day=5,
     )
 
     # 21.04: занято 3 + max 2 = 5; 22.04: занято 0, хотели 4, кладём остаток 3

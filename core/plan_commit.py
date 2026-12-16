@@ -525,6 +525,79 @@ def _settle_promises_on_commit(
             conn.close()
 
 
+def _commit_added_plates(
+    *,
+    plan_id: str,
+    added_plates: list[dict[str, Any]],
+    db_path: str,
+    tracks_by_day: dict[str, list[dict[str, Any]]] | None,
+    settle_fn: PromiseSettleFn | None,
+    _external_conn,
+) -> CommitResult:
+    """Помечает только добавленные плиты. Старые items этот вход не обходит."""
+    groups: dict[tuple[int, str, int], list[dict[str, Any]]] = defaultdict(list)
+    for plate in added_plates:
+        if not isinstance(plate, dict):
+            raise PlanCommitError("Добавленная плита должна быть словарём.")
+        kp_id = plate.get("kp_id")
+        plate_name = plate.get("plate_name")
+        day_number = int(plate.get("production_day") or 0)
+        if not kp_id or not plate_name or day_number <= 0:
+            raise PlanCommitError("У добавленной плиты нет КП, имени или дня.")
+        groups[(int(kp_id), str(plate_name), day_number)].append(plate)
+
+    result = CommitResult()
+    for (kp_id, plate_name, day_number), plates in groups.items():
+        mark_result = _mark_plates_as_planned(
+            _external_conn=_external_conn,
+            kp_id=kp_id,
+            plate_name=plate_name,
+            qty_to_plan=len(plates),
+            plan_id=plan_id,
+            db_path=db_path,
+            day_number=day_number,
+        )
+        _accumulate_mark_result(
+            mark_result,
+            result,
+            kp_id=kp_id,
+            plate_name=plate_name,
+            expected=len(plates),
+        )
+        pairs = [list(pair) for pair in (mark_result.get("id_qty_pairs") or [])]
+        for plate in plates:
+            pair = next((item for item in pairs if item[1] > 0), None)
+            if pair is None:
+                result.plates_failed += 1
+                continue
+            plate["kp_plate_id"] = pair[0]
+            pair[1] -= 1
+
+    if result.plates_failed > 0 or result.plates_mismatched > 0:
+        _compensate_committed_plates(plan_id, db_path, _external_conn)
+        raise PlanCommitError(
+            "Не удалось пометить добавленные плиты: "
+            f"failed={result.plates_failed}, mismatched={result.plates_mismatched}."
+        )
+
+    _run_plan_commit_gate(
+        tracks_by_day=tracks_by_day,
+        rescue_leftovers={},
+        db_path=db_path,
+        plan_id=plan_id,
+        _external_conn=_external_conn,
+    )
+    _settle_promises_on_commit(
+        db_path=db_path,
+        plan_id=plan_id,
+        entered_kp_ids={kp_id for kp_id, _name, _day in groups},
+        covered_weeks=_covered_weeks_from_tracks(tracks_by_day),
+        settle_fn=settle_fn,
+        _external_conn=_external_conn,
+    )
+    return result
+
+
 def commit_plan_plates(
     *,
     plan_id: str,
@@ -536,8 +609,13 @@ def commit_plan_plates(
     day_number_by_date: dict[str, int] | None = None,
     settle_fn: PromiseSettleFn | None = None,
     _external_conn=None,
+    added_plates: list[dict[str, Any]] | None = None,
 ) -> CommitResult:
     """Помечает плиты как «в плане» и валидирует результат.
+
+    ``added_plates`` — второй вход. Его передаёт допись: помечаются только эти
+    плиты. Без него путь прежний и берёт весь результат оптимизатора.
+    ``settle_fn`` вызывается как раньше.
 
     Пайплайн:
 
@@ -573,6 +651,16 @@ def commit_plan_plates(
         PlanCommitError: если валидация не прошла или фактическая пометка
             не соответствует ожидаемой.
     """
+    if added_plates is not None:
+        return _commit_added_plates(
+            plan_id=plan_id,
+            added_plates=added_plates,
+            db_path=db_path,
+            tracks_by_day=tracks_by_day,
+            settle_fn=settle_fn,
+            _external_conn=_external_conn,
+        )
+
     assigned_counts_by_source, unmapped_assignments_by_source = count_assigned_plates(
         optimization_result=optimization_result,
         all_tracks_list=all_tracks_list,

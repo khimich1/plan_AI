@@ -34,6 +34,7 @@ from app.schemas.archive import (
     CapacitySnapshotResponse,
     KpReadinessPositionsResponse,
     MarkChangeNote,
+    ProductionCompanion,
     SpecificationChoiceIn,
     SpecificationChoiceOut,
     SpecificationView,
@@ -56,7 +57,11 @@ from app.services.manager_contact_lookup import (
     load_managers_if_db_exists,
 )
 from app.services.optimization_service import OptimizationService
-from app.services.promise_service import PromiseGateError, PromiseService
+from app.services.promise_service import (
+    PromiseGateError,
+    PromiseNoRoomError,
+    PromiseService,
+)
 from app.repositories.supply_contract_repository import SupplyContractRepository
 from app.services.supply_contract_service import convert_xlsx_to_pdf
 from app.services.counterparties_service import (
@@ -104,7 +109,7 @@ MSG_SPEC_REQUIRED = "Сначала сохраните спецификацию"
 MSG_SPEC_STALE = (
     "Условия оплаты в спецификации устарели: откройте спецификацию и сохраните их снова"
 )
-from core.production.promise_buckets import OccupancyUnavailableError
+from core.production.promise_buckets import OccupancyUnavailableError, estimate_tracks
 from core.delivery_schedule_check import BatchItemInput
 from core.plate_order_context import PlateOrderContext, run_in_order_context
 from core.ports.visualization import get_visualize_plan
@@ -119,6 +124,17 @@ from core.work_calendar import is_working_day, load_extra_workdays, load_holiday
 
 
 logger = logging.getLogger(__name__)
+
+
+def _promise_card_label(db_path: str, kp_id: int) -> str | None:
+    """Надпись карточки рядом со сроком. Ошибка чтения не ломает карточку."""
+    try:
+        from app.services.promise_service import PromiseService
+
+        return PromiseService(db_path=db_path).promise_card_label(int(kp_id))
+    except Exception:
+        logger.exception("promise card label failed kp_id=%s", kp_id)
+        return None
 
 
 def _actor_id(user: dict) -> int | None:
@@ -1080,36 +1096,139 @@ class ArchiveService:
             raise ArchiveNotFoundError(f"КП №{kp_id} не найдено")
         return self.get_details(kp_id, user=user)
 
-    def move_to_production(self, kp_id: int, terms_input: str, *, user: dict) -> ArchiveOfferDetails:
-        raw = self.repository.get_by_id(kp_id)
-        if not raw:
+    def list_production_companions(
+        self, kp_id: int, *, user: dict
+    ) -> list[ProductionCompanion]:
+        opened = self.repository.get_by_id(int(kp_id))
+        if not opened:
             raise ArchiveNotFoundError(f"КП №{kp_id} не найдено")
-        assert_offer_write_access(user, raw)
+        assert_offer_read_access(user, opened)
+        if _plate_product_type(opened) != "plates":
+            return []
+        by_id: dict[int, dict] = {int(kp_id): opened}
+        for row in self.repository.list_by_status(STATUS_ON_APPROVAL):
+            raw_id = row.get("kp_id")
+            if raw_id is None:
+                continue
+            by_id.setdefault(int(raw_id), row)
+        ready = [row for row in by_id.values() if self._companion_ready(row)]
+        others = sorted(
+            (row for row in ready if int(row["kp_id"]) != int(kp_id)),
+            key=lambda row: int(row["kp_id"]),
+        )
+        opened_row = next(
+            (row for row in ready if int(row["kp_id"]) == int(kp_id)),
+            None,
+        )
+        items: list[ProductionCompanion] = []
+        if opened_row is not None:
+            items.append(self._companion_item(opened_row, locked=True))
+        items.extend(self._companion_item(row, locked=False) for row in others)
+        return items
+
+    def _companion_ready(self, raw: dict) -> bool:
+        if _plate_product_type(raw) != "plates":
+            return False
+        if raw.get("status") != STATUS_ON_APPROVAL:
+            return False
+        if not str(raw.get("order_number_1c") or "").strip():
+            return False
+        if not str(raw.get("paid_at") or "").strip():
+            return False
+        saved, stale = self._specification_flags(raw)
+        return saved and not stale
+
+    def _companion_item(self, raw: dict, *, locked: bool) -> ProductionCompanion:
+        return ProductionCompanion(
+            kp_id=int(raw["kp_id"]),
+            customer_name=str(raw.get("customer_name") or ""),
+            order_number_1c=str(raw.get("order_number_1c") or "").strip(),
+            tracks=estimate_tracks(_companion_meters(raw)),
+            locked=locked,
+        )
+
+    def _assert_production_ready(self, raw: dict) -> None:
+        kp_id = int(raw["kp_id"])
+        named = f" КП №{kp_id}"
         if raw.get("status") != STATUS_ON_APPROVAL:
             raise ArchiveValidationError(
                 "Перевести в производство можно только из статуса «на согласовании»"
+                + named
             )
         if not str(raw.get("paid_at") or "").strip():
-            raise ArchiveValidationError("Сначала отметьте оплату")
+            raise ArchiveValidationError("Сначала отметьте оплату" + named)
         if not str(raw.get("order_number_1c") or "").strip():
-            raise ArchiveValidationError("Нужен номер счёта")
+            raise ArchiveValidationError("Нужен номер счёта" + named)
         saved_spec, stale_spec = self._specification_flags(raw)
         if not saved_spec:
-            raise ArchiveValidationError(MSG_SPEC_REQUIRED)
+            raise ArchiveValidationError(MSG_SPEC_REQUIRED + named)
         if stale_spec:
-            raise ArchiveValidationError(MSG_SPEC_STALE)
+            raise ArchiveValidationError(MSG_SPEC_STALE + named)
         try:
             CounterpartiesService(db_path=self.repository.db_path).require_active_client(
                 raw.get("counterparty_id")
             )
         except CounterpartyValidationError as exc:
-            raise ArchiveValidationError(str(exc)) from exc
+            raise ArchiveValidationError(f"{exc}{named}") from exc
 
-        execution_terms = self._parse_execution_terms(terms_input)
+    def _gate_company_member(
+        self,
+        member_id: int,
+        conn,
+        *,
+        user: dict,
+        open_id: int,
+        selected: list[int],
+    ) -> None:
+        from app.services.promise_service import _company_member_ids
+        from core.kp.offers_read import get_kp_by_id
+
+        factory = conn.row_factory
         try:
-            self._promises().commit_move_with_gate(
-                kp_id, execution_terms, user=user, raw=raw
+            raw = get_kp_by_id(int(member_id), self.repository.db_path, conn=conn)
+        finally:
+            conn.row_factory = factory
+        if not raw:
+            raise ArchiveValidationError(f"КП №{member_id} не найдено")
+        assert_offer_write_access(user, raw)
+        self._assert_production_ready(raw)
+        if len(_company_member_ids(int(open_id), selected)) > 1:
+            if _plate_product_type(raw) != "plates":
+                raise ArchiveValidationError(
+                    f"КП №{member_id} нельзя включить в совместную заливку"
+                )
+
+    def move_to_production(
+        self,
+        kp_id: int,
+        terms_input: str,
+        *,
+        user: dict,
+        kp_ids: list[int] | None = None,
+    ) -> ArchiveOfferDetails:
+        raw = self.repository.get_by_id(kp_id)
+        if not raw:
+            raise ArchiveNotFoundError(f"КП №{kp_id} не найдено")
+        assert_offer_write_access(user, raw)
+        self._assert_production_ready(raw)
+        execution_terms = self._parse_execution_terms(terms_input)
+        selected = [int(item) for item in (kp_ids or [])]
+        try:
+            self._promises().commit_company_move(
+                int(kp_id),
+                execution_terms,
+                selected,
+                user=user,
+                gate=lambda member, conn: self._gate_company_member(
+                    int(member),
+                    conn,
+                    user=user,
+                    open_id=int(kp_id),
+                    selected=selected,
+                ),
             )
+        except PromiseNoRoomError:
+            raise
         except (PromiseGateError, OccupancyUnavailableError) as exc:
             raise ArchiveValidationError(str(exc)) from exc
         except ArchiveError:
@@ -1591,6 +1710,7 @@ class ArchiveService:
             manager_name=raw.get("manager_name"),
             status=raw.get("status"),
             execution_terms=raw.get("execution_terms") or None,
+            promise_label=_promise_card_label(self.repository.db_path, kp_id),
             delivery_conditions=raw.get("delivery_conditions") or None,
             payment_conditions=raw.get("payment_conditions") or None,
             finance=ArchiveOfferFinance(
@@ -1937,6 +2057,33 @@ def _parse_contract_date(value: object) -> date:
         return datetime.strptime(text, "%d.%m.%Y").date()
     except ValueError as exc:
         raise ArchiveValidationError("В договоре некорректная дата") from exc
+
+
+def _plate_product_type(raw: dict) -> str:
+    text = str(raw.get("product_type") or "plates").strip().lower()
+    return text or "plates"
+
+
+def _companion_meters(raw: dict) -> float:
+    total = 0.0
+    for plate in raw.get("plates") or []:
+        if not isinstance(plate, dict):
+            continue
+        status = str(plate.get("status") or "").strip()
+        plan_id = str(plate.get("plan_id") or "").strip()
+        if status not in {"", "в производстве"}:
+            continue
+        if plan_id:
+            continue
+        try:
+            length_m = float(plate.get("length_m") or 0)
+            qty = float(plate.get("qty") or 0)
+        except (TypeError, ValueError):
+            continue
+        if length_m <= 0 or qty <= 0:
+            continue
+        total += length_m * qty
+    return total
 
 
 def _load_stored_specification(raw: dict) -> dict | None:

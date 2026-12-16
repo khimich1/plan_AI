@@ -23,6 +23,11 @@ export type PromiseQuoteWeek = {
   free: number;
 };
 
+export type PourDay = {
+  date: string;
+  tracks: number;
+};
+
 export type PromiseQuote = {
   tracks: number;
   solo_days: number;
@@ -37,6 +42,13 @@ export type PromiseQuote = {
   holidays?: string[];
   extra_workdays?: string[];
   occupancy?: Record<string, number>;
+  earliest_date?: string | null;
+  pool_start?: string | null;
+  pools?: { due_date: string; tracks: number; kp_count: number }[];
+  pool_cells?: Record<string, { due_date: string; tracks: number }[]>;
+  far_weeks?: number;
+  closed_days?: string[];
+  pour_days?: PourDay[];
 };
 
 export const promiseQuoteApi = {
@@ -77,7 +89,12 @@ export type PromiseHold = {
 
 export const promiseHoldApi = {
   get: (kpId: number) => httpClient.get<PromiseHold>(`${BASE}/${kpId}/promise-hold`),
-  create: (kpId: number) => httpClient.post<PromiseHold>(`${BASE}/${kpId}/promise-hold`),
+  create: (kpId: number, executionTerms: string) =>
+    httpClient.post<PromiseHold>(
+      `${BASE}/${kpId}/promise-hold`,
+      JSON.stringify({ execution_terms: executionTerms }),
+      JSON_HEADERS,
+    ),
   release: (kpId: number) => httpClient.delete<PromiseHold>(`${BASE}/${kpId}/promise-hold`),
 };
 
@@ -138,10 +155,77 @@ const invalidateAfterHoldWrite = (queryClient: ReturnType<typeof useQueryClient>
 export const useCreatePromiseHoldMutation = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (kpId: number) => promiseHoldApi.create(kpId),
+    mutationFn: ({ kpId, executionTerms }: { kpId: number; executionTerms: string }) =>
+      promiseHoldApi.create(kpId, executionTerms),
     onSuccess: (hold) => {
       queryClient.setQueryData(promiseHoldKeys.hold(hold.kp_id), hold);
       invalidateAfterHoldWrite(queryClient, hold.kp_id);
+    },
+  });
+};
+
+export const useReleasePromiseHoldMutation = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (kpId: number) => promiseHoldApi.release(kpId),
+    onSuccess: (hold) => {
+      queryClient.setQueryData(promiseHoldKeys.hold(hold.kp_id), null);
+      invalidateAfterHoldWrite(queryClient, hold.kp_id);
+    },
+  });
+};
+
+/** 409 promise_no_room. Подтверждение — повтор того же запроса, не отдельный endpoint. */
+export type PromiseNoRoom = {
+  code?: "promise_no_room";
+  requested_date?: string | null;
+  earliest_date: string | null;
+  blocker: string | null;
+  far_warning: boolean;
+  far_weeks?: number;
+  message?: string | null;
+};
+
+export function readPromiseNoRoom(error: unknown): PromiseNoRoom | null {
+  if (!(error instanceof ApiError) || error.status !== 409) {
+    return null;
+  }
+  const details = error.details;
+  if (!details || typeof details !== "object" || Array.isArray(details)) {
+    return null;
+  }
+  const body = details as Record<string, unknown>;
+  if (body.code !== "promise_no_room" && error.code !== "promise_no_room") {
+    return null;
+  }
+  return {
+    code: "promise_no_room",
+    requested_date: typeof body.requested_date === "string" ? body.requested_date : null,
+    earliest_date: typeof body.earliest_date === "string" ? body.earliest_date : null,
+    blocker: typeof body.blocker === "string" ? body.blocker : null,
+    far_warning: body.far_warning === true,
+    far_weeks: typeof body.far_weeks === "number" ? body.far_weeks : undefined,
+    message: typeof body.message === "string" ? body.message : null,
+  };
+}
+
+export const promiseRescheduleApi = {
+  reschedule: (kpId: number, day: string) =>
+    httpClient.post<unknown>(
+      `${BASE}/${kpId}/promise/reschedule`,
+      JSON.stringify({ date: day }),
+      JSON_HEADERS,
+    ),
+};
+
+export const useReschedulePromiseMutation = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ kpId, date }: { kpId: number; date: string }) =>
+      promiseRescheduleApi.reschedule(kpId, date),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: promiseQuoteKeys.all });
+      queryClient.invalidateQueries({ queryKey: ["archive"] });
     },
   });
 };

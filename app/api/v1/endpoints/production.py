@@ -12,6 +12,7 @@ from app.dependencies.auth import require_roles
 from app.dependencies.plate_context import get_plate_order_context
 from app.dependencies.services import (
     get_production_capacity_service,
+    get_production_planning_service,
     get_production_service,
     get_sgp_service,
 )
@@ -25,6 +26,10 @@ from app.services.day_documents_service import (
 from app.schemas.production import (
     AnalyzeSubstratesRequest,
     AnalyzeSubstratesResponse,
+    AppendPlanRequest,
+    AppendPlanResponse,
+    StartPlanRequest,
+    StartPlanResponse,
     BuildPlanRequest,
     BuildPlanResponse,
     CompleteProductionDayRequest,
@@ -37,6 +42,7 @@ from app.schemas.production import (
     RemoveTrackResponse,
     SaveDayCapacityRequest,
     SaveDayCapacityResponse,
+    TailReadResponse,
     SaveWorkCalendarRequest,
 )
 from app.schemas.sgp import (
@@ -60,6 +66,7 @@ from app.core.http_errors import (
 from core.plate_order_context import PlateOrderContext
 from app.repositories.plan_errors import PlanVersionConflict
 from app.schemas.errors import ERROR_CODE_PLAN_VERSION_CONFLICT, ERROR_CODE_REST_VALIDATION_FAILED
+from app.services.production_planning_service import ProductionPlanningService
 from app.services.production_capacity_service import (
     ProductionCapacityError,
     ProductionCapacityService,
@@ -187,6 +194,103 @@ async def build_plan_from_filters(
     return BuildPlanResponse(**result)
 
 
+@router.post("/plans/start", response_model=StartPlanResponse)
+async def start_plan(
+    payload: StartPlanRequest,
+    _user: dict = Depends(require_roles("admin", "production")),
+    service: ProductionService = Depends(get_production_service),
+) -> StartPlanResponse:
+    from app.planning.plan_distribution import AppendWriteError
+
+    try:
+        result = await run_cpu_bound(
+            lambda: service.start_plan(
+                fill_targets=[item.model_dump(mode="json") for item in payload.fill_targets],
+                tail_top_up=payload.tail_top_up,
+                confirm=payload.confirm.model_dump() if payload.confirm else None,
+                layout_reinforcement_order=payload.layout_reinforcement_order,
+                filter_method=payload.filter_method,
+                selected_kp_ids=payload.selected_kp_ids or None,
+                selected_plate_ids=payload.selected_plate_ids or None,
+                selected_plate_qty=payload.selected_plate_qty or None,
+            )
+        )
+    except AppendWriteError as exc:
+        raise_unprocessable_client_error(
+            exc,
+            where="production.start_plan",
+            detail=str(exc),
+        )
+    except ProductionPlanBuildError as exc:
+        raise_unprocessable_client_error(
+            exc,
+            where="production.start_plan",
+            detail=str(exc),
+        )
+    except PlanVersionConflict as exc:
+        raise_structured_error(
+            status_code=status.HTTP_409_CONFLICT,
+            code=ERROR_CODE_PLAN_VERSION_CONFLICT,
+            message=MSG_PLAN_VERSION_CONFLICT,
+            details={
+                "plan_id": exc.plan_id,
+                "expected_version": exc.expected_version,
+            },
+            where="production.start_plan",
+        )
+    return StartPlanResponse(**result)
+
+
+@router.post("/plans/{plan_id}/append", response_model=AppendPlanResponse)
+async def append_plan(
+    plan_id: str,
+    payload: AppendPlanRequest,
+    _user: dict = Depends(require_roles("admin", "production")),
+    service: ProductionService = Depends(get_production_service),
+) -> AppendPlanResponse:
+    from app.planning.plan_distribution import AppendWriteError
+
+    try:
+        result = await run_cpu_bound(
+            lambda: service.append_to_plan(
+                plan_id=plan_id,
+                expected_version=payload.expected_version,
+                fill_targets=[item.model_dump(mode="json") for item in payload.fill_targets],
+                tail_top_up=payload.tail_top_up,
+                confirm=payload.confirm.model_dump() if payload.confirm else None,
+                layout_reinforcement_order=payload.layout_reinforcement_order,
+                filter_method=payload.filter_method,
+                selected_kp_ids=payload.selected_kp_ids or None,
+                selected_plate_ids=payload.selected_plate_ids or None,
+                selected_plate_qty=payload.selected_plate_qty or None,
+            )
+        )
+    except AppendWriteError as exc:
+        raise_unprocessable_client_error(
+            exc,
+            where="production.append_plan",
+            detail=str(exc),
+        )
+    except ProductionPlanBuildError as exc:
+        raise_unprocessable_client_error(
+            exc,
+            where="production.append_plan",
+            detail=str(exc),
+        )
+    except PlanVersionConflict as exc:
+        raise_structured_error(
+            status_code=status.HTTP_409_CONFLICT,
+            code=ERROR_CODE_PLAN_VERSION_CONFLICT,
+            message=MSG_PLAN_VERSION_CONFLICT,
+            details={
+                "plan_id": exc.plan_id,
+                "expected_version": exc.expected_version,
+            },
+            where="production.append_plan",
+        )
+    return AppendPlanResponse(**result)
+
+
 @router.post("/analyze-substrates", response_model=AnalyzeSubstratesResponse)
 async def analyze_substrates(
     payload: AnalyzeSubstratesRequest,
@@ -196,10 +300,8 @@ async def analyze_substrates(
     try:
         result = await run_cpu_bound(
             lambda: service.analyze_substrates(
-                fill_targets=[
-                    item.model_dump(mode="json") for item in payload.fill_targets
-                ],
-                deadline_until=payload.deadline_until,
+                marked_kps=[item.model_dump() for item in payload.marked_kps],
+                launch_date=payload.launch_date,
                 user=user,
             )
         )
@@ -661,6 +763,18 @@ def _date_range_inclusive(start: date, end: date) -> list[date]:
         days.append(current)
         current += timedelta(days=1)
     return days
+
+
+@router.get("/tail-read", response_model=TailReadResponse)
+def read_tail_without_layout(
+    since: date | None = Query(default=None),
+    until: date | None = Query(default=None),
+    _user: dict = Depends(require_roles("admin", "production")),
+    service: ProductionPlanningService = Depends(get_production_planning_service),
+) -> TailReadResponse:
+    return TailReadResponse(
+        **service.read_tail_without_layout(since=since, until=until)
+    )
 
 
 @router.get("/day-capacity", response_model=DayCapacityMapResponse)

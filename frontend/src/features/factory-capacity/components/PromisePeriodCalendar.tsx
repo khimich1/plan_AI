@@ -1,6 +1,12 @@
 import { addDaysIso, type PromiseQuoteWindow } from "@/features/factory-capacity/api/promiseQuote";
 import { isoWeekStart, toIsoDate } from "@/features/factory-capacity/lib/isoWeek";
+import { poolDateColor } from "@/features/production/components/MonthCalendarGrid";
 import type { CSSProperties } from "react";
+
+export type PromiseCalendarPoolCell = {
+  due_date: string;
+  tracks: number;
+};
 
 type Props = {
   month: string;
@@ -19,6 +25,10 @@ type Props = {
   knob?: number;
   holidays?: string[];
   extraWorkdays?: string[];
+  /** `pool_cells` контракта. Раскладку календарь не считает. */
+  poolCells?: Record<string, PromiseCalendarPoolCell[]>;
+  /** Дни с ёмкостью 0. Выходные и так нерабочие; здесь помечается закрытый день. */
+  closedDates?: string[];
 };
 
 const WEEKDAYS = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"];
@@ -143,9 +153,12 @@ export const PromisePeriodCalendar = ({
   knob,
   holidays = [],
   extraWorkdays = [],
+  poolCells = {},
+  closedDates = [],
 }: Props) => {
   const holidaySet = new Set(holidays);
   const extraSet = new Set(extraWorkdays);
+  const closedSet = new Set(closedDates);
   const { year, monthIndex } = parseMonth(month);
   const weeks = buildWeeks(month);
   const prevDisabled = month.slice(0, 7) <= minMonth.slice(0, 7);
@@ -182,6 +195,9 @@ export const PromisePeriodCalendar = ({
           ›
         </button>
       </div>
+      <p data-testid="promise-cal-reserve-caption" style={{ margin: 0, color: "#667085", fontSize: "0.85rem" }}>
+        условная раскладка, это резерв места, а не обещание дня
+      </p>
       <div style={gridStyle} role="grid" aria-label="Календарь периодов">
         {WEEKDAYS.map((label) => (
           <div key={label} role="columnheader" style={weekdayStyle}>
@@ -203,6 +219,8 @@ export const PromisePeriodCalendar = ({
                 const isStart = firstPourDate === iso;
                 const dayNum = Number(iso.slice(8, 10));
                 const showFraction = Boolean(knob) && !off && occupied > 0;
+                const reserves = poolCells[iso] ?? [];
+                const closed = closedSet.has(iso);
                 return (
                   <button
                     key={iso}
@@ -211,6 +229,7 @@ export const PromisePeriodCalendar = ({
                     data-testid={`promise-cal-day-${iso}`}
                     data-pour={yellow ? "true" : undefined}
                     data-overflow={overflow ? "true" : undefined}
+                    data-closed={closed ? "true" : undefined}
                     aria-current={selected ? "true" : undefined}
                     onClick={() => {
                       onSelectWeek(isoWeekStart(iso));
@@ -225,6 +244,27 @@ export const PromisePeriodCalendar = ({
                         style={{ display: "block", fontSize: "0.65rem", lineHeight: 1.1 }}
                       >
                         {occupied}/{knob}
+                      </span>
+                    ) : null}
+                    {reserves.map((row) => (
+                      <span
+                        key={row.due_date}
+                        data-testid={`promise-cal-pool-${iso}-${row.due_date}`}
+                        data-pool-date={row.due_date}
+                        data-pool-color={poolDateColor(row.due_date)}
+                        style={{
+                          display: "block",
+                          fontSize: "0.65rem",
+                          lineHeight: 1.1,
+                          backgroundColor: poolDateColor(row.due_date),
+                        }}
+                      >
+                        {row.tracks}
+                      </span>
+                    ))}
+                    {closed ? (
+                      <span data-testid={`promise-cal-closed-${iso}`} style={{ display: "block", fontSize: "0.65rem" }}>
+                        закрыт
                       </span>
                     ) : null}
                     {isStart ? (

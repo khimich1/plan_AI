@@ -7,6 +7,8 @@ import type {
   ArchiveSearchApiResponse,
   ArchiveSection,
   KpReadinessPositionsResponse,
+  ProductionCompanion,
+  ProductionCompanyPreview,
   ProductionEstimate,
   SpecificationChoicePayload,
   SpecificationView,
@@ -130,10 +132,18 @@ export const archiveApi = {
 
   delete: (kpId: number) => httpClient.delete<void>(`${BASE}/${kpId}`),
 
-  moveToProduction: (kpId: number, executionTerms: string) =>
+  listProductionCompanions: (kpId: number) =>
+    httpClient.get<ProductionCompanion[]>(`${BASE}/${kpId}/production-companions`),
+
+  previewProductionCompany: (kpId: number, kpIds: number[]) =>
+    httpClient.get<ProductionCompanyPreview>(
+      `${BASE}/${kpId}/production-company-preview?kp_ids=${kpIds.join(",")}`,
+    ),
+
+  moveToProduction: (kpId: number, executionTerms: string, kpIds: number[] = []) =>
     httpClient.post<ArchiveOfferDetails>(
       `${BASE}/${kpId}/move-to-production`,
-      JSON.stringify({ execution_terms: executionTerms }),
+      JSON.stringify({ execution_terms: executionTerms, kp_ids: kpIds }),
       { "Content-Type": "application/json" },
     ),
 

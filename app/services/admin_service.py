@@ -39,6 +39,7 @@ class AdminService:
         settings: Settings | None = None,
         plan_repository: PlanRepository | None = None,
         calendar_repository: WorkCalendarRepository | None = None,
+        promise_service: object | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.plan_repository = plan_repository or PlanRepository()
@@ -46,6 +47,7 @@ class AdminService:
             settings=self.settings
         )
         self.db_path = str(self.settings.plita_db_path)
+        self._promise_service = promise_service
 
     # ---------- Stats ----------
 
@@ -115,7 +117,18 @@ class AdminService:
     def recover_stuck_plates(self) -> RecoverPlatesResponse:
         """Возвращает плиты из статуса 'в плане' в 'в производстве'."""
         recovered = kp_db_plates.recover_stuck_plates(self.db_path)
+        self._reconcile_after_commit("recover_stuck_plates")
         return RecoverPlatesResponse(recovered_records=int(recovered))
+
+    def _reconcile_after_commit(self, reason: str) -> None:
+        """Пересчёт после уже зафиксированного возврата. Откат операции не делает."""
+        try:
+            from app.services.promise_service import PromiseService
+
+            service = self._promise_service or PromiseService(db_path=self.db_path)
+            service.reconcile(None, reason)
+        except Exception:
+            logger.exception("promise reconcile after %s failed", reason)
 
     # ---------- Internals ----------
 

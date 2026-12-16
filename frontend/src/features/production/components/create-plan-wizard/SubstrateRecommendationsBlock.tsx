@@ -17,6 +17,8 @@ export type SubstrateRecommendationsBlockProps = {
   selectedPlatesByKp: Record<number, number[]>;
   loading?: boolean;
   errorMessage?: string | null;
+  stale?: boolean;
+  orphanWarning?: boolean;
   onAnalyze: () => void;
   onToggleRecommendation: (recommendation: SubstrateRecommendation) => void;
 };
@@ -26,6 +28,8 @@ export const SubstrateRecommendationsBlock = ({
   selectedPlatesByKp,
   loading = false,
   errorMessage = null,
+  stale = false,
+  orphanWarning = false,
   onAnalyze,
   onToggleRecommendation,
 }: SubstrateRecommendationsBlockProps) => {
@@ -53,9 +57,10 @@ export const SubstrateRecommendationsBlock = ({
           onClick={onAnalyze}
           disabled={loading}
         >
-          Найти подложки
+          {stale ? "результат устарел, пересчитать" : "Найти подложки"}
         </Button>
       </div>
+      {orphanWarning ? <Alert tone="warning">подложка без своей плиты</Alert> : null}
 
       <div style={{ color: "#667085", fontSize: "0.85rem" }}>
         Рекомендация — преселектор. Финальный состав может отличаться

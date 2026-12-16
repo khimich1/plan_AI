@@ -1358,6 +1358,9 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                 <div>
                   <div style={{ color: "#667085", fontSize: "0.85rem" }}>Срок</div>
                   <div style={{ fontWeight: 600 }}>⏰ {offer.execution_terms}</div>
+                  {offer.promise_label && (
+                    <div style={{ fontWeight: 600 }}>{offer.promise_label}</div>
+                  )}
                 </div>
               )}
             </div>

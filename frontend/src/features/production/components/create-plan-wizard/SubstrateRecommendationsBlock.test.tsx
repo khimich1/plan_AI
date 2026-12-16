@@ -85,6 +85,36 @@ describe("SubstrateRecommendationsBlock", () => {
     expect(onToggle).toHaveBeenCalledWith(rec);
   });
 
+  it("says the result is stale and still calls onAnalyze from that button", () => {
+    const onAnalyze = vi.fn();
+    render(
+      <SubstrateRecommendationsBlock
+        recommendations={[]}
+        selectedPlatesByKp={{}}
+        stale
+        onAnalyze={onAnalyze}
+        onToggleRecommendation={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "результат устарел, пересчитать" }));
+    expect(onAnalyze).toHaveBeenCalledTimes(1);
+  });
+
+  it("warns when a marked substrate has no primary plate", () => {
+    render(
+      <SubstrateRecommendationsBlock
+        recommendations={[baseRec()]}
+        selectedPlatesByKp={{ 127: [456] }}
+        orphanWarning
+        onAnalyze={vi.fn()}
+        onToggleRecommendation={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("подложка без своей плиты")).toBeInTheDocument();
+  });
+
   it("button «Найти подложки» calls onAnalyze", () => {
     const onAnalyze = vi.fn();
     render(

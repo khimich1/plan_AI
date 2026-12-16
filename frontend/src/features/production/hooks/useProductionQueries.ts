@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { archiveKeys } from "@/features/commercial-archive/hooks/useArchiveQueries";
-import { productionApi } from "@/features/production/api/productionApi";
+import { productionApi, type TailRead } from "@/features/production/api/productionApi";
 import { saveBlobAs } from "@/shared/lib/downloadFile";
 import { ApiError } from "@/shared/lib/apiError";
 import { handlePlanVersionConflict } from "@/shared/lib/planConflict";
@@ -29,6 +29,9 @@ export const productionKeys = {
   plans: () => ["production", "plans"] as const,
   plan: (planId: string) => ["production", "plan", planId] as const,
   calendar: () => ["production", "calendar"] as const,
+  tailReadRoot: () => ["production", "tail-read"] as const,
+  tailRead: (since: string | null = null, until: string | null = null) =>
+    ["production", "tail-read", since ?? "", until ?? ""] as const,
   day: (date: string) => ["production", "day", date] as const,
   occupancy: (excludePlanId?: string | null) =>
     ["production", "occupancy", excludePlanId ?? "all"] as const,
@@ -55,12 +58,22 @@ export const usePlanQuery = (planId: string | null) =>
     staleTime: 15_000,
   });
 
-export const useGlobalCalendarQuery = () =>
-  useQuery<GlobalCalendarResponse>({
+export const useTailReadQuery = (range?: { since?: string | null; until?: string | null }) =>
+  useQuery<TailRead>({
+    queryKey: productionKeys.tailRead(range?.since ?? null, range?.until ?? null),
+    queryFn: () => productionApi.getTailRead(range),
+    staleTime: 15_000,
+  });
+
+export const useGlobalCalendarQuery = () => {
+  const calendar = useQuery<GlobalCalendarResponse>({
     queryKey: productionKeys.calendar(),
     queryFn: productionApi.getCalendar,
     staleTime: 15_000,
   });
+  useTailReadQuery();
+  return calendar;
+};
 
 export const useDayViewQuery = (date: string | null) =>
   useQuery<DayViewResponse>({
@@ -259,6 +272,7 @@ export const useSaveDayCapacityMutation = () => {
       );
       queryClient.invalidateQueries({ queryKey: productionKeys.dayCapacityRoot() });
       queryClient.invalidateQueries({ queryKey: productionKeys.calendar() });
+      void queryClient.resetQueries({ queryKey: productionKeys.tailReadRoot() });
     },
   });
 };

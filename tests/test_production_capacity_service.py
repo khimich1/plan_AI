@@ -26,13 +26,13 @@ def _service(tmp_path: Path) -> ProductionCapacityService:
     return ProductionCapacityService(db_path=_fresh_db(tmp_path))
 
 
-def test_get_capacity_map_defaults_to_five(tmp_path: Path) -> None:
+def test_get_capacity_map_defaults_to_three(tmp_path: Path) -> None:
     svc = _service(tmp_path)
     days = [date(2026, 9, 1), "2026-09-02"]
     got = svc.get_capacity_map(days)
     assert got == {
-        date(2026, 9, 1): 5,
-        date(2026, 9, 2): 5,
+        date(2026, 9, 1): 3,
+        date(2026, 9, 2): 3,
     }
     assert all(isinstance(k, date) for k in got)
     assert all(type(v) is int for v in got.values())
@@ -44,7 +44,7 @@ def test_set_then_get_reflects_override(tmp_path: Path) -> None:
     svc.set_day_capacity(day, 4, user={"email": "alice@example.com"})
     got = svc.get_capacity_map([day, "2026-09-04"])
     assert got[day] == 4
-    assert got[date(2026, 9, 4)] == 5
+    assert got[date(2026, 9, 4)] == 3
 
 
 def test_validate_fill_targets_ok(tmp_path: Path) -> None:
@@ -75,8 +75,14 @@ def test_validate_fill_targets_empty_raises(tmp_path: Path) -> None:
 
 def test_validate_fill_targets_over_capacity_raises(tmp_path: Path) -> None:
     svc = _service(tmp_path)
-    with pytest.raises(ProductionCapacityError, match="свободно 5"):
-        svc.validate_fill_targets([{"date": "2026-09-11", "tracks": 6}])
+    with pytest.raises(ProductionCapacityError, match="свободно 3"):
+        svc.validate_fill_targets([{"date": "2026-09-11", "tracks": 4}])
+
+
+def test_override_five_is_allowed(tmp_path: Path) -> None:
+    svc = _service(tmp_path)
+    svc.set_day_capacity(date(2026, 9, 1), 5)
+    assert svc.get_capacity_map([date(2026, 9, 1)])[date(2026, 9, 1)] == 5
 
 
 def test_negative_max_tracks_raises(tmp_path: Path) -> None:

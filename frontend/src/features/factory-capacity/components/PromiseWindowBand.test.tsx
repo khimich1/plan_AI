@@ -7,7 +7,7 @@ afterEach(() => {
 });
 
 describe("PromiseWindowBand", () => {
-  it("shows the quote window range and a marker on promised_date", () => {
+  it("shows the solo pour window without a client-date marker", () => {
     render(
       <PromiseWindowBand
         window={{
@@ -24,11 +24,8 @@ describe("PromiseWindowBand", () => {
     expect(band).toHaveTextContent("9.09");
     expect(band).toHaveTextContent("13.09");
     expect(band).not.toHaveTextContent("7.09");
-    expect(band).toHaveTextContent("дата клиенту 11.09");
-    expect(screen.getByTestId("promise-window-band-marker")).toHaveAttribute(
-      "title",
-      "дата клиенту 11.09",
-    );
+    expect(band).not.toHaveTextContent("дата клиенту");
+    expect(screen.queryByTestId("promise-window-band-marker")).not.toBeInTheDocument();
   });
 
   it("renders nothing when there is no window", () => {

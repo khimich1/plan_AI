@@ -12,6 +12,16 @@ import type {
 } from "@/features/production/types/production";
 import { useCreatePlanWizardState } from "./useCreatePlanWizardState";
 
+vi.mock("@tanstack/react-query", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tanstack/react-query")>();
+  return {
+    ...actual,
+    useQueryClient: () => ({
+      invalidateQueries: vi.fn(),
+    }),
+  };
+});
+
 const mockMutate = vi.fn();
 const mockAnalyzeMutate = vi.fn();
 const mockAnalyzeReset = vi.fn();
@@ -21,13 +31,27 @@ const mockUseKpCandidatesQuery = vi.fn();
 const mockUseBuildPlanMutation = vi.fn();
 const mockUseAnalyzeSubstratesMutation = vi.fn();
 
-vi.mock("@/features/production/hooks/useProductionQueries", () => ({
-  useGlobalCalendarQuery: () => mockUseGlobalCalendarQuery(),
-  usePlansListQuery: () => mockUsePlansListQuery(),
-  useKpCandidatesQuery: (enabled: boolean) => mockUseKpCandidatesQuery(enabled),
-  useBuildPlanMutation: () => mockUseBuildPlanMutation(),
-  useAnalyzeSubstratesMutation: () => mockUseAnalyzeSubstratesMutation(),
-}));
+vi.mock("@/features/production/hooks/useProductionQueries", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("@/features/production/hooks/useProductionQueries")
+  >();
+  return {
+    productionKeys: actual.productionKeys,
+    useGlobalCalendarQuery: () => mockUseGlobalCalendarQuery(),
+    usePlansListQuery: () => mockUsePlansListQuery(),
+    useKpCandidatesQuery: (enabled: boolean) => mockUseKpCandidatesQuery(enabled),
+    useBuildPlanMutation: () => mockUseBuildPlanMutation(),
+    useAnalyzeSubstratesMutation: () => mockUseAnalyzeSubstratesMutation(),
+    useTailReadQuery: () => ({
+      data: { plan_id: null, version: null, tail_day: null, free_slots: {} },
+      isLoading: false,
+    }),
+    useWorkCalendarQuery: () => ({
+      data: { extra_holidays: [], extra_workdays: [] },
+      isLoading: false,
+    }),
+  };
+});
 
 vi.mock("@/features/production/hooks/useSgpQueries", () => ({
   useSgpFreePlatesQuery: () => ({
@@ -215,22 +239,22 @@ describe("useCreatePlanWizardState", () => {
     expect(result.current.canSubmit).toBe(true);
   });
 
-  it("calls analyze-substrates once when fillTargets appear", () => {
-    renderHook(
+  it("does not call analyze when the screen opens or the selection changes", () => {
+    const kp = makeMarkedKp(12, "01.09.2026", [plateOf(1)]);
+    mockPromisedCandidates([kp]);
+    const { result } = renderHook(
       (props: Parameters<typeof useCreatePlanWizardState>[0]) =>
         useCreatePlanWizardState(props),
-      {
-        initialProps: { fillRequest: partialFillRequest },
-      },
+      { initialProps: { fillRequest: partialFillRequest } },
     );
 
-    expect(mockAnalyzeMutate).toHaveBeenCalledWith(
-      {
-        fill_targets: partialFillRequest,
-        deadline_until: "2026-06-22",
-      },
-      expect.any(Object),
-    );
+    expect(mockAnalyzeMutate).not.toHaveBeenCalled();
+
+    act(() => {
+      result.current.toggleKp(kp);
+    });
+
+    expect(mockAnalyzeMutate).not.toHaveBeenCalled();
   });
 
   it("analyze success preselects urgent plates (default on) into selection+qty", () => {
@@ -264,6 +288,9 @@ describe("useCreatePlanWizardState", () => {
       },
     );
 
+    act(() => {
+      result.current.runAnalyzeSubstrates();
+    });
     const onSuccess = mockAnalyzeMutate.mock.calls[0][1]?.onSuccess as
       | ((data: AnalyzeSubstratesResponse) => void)
       | undefined;
@@ -274,9 +301,8 @@ describe("useCreatePlanWizardState", () => {
     });
 
     expect(result.current.analyzeResult?.urgent_positions).toEqual([urgent]);
-    expect(result.current.selectedPlatesByKp).toEqual({ 115: [123] });
-    expect(result.current.selectedPlateQtyByKp).toEqual({ 115: { 123: 2 } });
-    expect(result.current.filterMethod).toBe("kp");
+    expect(result.current.selectedPlatesByKp).toEqual({});
+    expect(result.current.selectedPlateQtyByKp).toEqual({});
   });
 
   it("toggleUrgentPosition syncs selectedPlatesByKp and selectedPlateQtyByKp", () => {
@@ -310,6 +336,9 @@ describe("useCreatePlanWizardState", () => {
       },
     );
 
+    act(() => {
+      result.current.runAnalyzeSubstrates();
+    });
     const onSuccess = mockAnalyzeMutate.mock.calls[0][1]?.onSuccess as
       | ((data: AnalyzeSubstratesResponse) => void)
       | undefined;
@@ -322,15 +351,15 @@ describe("useCreatePlanWizardState", () => {
       result.current.toggleUrgentPosition(urgent);
     });
 
-    expect(result.current.selectedPlatesByKp).toEqual({});
-    expect(result.current.selectedPlateQtyByKp).toEqual({});
+    expect(result.current.selectedPlatesByKp).toEqual({ 115: [123] });
+    expect(result.current.selectedPlateQtyByKp).toEqual({ 115: { 123: 2 } });
 
     act(() => {
       result.current.toggleUrgentPosition(urgent);
     });
 
-    expect(result.current.selectedPlatesByKp).toEqual({ 115: [123] });
-    expect(result.current.selectedPlateQtyByKp).toEqual({ 115: { 123: 2 } });
+    expect(result.current.selectedPlatesByKp).toEqual({});
+    expect(result.current.selectedPlateQtyByKp).toEqual({});
   });
 
   it("analyze success preselects substrate recommendations with qty_recommended", () => {
@@ -367,6 +396,9 @@ describe("useCreatePlanWizardState", () => {
       },
     );
 
+    act(() => {
+      result.current.runAnalyzeSubstrates();
+    });
     const onSuccess = mockAnalyzeMutate.mock.calls[0][1]?.onSuccess as
       | ((data: AnalyzeSubstratesResponse) => void)
       | undefined;
@@ -378,9 +410,8 @@ describe("useCreatePlanWizardState", () => {
     expect(result.current.analyzeResult?.substrate_recommendations).toEqual([
       substrate,
     ]);
-    expect(result.current.selectedPlatesByKp).toEqual({ 127: [456] });
-    expect(result.current.selectedPlateQtyByKp).toEqual({ 127: { 456: 3 } });
-    expect(result.current.filterMethod).toBe("kp");
+    expect(result.current.selectedPlatesByKp).toEqual({});
+    expect(result.current.selectedPlateQtyByKp).toEqual({});
   });
 
   it("runAnalyzeSubstrates re-triggers mutation; toggleSubstrateRecommendation syncs selection", () => {
@@ -417,15 +448,15 @@ describe("useCreatePlanWizardState", () => {
       },
     );
 
-    expect(mockAnalyzeMutate).toHaveBeenCalledTimes(1);
+    expect(mockAnalyzeMutate).not.toHaveBeenCalled();
 
     act(() => {
       result.current.runAnalyzeSubstrates();
     });
 
-    expect(mockAnalyzeMutate).toHaveBeenCalledTimes(2);
+    expect(mockAnalyzeMutate).toHaveBeenCalledTimes(1);
 
-    const onSuccess = mockAnalyzeMutate.mock.calls[1][1]?.onSuccess as
+    const onSuccess = mockAnalyzeMutate.mock.calls[0][1]?.onSuccess as
       | ((data: AnalyzeSubstratesResponse) => void)
       | undefined;
 
@@ -437,15 +468,15 @@ describe("useCreatePlanWizardState", () => {
       result.current.toggleSubstrateRecommendation(substrate);
     });
 
-    expect(result.current.selectedPlatesByKp).toEqual({});
-    expect(result.current.selectedPlateQtyByKp).toEqual({});
+    expect(result.current.selectedPlatesByKp).toEqual({ 127: [456] });
+    expect(result.current.selectedPlateQtyByKp).toEqual({ 127: { 456: 3 } });
 
     act(() => {
       result.current.toggleSubstrateRecommendation(substrate);
     });
 
-    expect(result.current.selectedPlatesByKp).toEqual({ 127: [456] });
-    expect(result.current.selectedPlateQtyByKp).toEqual({ 127: { 456: 3 } });
+    expect(result.current.selectedPlatesByKp).toEqual({});
+    expect(result.current.selectedPlateQtyByKp).toEqual({});
   });
 
   it("applyCapacityOption bumps fillTargets without saving day capacity", () => {
@@ -458,18 +489,6 @@ describe("useCreatePlanWizardState", () => {
         { action: "bump_fill", date: "2026-06-21", add_tracks: 2, free: 5 },
       ],
     };
-    const analyzeData: AnalyzeSubstratesResponse = {
-      urgent_positions: [],
-      substrate_recommendations: [],
-      capacity_deficit: deficit,
-      analysis_meta: {
-        orders_count: 1,
-        analysis_duration_ms: 10,
-        optimization_status: "ok",
-        error_message: null,
-      },
-    };
-
     const { result } = renderHook(
       (props: Parameters<typeof useCreatePlanWizardState>[0]) =>
         useCreatePlanWizardState(props),
@@ -478,15 +497,7 @@ describe("useCreatePlanWizardState", () => {
       },
     );
 
-    const onSuccess = mockAnalyzeMutate.mock.calls[0][1]?.onSuccess as
-      | ((data: AnalyzeSubstratesResponse) => void)
-      | undefined;
-
-    act(() => {
-      onSuccess!(analyzeData);
-    });
-
-    expect(mockAnalyzeMutate).toHaveBeenCalledTimes(1);
+    expect(mockAnalyzeMutate).not.toHaveBeenCalled();
 
     const option: CapacityOption = deficit.options[0];
     act(() => {
@@ -497,18 +508,7 @@ describe("useCreatePlanWizardState", () => {
       { date: "2026-06-21", tracks: 4 },
       { date: "2026-06-22", tracks: 3 },
     ]);
-    // targetsKey includes tracks → analyze re-runs
-    expect(mockAnalyzeMutate).toHaveBeenCalledTimes(2);
-    expect(mockAnalyzeMutate).toHaveBeenLastCalledWith(
-      {
-        fill_targets: [
-          { date: "2026-06-21", tracks: 4 },
-          { date: "2026-06-22", tracks: 3 },
-        ],
-        deadline_until: "2026-06-22",
-      },
-      expect.any(Object),
-    );
+    expect(mockAnalyzeMutate).not.toHaveBeenCalled();
   });
 
   it("applyCapacityOption propose_day adds a new date to fillTargets", () => {
@@ -558,6 +558,9 @@ describe("useCreatePlanWizardState", () => {
       },
     );
 
+    act(() => {
+      result.current.runAnalyzeSubstrates();
+    });
     const onSuccess = mockAnalyzeMutate.mock.calls[0][1]?.onSuccess as
       | ((data: AnalyzeSubstratesResponse) => void)
       | undefined;
@@ -570,6 +573,137 @@ describe("useCreatePlanWizardState", () => {
     expect(result.current.substrateErrorMessage).toBe(
       "Оптимизатор вернул ошибку при анализе подложек: infeasible",
     );
+  });
+
+  it("sends marked KPs and the earliest column date, not fill targets", () => {
+    const early = makeMarkedKp(12, "01.09.2026", [plateOf(1), plateOf(2)]);
+    const later = makeMarkedKp(15, "20.09.2026", [plateOf(3)]);
+    const unset = makeMarkedKp(20, "", [plateOf(5)]);
+    mockPromisedCandidates([later, unset, early]);
+    const { result } = renderHook(
+      (props: Parameters<typeof useCreatePlanWizardState>[0]) =>
+        useCreatePlanWizardState(props),
+      { initialProps: { fillRequest: partialFillRequest } },
+    );
+
+    act(() => {
+      result.current.toggleKp(later);
+      result.current.togglePlate(early, 1);
+      result.current.toggleKp(unset);
+    });
+    act(() => {
+      result.current.runAnalyzeSubstrates();
+    });
+
+    const payload = mockAnalyzeMutate.mock.calls[0][0];
+    expect(payload.fill_targets).toBeUndefined();
+    expect(payload.deadline_until).toBeUndefined();
+    expect(payload.launch_date).toBe("2026-09-01");
+    expect(payload.marked_kps).toEqual([
+      { kp_id: 12, plate_ids: [1] },
+      { kp_id: 15, plate_ids: [3] },
+      { kp_id: 20, plate_ids: [5] },
+    ]);
+  });
+
+  it("marks the substrate result stale after a selection change and does not rerun", () => {
+    const kp = makeMarkedKp(12, "01.09.2026", [plateOf(1), plateOf(2)]);
+    mockPromisedCandidates([kp]);
+    const { result } = renderHook(
+      (props: Parameters<typeof useCreatePlanWizardState>[0]) =>
+        useCreatePlanWizardState(props),
+      { initialProps: { fillRequest: partialFillRequest } },
+    );
+
+    act(() => {
+      result.current.togglePlate(kp, 1);
+    });
+    act(() => {
+      result.current.runAnalyzeSubstrates();
+    });
+    const onSuccess = mockAnalyzeMutate.mock.calls[0][1]?.onSuccess as
+      | ((data: AnalyzeSubstratesResponse) => void)
+      | undefined;
+    act(() => {
+      onSuccess!({
+        urgent_positions: [],
+        substrate_recommendations: [],
+        capacity_deficit: null,
+        analysis_meta: {
+          orders_count: 1,
+          analysis_duration_ms: 1,
+          optimization_status: "ok",
+          error_message: null,
+        },
+      });
+    });
+
+    expect(result.current.substratesStale).toBe(false);
+
+    act(() => {
+      result.current.togglePlate(kp, 2);
+    });
+
+    expect(result.current.substratesStale).toBe(true);
+    expect(mockAnalyzeMutate).toHaveBeenCalledTimes(1);
+    expect(result.current.canSubmit).toBe(true);
+  });
+
+  it("warns when a marked substrate has no primary plate and still allows launch", () => {
+    const primary = makeMarkedKp(115, "01.09.2026", [plateOf(123)]);
+    const donor = makeMarkedKp(127, "20.09.2026", [plateOf(456)]);
+    mockPromisedCandidates([primary, donor]);
+    const substrate: SubstrateRecommendation = {
+      plate_id: 456,
+      kp_id: 127,
+      plate_name: "Подложка",
+      qty_recommended: 1,
+      under_plate_id: 123,
+      under_kp_id: 115,
+      under_plate_name: "Своя",
+      needed_by: "2026-09-01",
+      storage_days: 1,
+      saving_mm: 10,
+      saving_m: 1,
+    };
+    const { result } = renderHook(
+      (props: Parameters<typeof useCreatePlanWizardState>[0]) =>
+        useCreatePlanWizardState(props),
+      { initialProps: { fillRequest: partialFillRequest } },
+    );
+
+    act(() => {
+      result.current.toggleKp(donor);
+    });
+    act(() => {
+      result.current.runAnalyzeSubstrates();
+    });
+    const onSuccess = mockAnalyzeMutate.mock.calls[0][1]?.onSuccess as
+      | ((data: AnalyzeSubstratesResponse) => void)
+      | undefined;
+    act(() => {
+      onSuccess!({
+        urgent_positions: [],
+        substrate_recommendations: [substrate],
+        capacity_deficit: null,
+        analysis_meta: {
+          orders_count: 1,
+          analysis_duration_ms: 1,
+          optimization_status: "ok",
+          error_message: null,
+        },
+      });
+    });
+
+    expect(result.current.substrateOrphanWarning).toBe(true);
+    expect(result.current.canSubmit).toBe(true);
+
+    act(() => {
+      result.current.toggleKp(primary);
+    });
+
+    expect(result.current.substrateOrphanWarning).toBe(false);
+    expect(result.current.canSubmit).toBe(true);
   });
 });
 
@@ -637,22 +771,9 @@ describe("useCreatePlanWizardState promised KPs", () => {
     vi.clearAllMocks();
   });
 
-  it("preselects promised KP plates for the fill week", () => {
-    mockPromisedCandidates([makePromisedKp()]);
-    const { result } = renderHook(
-      (props: Parameters<typeof useCreatePlanWizardState>[0]) =>
-        useCreatePlanWizardState(props),
-      { initialProps: { fillRequest: partialFillRequest } },
-    );
-
-    expect(result.current.filterMethod).toBe("kp");
-    expect(result.current.selectedPlatesByKp).toEqual({ 88: [501] });
-    expect(result.current.selectedPlateQtyByKp).toEqual({ 88: { 501: 2 } });
-    expect(result.current.promisedBlockItems.map((item) => item.kp_id)).toEqual([88]);
-  });
-
-  it("preselects overdue promised KPs even outside the fill week", () => {
+  it("opens with nothing marked, including promised and overdue KPs", () => {
     mockPromisedCandidates([
+      makePromisedKp(),
       makePromisedKp({
         kp_id: 91,
         customer_name: "Просроченный",
@@ -670,8 +791,8 @@ describe("useCreatePlanWizardState promised KPs", () => {
       { initialProps: { fillRequest: partialFillRequest } },
     );
 
-    expect(result.current.selectedPlatesByKp).toEqual({ 91: [501] });
-    expect(result.current.promisedBlockItems[0]?.status).toBe("overdue");
+    expect(result.current.selectedPlatesByKp).toEqual({});
+    expect(result.current.selectedPlateQtyByKp).toEqual({});
   });
 
   it("does not uncheck a promised KP without a reason", () => {
@@ -682,6 +803,11 @@ describe("useCreatePlanWizardState promised KPs", () => {
         useCreatePlanWizardState(props),
       { initialProps: { fillRequest: partialFillRequest } },
     );
+
+    act(() => {
+      result.current.toggleKp(kp);
+    });
+    expect(result.current.selectedPlatesByKp).toEqual({ 88: [501] });
 
     act(() => {
       result.current.toggleKp(kp);
@@ -709,6 +835,9 @@ describe("useCreatePlanWizardState promised KPs", () => {
       result.current.toggleKp(kp);
     });
     act(() => {
+      result.current.toggleKp(kp);
+    });
+    act(() => {
       result.current.confirmExclusion("   ");
     });
 
@@ -726,6 +855,9 @@ describe("useCreatePlanWizardState promised KPs", () => {
       { initialProps: { fillRequest: partialFillRequest } },
     );
 
+    act(() => {
+      result.current.toggleKp(kp);
+    });
     act(() => {
       result.current.toggleKp(kp);
     });
@@ -779,6 +911,9 @@ describe("useCreatePlanWizardState promised KPs", () => {
     );
 
     act(() => {
+      result.current.toggleKp(kp);
+    });
+    act(() => {
       result.current.togglePlate(kp, 502);
     });
 
@@ -826,6 +961,9 @@ describe("useCreatePlanWizardState promised KPs", () => {
 
     act(() => {
       result.current.toggleKp(kp);
+    });
+    act(() => {
+      result.current.toggleKp(kp);
       result.current.confirmExclusion("Временно снимаем");
     });
     act(() => {
@@ -834,6 +972,128 @@ describe("useCreatePlanWizardState promised KPs", () => {
 
     expect(result.current.selectedPlatesByKp).toEqual({ 88: [501] });
     expect(result.current.exclusions).toEqual([]);
+  });
+});
+
+function makeMarkedKp(
+  kpId: number,
+  terms: string,
+  plates: KpCandidateItem["plates"],
+): KpCandidateItem {
+  return {
+    kp_id: kpId,
+    customer_name: `КП ${kpId}`,
+    creation_date: "01.08.2026",
+    execution_terms: terms,
+    total_plates: plates.length,
+    completed_plates: 0,
+    completion_pct: 0,
+    in_plan_pct: 0,
+    total_length_m: 0,
+    plates,
+    promise: null,
+  };
+}
+
+const plateOf = (id: number): KpCandidateItem["plates"][number] => ({
+  id,
+  plate_name: `Плита ${id}`,
+  length_m: 6,
+  width_m: 1.2,
+  load_class: 800,
+  qty: 2,
+});
+
+describe("useCreatePlanWizardState manual marks", () => {
+  beforeEach(() => {
+    setupQueryMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("checks every plate of the KP and launches only the plates that stay checked", () => {
+    const kp = makeMarkedKp(12, "01.09.2026", [plateOf(1), plateOf(2)]);
+    mockPromisedCandidates([kp]);
+    const { result } = renderHook(
+      (props: Parameters<typeof useCreatePlanWizardState>[0]) =>
+        useCreatePlanWizardState(props),
+      { initialProps: { fillRequest: partialFillRequest } },
+    );
+
+    expect(result.current.selectedPlatesByKp).toEqual({});
+
+    act(() => {
+      result.current.toggleKp(kp);
+    });
+    expect(result.current.selectedPlatesByKp).toEqual({ 12: [1, 2] });
+
+    act(() => {
+      result.current.togglePlate(kp, 2);
+    });
+    expect(result.current.selectedPlatesByKp).toEqual({ 12: [1] });
+
+    act(() => {
+      result.current.handleSubmit("asc");
+    });
+
+    const payload = mockMutate.mock.calls[0][0];
+    expect(payload.selected_kp_ids).toEqual([12]);
+    expect(payload.selected_plate_ids).toEqual({ 12: [1] });
+    expect(payload.selected_plate_qty).toEqual({ 12: { 1: 2 } });
+  });
+
+  it("adds whole KPs up to a date and does not clear later or undated marks", () => {
+    const early = makeMarkedKp(12, "01.09.2026", [plateOf(1), plateOf(2)]);
+    const onBoundary = makeMarkedKp(15, "20.09.2026", [plateOf(3)]);
+    const later = makeMarkedKp(18, "01.10.2026", [plateOf(4)]);
+    const unset = makeMarkedKp(20, "", [plateOf(5)]);
+    mockPromisedCandidates([later, unset, early, onBoundary]);
+    const { result } = renderHook(
+      (props: Parameters<typeof useCreatePlanWizardState>[0]) =>
+        useCreatePlanWizardState(props),
+      { initialProps: { fillRequest: partialFillRequest } },
+    );
+
+    act(() => {
+      result.current.togglePlate(early, 1);
+      result.current.toggleKp(later);
+    });
+    act(() => {
+      result.current.markAllUntil("2026-09-20");
+    });
+
+    expect(result.current.selectedPlatesByKp[12]).toEqual([1, 2]);
+    expect(result.current.selectedPlatesByKp[15]).toEqual([3]);
+    expect(result.current.selectedPlatesByKp[18]).toEqual([4]);
+    expect(result.current.selectedPlatesByKp[20]).toBeUndefined();
+  });
+
+  it("marks every whole KP up to the latest checked date and skips an unset term", () => {
+    const before = makeMarkedKp(11, "15.08.2026", [plateOf(7)]);
+    const marked = makeMarkedKp(12, "01.09.2026", [plateOf(1)]);
+    const after = makeMarkedKp(15, "20.09.2026", [plateOf(3)]);
+    const unset = makeMarkedKp(20, "партия без даты", [plateOf(5)]);
+    mockPromisedCandidates([after, unset, before, marked]);
+    const { result } = renderHook(
+      (props: Parameters<typeof useCreatePlanWizardState>[0]) =>
+        useCreatePlanWizardState(props),
+      { initialProps: { fillRequest: partialFillRequest } },
+    );
+
+    act(() => {
+      result.current.toggleKp(marked);
+    });
+    act(() => {
+      result.current.markAllUntil(null);
+    });
+
+    expect(result.current.selectedPlatesByKp[11]).toEqual([7]);
+    expect(result.current.selectedPlatesByKp[12]).toEqual([1]);
+    expect(result.current.selectedPlatesByKp[15]).toBeUndefined();
+    expect(result.current.selectedPlatesByKp[20]).toBeUndefined();
   });
 });
 

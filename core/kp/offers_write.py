@@ -21,6 +21,7 @@ class MovePromisePayload:
     created_by: str
     created_at: str
     convert_hold_id: int | None = None
+    due_date: str | None = None
 
 
 def save_kp_to_db(
@@ -1031,6 +1032,8 @@ def commit_move_to_production(
     execution_terms: str,
     db_path: str = DEFAULT_DB,
     promise: MovePromisePayload | None = None,
+    *,
+    _external_conn: sqlite3.Connection | None = None,
 ) -> int:
     """Atomically set execution terms, status «в работе», freeze M, write promise.
 
@@ -1039,9 +1042,11 @@ def commit_move_to_production(
     """
     from core.kp_db_plates_completion import freeze_ordered_qty_if_needed
 
-    conn = _connect(db_path)
+    own_conn = _external_conn is None
+    conn = _connect(db_path) if own_conn else _external_conn
     try:
-        conn.execute("PRAGMA foreign_keys = ON")
+        if own_conn:
+            conn.execute("PRAGMA foreign_keys = ON")
         if not update_kp_execution_date(
             kp_id, execution_terms, db_path, _external_conn=conn
         ):
@@ -1054,13 +1059,16 @@ def commit_move_to_production(
         _mark_empty_plates_in_production(conn, kp_id)
         if promise is not None:
             _write_move_promise(conn, kp_id, promise)
-        conn.commit()
+        if own_conn:
+            conn.commit()
         return int(ordered)
     except Exception:
-        conn.rollback()
+        if own_conn:
+            conn.rollback()
         raise
     finally:
-        conn.close()
+        if own_conn:
+            conn.close()
 
 
 def _mark_empty_plates_in_production(conn: sqlite3.Connection, kp_id: int) -> None:
@@ -1087,13 +1095,32 @@ def _write_move_promise(
         cur = conn.execute(
             """
             UPDATE kp_promise
-            SET kind = 'promise', expires_at = NULL
+            SET kind = 'promise', expires_at = NULL,
+                promised_date = ?, tracks_total = ?
             WHERE id = ? AND kp_id = ? AND kind = 'hold' AND status = 'active'
             """,
-            (int(promise.convert_hold_id), int(kp_id)),
+            (
+                promise.promised_date,
+                int(promise.tracks_total),
+                int(promise.convert_hold_id),
+                int(kp_id),
+            ),
         )
         if cur.rowcount != 1:
             raise ValueError("convert_hold_failed")
+        if promise.due_date:
+            conn.execute(
+                """
+                UPDATE kp_promise_alloc
+                SET due_date = ?, tracks = ?
+                WHERE promise_id = ? AND status = 'active'
+                """,
+                (
+                    promise.due_date,
+                    int(promise.tracks_total),
+                    int(promise.convert_hold_id),
+                ),
+            )
         return
 
     cur = conn.cursor()
@@ -1117,10 +1144,10 @@ def _write_move_promise(
         cur.execute(
             """
             INSERT INTO kp_promise_alloc (
-                promise_id, week_start, tracks, status
-            ) VALUES (?, ?, ?, 'active')
+                promise_id, week_start, tracks, status, due_date
+            ) VALUES (?, ?, ?, 'active', ?)
             """,
-            (promise_id, week_start, int(tracks)),
+            (promise_id, week_start, int(tracks), promise.due_date),
         )
 
 

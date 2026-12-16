@@ -13,25 +13,22 @@ from app.repositories.promise_repository import PromiseRepository
 from app.repositories.work_calendar_repository import WorkCalendarRepository
 from app.services.day_view_service import build_day_view_detail
 from app.services.optimization_service import OptimizationService
-from app.services.production_capacity_service import (
-    ProductionCapacityError,
-    ProductionCapacityService,
-)
+from app.services.production_capacity_service import ProductionCapacityService
 from app.services.production_completion_service import ProductionCompletionService
 from app.planning.plan_storage import MAX_TRACKS_PER_DAY
 from app.services.production_planning_service import ProductionPlanningService
+from app.services.promise_service import PromiseService
 from app.services.production_substrate_service import (
     ProductionSubstrateError,
     ProductionSubstrateService,
 )
-from app.services.production_urgent_service import ProductionUrgentService
 from core.domain.enums import PlateStatus
 from core.execution_terms import parse_execution_terms_to_datetime
 from core.plate_order_context import PlateOrderContext
 from core.plan_integrity import INTEGRITY_KEY, build_integrity_report
 from core.plan_track_removal import TrackRemovalError
 from core.production.capacity import FUTURE_HORIZON_DAYS, calculate_capacity_deficit
-from core.work_calendar import is_working_day, load_extra_workdays, load_holidays
+from core.production.urgent import UrgentPosition
 
 logger = logging.getLogger(__name__)
 
@@ -123,6 +120,7 @@ class ProductionService:
         planning_service: ProductionPlanningService | None = None,
         completion_service: ProductionCompletionService | None = None,
         promise_repository: PromiseRepository | None = None,
+        promise_service: PromiseService | None = None,
     ) -> None:
         self.kp_repository = kp_repository or KpRepository()
         self.plan_repository = plan_repository or PlanRepository()
@@ -132,10 +130,12 @@ class ProductionService:
         self.completion_service = completion_service or ProductionCompletionService(
             db_path=self.kp_repository.db_path,
             plan_repository=self.plan_repository,
+            promise_service=promise_service,
         )
         self.promise_repository = promise_repository or PromiseRepository(
             db_path=self.kp_repository.db_path
         )
+        self._promise_service = promise_service
 
     def list_plans(self) -> dict:
         return self.plan_repository.list_metadata()
@@ -161,7 +161,19 @@ class ProductionService:
             repo=self.plan_repository,
             db_path=self.plan_repository.db_path,
         )
+        if deleted:
+            self._reconcile_after_plate_return("delete_plan")
         return {"plan_id": plan_id, "deleted": deleted}
+
+    def _reconcile_after_plate_return(self, reason: str) -> None:
+        """Пересчёт после уже зафиксированного возврата плит. Откат операции не делает."""
+        try:
+            service = self._promise_service or PromiseService(
+                db_path=self.kp_repository.db_path
+            )
+            service.reconcile(None, reason)
+        except Exception:
+            logger.exception("promise reconcile after %s failed", reason)
 
     def get_day_occupancy(self, exclude_plan_id: str | None = None) -> dict:
         occupancy = self.plan_repository.get_global_occupancy(exclude_plan_id=exclude_plan_id)
@@ -286,50 +298,31 @@ class ProductionService:
     def analyze_substrates(
         self,
         *,
-        fill_targets: Sequence[Mapping[str, Any]],
-        deadline_until: date | str,
+        marked_kps: Sequence[Mapping[str, Any]],
+        launch_date: date | str | None = None,
         user: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Urgent positions + substrate recommendations + capacity deficit."""
+        """Плиты отмеченных КП — срочные, плиты других КП — подложки."""
         _ = user  # reserved for audit / capacity overrides attribution
-        deadline = _to_date(deadline_until)
-        targets = [dict(item) for item in fill_targets]
+        first_fill = (
+            _to_date(launch_date)
+            if launch_date
+            else datetime.now(_MOSCOW_TZ).date()
+        )
 
-        if not targets:
-            raise ProductionAnalyzeBadRequest("fill_targets пуст.")
-
-        fill_dates: list[date] = []
-        for item in targets:
-            day_raw = item.get("date")
-            try:
-                fill_dates.append(_to_date(str(day_raw)))
-            except ValueError as exc:
-                raise ProductionAnalyzeBadRequest(
-                    f"Неверный формат даты в fill_targets: {day_raw}"
-                ) from exc
-
-        first_fill = min(fill_dates)
-        if deadline < first_fill:
-            raise ProductionAnalyzeBadRequest(
-                "deadline_until раньше первой даты fill_targets."
-            )
-
-        occupancy = {
-            str(k): int(v)
-            for k, v in self.plan_repository.get_global_occupancy().items()
-        }
-        capacity_service = ProductionCapacityService(db_path=self.kp_repository.db_path)
-        try:
-            capacity_service.validate_fill_targets(targets, occupancy=occupancy)
-        except ProductionCapacityError as exc:
-            raise ProductionAnalyzeBadRequest(str(exc)) from exc
+        marked_plate_ids: list[int] = []
+        for row in marked_kps:
+            for plate_id in row.get("plate_ids") or []:
+                marked_plate_ids.append(int(plate_id))
 
         kps = self.kp_repository.list_kps_in_production()
+        plates_by_id: dict[int, tuple[Mapping[str, Any], Mapping[str, Any]]] = {}
         length_by_plate_id: dict[int, float] = {}
         orders_count = 0
         for kp in kps:
             for plate in kp.get("plates") or []:
                 plate_id = int(plate["id"])
+                plates_by_id[plate_id] = (kp, plate)
                 length_by_plate_id[plate_id] = float(plate.get("length_m") or 0.0)
                 orders_count += 1
 
@@ -338,8 +331,29 @@ class ProductionService:
                 "Нет плит «в производстве» для анализа."
             )
 
-        urgent_service = ProductionUrgentService(kp_repository=self.kp_repository)
-        urgent = urgent_service.list_urgent_positions(deadline_until=deadline)
+        urgent: list[UrgentPosition] = []
+        for plate_id in marked_plate_ids:
+            found = plates_by_id.get(plate_id)
+            if found is None:
+                continue
+            kp, plate = found
+            parsed = parse_execution_terms_to_datetime(
+                str(kp.get("execution_terms") or "")
+            )
+            urgent.append(
+                UrgentPosition(
+                    plate_id=plate_id,
+                    kp_id=int(kp["kp_id"]),
+                    plate_name=str(plate.get("plate_name") or ""),
+                    qty_remaining=int(
+                        self.kp_repository.get_plate_qty_remaining(plate_id)
+                    ),
+                    deadline=parsed.date() if parsed is not None else first_fill,
+                    deadline_source="execution_terms",
+                    deadline_details=[],
+                    conflict=None,
+                )
+            )
 
         substrate_service = ProductionSubstrateService(
             kp_repository=self.kp_repository
@@ -350,7 +364,7 @@ class ProductionService:
         try:
             substrates = substrate_service.find_substrate_recommendations(
                 urgent_plate_ids=[int(p.plate_id) for p in urgent],
-                deadline_until=deadline,
+                deadline_until=first_fill,
                 first_fill_target_date=first_fill,
             )
         except ProductionSubstrateError as exc:
@@ -367,40 +381,11 @@ class ProductionService:
             length_m = length_by_plate_id.get(int(position.plate_id), 0.0)
             urgent_length_m += length_m * int(position.qty_remaining)
 
-        today = datetime.now(_MOSCOW_TZ).date()
-        min_fill = min(fill_dates)
-        max_fill = max(fill_dates)
-        capacity_dates: list[date] = []
-        cursor = today
-        while cursor < min_fill:
-            capacity_dates.append(cursor)
-            cursor += timedelta(days=1)
-        capacity_dates.extend(fill_dates)
-        cursor = max_fill + timedelta(days=1)
-        horizon_end = max_fill + timedelta(days=FUTURE_HORIZON_DAYS)
-        while cursor <= horizon_end:
-            capacity_dates.append(cursor)
-            cursor += timedelta(days=1)
-
-        capacity_map = capacity_service.get_capacity_map(capacity_dates)
-        day_capacity = {
-            day.isoformat(): int(max_tracks)
-            for day, max_tracks in capacity_map.items()
-        }
-        completed_dates = self._completed_plan_dates()
-        holidays = load_holidays()
-        extra_workdays = load_extra_workdays()
-
         deficit = calculate_capacity_deficit(
             urgent_length_m,
-            targets,
-            day_capacity,
-            occupancy=occupancy,
-            completed_dates=completed_dates,
-            today=today,
-            is_workday=lambda d: is_working_day(
-                d, holidays=holidays, extra_workdays=extra_workdays
-            ),
+            [],
+            {},
+            today=first_fill,
         )
 
         return {
@@ -415,13 +400,13 @@ class ProductionService:
             },
         }
 
-    def _completed_plan_dates(self) -> set[str]:
-        completed: set[str] = set()
-        for plan in self.plan_repository.list_all_plans():
-            for date_key, day_data in (plan.get("days") or {}).items():
-                if day_data.get("completed"):
-                    completed.add(str(date_key))
-        return completed
+    def append_to_plan(self, **kwargs):
+        """Допись. Правила остаются в ``ProductionPlanningService``."""
+        return self.planning_service.append_to_plan(**kwargs)
+
+    def start_plan(self, **kwargs):
+        """Первый план. Правила остаются в ``ProductionPlanningService``."""
+        return self.planning_service.start_plan(**kwargs)
 
     def build_plan_from_filters(
         self,
@@ -613,6 +598,7 @@ class ProductionService:
                 db_path=self.kp_repository.db_path,
                 actor=actor,
                 expected_version=expected_version,
+                promise_service=self._promise_service,
             )
         except TrackRemovalError as exc:
             status_code = _TRACK_REMOVAL_HTTP_STATUS.get(exc.code or "", 500)

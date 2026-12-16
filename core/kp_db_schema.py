@@ -1107,6 +1107,22 @@ def _init_day_capacity_override_schema(cur: sqlite3.Cursor) -> None:
     ''')
 
 
+def _ensure_promise_exact_date_columns(cur: sqlite3.Cursor) -> None:
+    """ADD COLUMN only. Existing rows keep their status and week_start."""
+    cur.execute("PRAGMA table_info(kp_promise)")
+    promise_cols = {row[1] for row in cur.fetchall()}
+    if "risk_state" not in promise_cols:
+        cur.execute("ALTER TABLE kp_promise ADD COLUMN risk_state TEXT")
+    if "needs_review" not in promise_cols:
+        cur.execute(
+            "ALTER TABLE kp_promise ADD COLUMN needs_review INTEGER NOT NULL DEFAULT 0"
+        )
+    cur.execute("PRAGMA table_info(kp_promise_alloc)")
+    alloc_cols = {row[1] for row in cur.fetchall()}
+    if "due_date" not in alloc_cols:
+        cur.execute("ALTER TABLE kp_promise_alloc ADD COLUMN due_date TEXT")
+
+
 def _init_promise_schema(cur: sqlite3.Cursor) -> None:
     """Promise journal, in-web notifications, and KP settings (knob + buffer).
 
@@ -1127,6 +1143,8 @@ def _init_promise_schema(cur: sqlite3.Cursor) -> None:
             created_by TEXT,
             created_at TEXT NOT NULL,
             expires_at TEXT,
+            risk_state TEXT,
+            needs_review INTEGER NOT NULL DEFAULT 0,
             FOREIGN KEY (kp_id) REFERENCES KP_offers(kp_id) ON DELETE CASCADE
         )
     ''')
@@ -1146,6 +1164,7 @@ def _init_promise_schema(cur: sqlite3.Cursor) -> None:
             status TEXT NOT NULL CHECK (
                 status IN ('active', 'consumed', 'overdue')
             ),
+            due_date TEXT,
             FOREIGN KEY (promise_id) REFERENCES kp_promise(id) ON DELETE CASCADE
         )
     ''')
@@ -1157,6 +1176,7 @@ def _init_promise_schema(cur: sqlite3.Cursor) -> None:
         'CREATE INDEX IF NOT EXISTS idx_kp_promise_alloc_week '
         'ON kp_promise_alloc(week_start, status)'
     )
+    _ensure_promise_exact_date_columns(cur)
 
     cur.execute('''
         CREATE TABLE IF NOT EXISTS kp_promise_exclusion (
@@ -1208,6 +1228,12 @@ def _init_promise_schema(cur: sqlite3.Cursor) -> None:
         """
         INSERT OR IGNORE INTO kp_setting (key, value, updated_by, updated_at)
         VALUES ('promise_buffer', '1.0', 'system', datetime('now'))
+        """
+    )
+    cur.execute(
+        """
+        INSERT OR IGNORE INTO kp_setting (key, value, updated_by, updated_at)
+        VALUES ('promise_far_weeks', '4', 'system', datetime('now'))
         """
     )
 

@@ -120,6 +120,8 @@ class KpCandidateItem(BaseModel):
     on_sgp_qty: int = 0
     plates: list[KpCandidatePlateItem] = Field(default_factory=list)
     promise: CandidatePromiseMeta | None = None
+    order_number_1c: str | None = None
+    has_delivery_batch: bool = False
 
 
 class KpCandidatesResponse(BaseModel):
@@ -289,6 +291,122 @@ class BuildPlanResponse(BaseModel):
     summary: BuildPlanSummary
 
 
+class AppendConfirm(BaseModel):
+    """Эхо чисел показанного снимка. Поля токена нет."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    not_fit_plates: int = Field(ge=0)
+    moved_plates: int = Field(ge=0)
+
+
+class AppendPlanRequest(BaseModel):
+    """Допись. Поля выбора КП и порядок арматуры — как у сборки."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    filter_method: Literal["all", "kp"]
+    selected_kp_ids: list[int] = Field(default_factory=list)
+    selected_plate_ids: dict[int, list[int]] = Field(default_factory=dict)
+    selected_plate_qty: dict[int, dict[int, int]] = Field(default_factory=dict)
+    layout_reinforcement_order: LayoutReinforcementOrder = "asc"
+    expected_version: int
+    fill_targets: list[FillTargetItem]
+    tail_top_up: bool | None = None
+    confirm: AppendConfirm | None = None
+
+    @field_validator("fill_targets")
+    @classmethod
+    def _unique_append_dates(cls, value: list[FillTargetItem]) -> list[FillTargetItem]:
+        seen: set[date] = set()
+        for item in value:
+            if item.date in seen:
+                raise ValueError(f"Дата {item.date.isoformat()} указана в fill_targets дважды")
+            seen.add(item.date)
+        return value
+
+    @model_validator(mode="after")
+    def _append_fill_horizon(self) -> AppendPlanRequest:
+        _validate_fill_targets_horizon(self.fill_targets)
+        return self
+
+
+class StartPlanRequest(BaseModel):
+    """Первый план. Те же поля, что у дописи, без ``expected_version``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    filter_method: Literal["all", "kp"]
+    selected_kp_ids: list[int] = Field(default_factory=list)
+    selected_plate_ids: dict[int, list[int]] = Field(default_factory=dict)
+    selected_plate_qty: dict[int, dict[int, int]] = Field(default_factory=dict)
+    layout_reinforcement_order: LayoutReinforcementOrder = "asc"
+    fill_targets: list[FillTargetItem]
+    tail_top_up: bool | None = None
+    confirm: AppendConfirm | None = None
+
+    @field_validator("fill_targets")
+    @classmethod
+    def _unique_start_dates(cls, value: list[FillTargetItem]) -> list[FillTargetItem]:
+        seen: set[date] = set()
+        for item in value:
+            if item.date in seen:
+                raise ValueError(f"Дата {item.date.isoformat()} указана в fill_targets дважды")
+            seen.add(item.date)
+        return value
+
+    @model_validator(mode="after")
+    def _start_fill_horizon(self) -> StartPlanRequest:
+        _validate_fill_targets_horizon(self.fill_targets)
+        return self
+
+
+class AppendTailBody(BaseModel):
+    date: str
+    track_index: int
+    length_m: float
+    gap_m: float
+    plates_count: int
+
+
+class AppendTopUpBody(BaseModel):
+    moved_plates: int
+    moved_m: float
+    tail_length_after_m: float | None = None
+
+
+class AppendNotFitRow(BaseModel):
+    kp_id: int | None = None
+    plate_name: str | None = None
+    qty: int
+
+
+class AppendNotFitBody(BaseModel):
+    plates: int
+    tracks: int
+    by_kp: list[AppendNotFitRow] = Field(default_factory=list)
+
+
+class AppendPlanResponse(BaseModel):
+    status: Literal["needs_tail_answer", "needs_confirm", "written"]
+    tail: AppendTailBody | None = None
+    top_up: AppendTopUpBody | None = None
+    top_up_skipped_reason: str | None = None
+    new_tracks: int | None = None
+    free_slots: dict[str, int] | None = None
+    not_fit: AppendNotFitBody | None = None
+    plan: dict[str, Any] | None = None
+    stats: dict[str, Any] | None = None
+    summary: dict[str, Any] | None = None
+
+
+class StartPlanResponse(AppendPlanResponse):
+    """Старт. ``plan_id`` и ``version`` есть на каждом статусе, чтобы подтвердить превью."""
+
+    plan_id: str
+    version: int
+
+
 # ---------- Детальный просмотр дня ----------
 
 
@@ -299,6 +417,7 @@ class DayPlateInfo(BaseModel):
     plate_name: str = ""
     kp_date: str = "неизвестно"
     kp_id: int | None = None
+    order_number_1c: str | None = None
     length_m: float
     width_mm: int
     qty: int
@@ -358,30 +477,31 @@ class DayViewDetailResponse(BaseModel):
 # ---------- Анализ срочных / подложек ----------
 
 
-class AnalyzeSubstratesRequest(BaseModel):
-    """Запрос аналитического прогона: срочные позиции + подложки + дефицит ёмкости."""
+class TailReadResponse(BaseModel):
+    """Чтение плана на дописи. Имена полей рабочие, не отдельное решение."""
 
     model_config = ConfigDict(extra="forbid")
 
-    fill_targets: list[FillTargetItem]
-    deadline_until: date
+    plan_id: str | None = None
+    version: int | None = None
+    tail_day: date | None = None
+    free_slots: dict[str, int] = Field(default_factory=dict)
 
-    @field_validator("fill_targets")
-    @classmethod
-    def _unique_fill_target_dates(
-        cls, value: list[FillTargetItem]
-    ) -> list[FillTargetItem]:
-        seen: set[date] = set()
-        for item in value:
-            if item.date in seen:
-                raise ValueError(f"Дата {item.date.isoformat()} указана в fill_targets дважды")
-            seen.add(item.date)
-        return value
 
-    @model_validator(mode="after")
-    def _fill_targets_horizon(self) -> AnalyzeSubstratesRequest:
-        _validate_fill_targets_horizon(self.fill_targets)
-        return self
+class AnalyzeMarkedKp(BaseModel):
+    """Отмеченные плиты одного КП. Имя поля рабочее, не отдельное решение."""
+
+    kp_id: int
+    plate_ids: list[int] = Field(default_factory=list)
+
+
+class AnalyzeSubstratesRequest(BaseModel):
+    """Отмеченные КП вместо дней и deadline_until."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    marked_kps: list[AnalyzeMarkedKp] = Field(default_factory=list)
+    launch_date: date | None = None
 
 
 class UrgentPositionItem(BaseModel):

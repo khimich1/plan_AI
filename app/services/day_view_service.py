@@ -23,6 +23,26 @@ logger = logging.getLogger(__name__)
 FUZZY_TOLERANCE_M = 0.005
 
 
+def _clean_order_number(value: Any) -> str | None:
+    """Номер счёта как в KP_offers: крайние пробелы сняты, пустое — null."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _plate_order_number(kp_id: Any, raw: Any) -> str | None:
+    """Нет КП — null, даже если в строке осталась пустая или чужая строка."""
+    if kp_id is None:
+        return None
+    try:
+        if int(kp_id) <= 0:
+            return None
+    except (TypeError, ValueError):
+        return None
+    return _clean_order_number(raw)
+
+
 def _reinforcement_to_load_code(reinforcement: float) -> int:
     if reinforcement <= 0:
         return 8
@@ -181,6 +201,9 @@ def aggregate_plates_for_track_from_db(
                 "kp_date": row.get("kp_date") or "неизвестно",
                 "customer": row.get("customer") or "неизвестно",
                 "kp_id": int(row.get("kp_id") or 0) or None,
+                "order_number_1c": _plate_order_number(
+                    row.get("kp_id"), row.get("order_number_1c")
+                ),
                 "plate_name": plate_name,
                 "plate_name_canonical": canon,
                 "load_class": load_class,
@@ -230,10 +253,10 @@ def _load_db_rows_for_plan_day(
     """
     import sqlite3 as _sql
 
-    def _kp_offer_meta(kp_id: int) -> tuple[str, str]:
+    def _kp_offer_meta(kp_id: int) -> tuple[str, str, str | None]:
         cur.execute(
             """
-            SELECT customer_name, execution_terms
+            SELECT customer_name, execution_terms, order_number_1c
             FROM KP_offers
             WHERE kp_id = ?
             LIMIT 1
@@ -242,10 +265,14 @@ def _load_db_rows_for_plan_day(
         )
         meta = cur.fetchone()
         if meta is None:
-            return "неизвестно", "неизвестно"
+            return "неизвестно", "неизвестно", None
         customer = meta["customer_name"] if meta["customer_name"] else None
         terms = meta["execution_terms"] if meta["execution_terms"] else None
-        return (customer or "неизвестно", terms or "неизвестно")
+        return (
+            customer or "неизвестно",
+            terms or "неизвестно",
+            _plate_order_number(kp_id, meta["order_number_1c"]),
+        )
 
     rows: dict[int, dict[str, Any]] = {}
     pb_db = str(get_settings().pb_db_path)
@@ -273,7 +300,7 @@ def _load_db_rows_for_plan_day(
             """
             SELECT p.id, p.kp_id, p.plate_name, p.length_m, p.width_m,
                    p.load_class, p.qty, p.length_dm_raw, p.concrete_grade,
-                   k.customer_name, k.execution_terms
+                   k.customer_name, k.execution_terms, k.order_number_1c
             FROM kp_plates p
             LEFT JOIN KP_offers k ON k.kp_id = p.kp_id
             WHERE p.plan_id = ? AND p.day_number = ? AND p.status = 'в плане'
@@ -291,6 +318,9 @@ def _load_db_rows_for_plan_day(
                 "length_dm_raw": row["length_dm_raw"],
                 "customer": row["customer_name"],
                 "kp_date": row["execution_terms"],
+                "order_number_1c": _plate_order_number(
+                    row["kp_id"], row["order_number_1c"]
+                ),
                 "reinforcement": 0,
                 "is_completed_snapshot": False,
                 "concrete_grade": _cg_for_db_row(
@@ -333,7 +363,7 @@ def _load_db_rows_for_plan_day(
                 (ky, pname, day_number),
             )
             dim = cur.fetchone()
-            customer, kp_date = _kp_offer_meta(ky)
+            customer, kp_date, order_number = _kp_offer_meta(ky)
             if dim is None:
                 rows[pid] = {
                     "kp_id": ky,
@@ -345,6 +375,7 @@ def _load_db_rows_for_plan_day(
                     "length_dm_raw": "",
                     "customer": customer,
                     "kp_date": kp_date,
+                    "order_number_1c": order_number,
                     "reinforcement": 0,
                     "is_completed_snapshot": True,
                     "concrete_grade": resolve_concrete_grade_from_order(
@@ -368,6 +399,7 @@ def _load_db_rows_for_plan_day(
                     "length_dm_raw": "",
                     "customer": customer,
                     "kp_date": kp_date,
+                    "order_number_1c": order_number,
                     "reinforcement": 0,
                     "is_completed_snapshot": True,
                     "concrete_grade": resolve_concrete_grade_from_order(
@@ -451,6 +483,9 @@ def aggregate_plates_for_track(track: dict, lookup) -> list[dict[str, Any]]:
                 "kp_date": info.get("kp_date", "неизвестно"),
                 "customer": info.get("customer", "неизвестно"),
                 "kp_id": kp_id,
+                "order_number_1c": _plate_order_number(
+                    kp_id, info.get("order_number_1c")
+                ),
                 "plate_name": plate_name,
                 "load_code": load_code,
                 "length_dm_raw": length_dm_raw,

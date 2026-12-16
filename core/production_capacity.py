@@ -10,5 +10,5 @@
 # Максимальная длина одной производственной дорожки, метры.
 MAX_TRACK_LENGTH_M = 101.0
 
-# Сколько дорожек производство осваивает за день (дни = дорожки / TRACKS_PER_DAY_DEFAULT).
-TRACKS_PER_DAY_DEFAULT = 5.0
+# День без настройки. Потолок — TRACKS_PER_DAY_HARD_CAP в core.production.capacity.
+TRACKS_PER_DAY_DEFAULT = 3.0

@@ -214,7 +214,14 @@ class KpRepository:
         # Include mono plates and mixed-with-plates; exclude non-plate KPs
         # (piles/FBS/etc.) via presence of kp_plates rows, not product_type alone.
         query = """
-        SELECT o.kp_id, o.customer_name, o.creation_date, o.execution_terms
+        SELECT o.kp_id, o.customer_name, o.creation_date, o.execution_terms,
+               o.order_number_1c,
+               EXISTS (
+                   SELECT 1
+                   FROM delivery_schedule s
+                   JOIN delivery_batch b ON b.schedule_id = s.id
+                   WHERE s.kp_id = o.kp_id
+               ) AS has_delivery_batch
         FROM KP_offers o
         JOIN kp_meta m ON m.kp_id = o.kp_id
         WHERE m.status = 'в работе'
@@ -261,12 +268,15 @@ class KpRepository:
                 "on_sgp_qty": 0,
             }
 
+            invoice = str(row.get("order_number_1c") or "").strip()
             result.append(
                 {
                     "kp_id": kp_id,
                     "customer_name": row.get("customer_name") or "",
                     "creation_date": row.get("creation_date") or "",
                     "execution_terms": row.get("execution_terms") or "",
+                    "order_number_1c": invoice or None,
+                    "has_delivery_batch": bool(row.get("has_delivery_batch")),
                     "total_plates": int(completion.get("total_plates", 0)),
                     "completed_plates": int(completion.get("completed_plates", 0)),
                     "completion_pct": float(completion.get("percentage", 0.0)),

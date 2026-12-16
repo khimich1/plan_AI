@@ -11,15 +11,31 @@ from app.planning.plan_aggregation import (
     get_all_tracks_from_plan,
 )
 from app.planning.plan_distribution import add_tracks_to_plan
-from app.planning.plan_storage import MAX_TRACKS_PER_DAY, count_day_tracks
+from app.planning.plan_storage import count_day_tracks
 from app.repositories.plan_repository import PlanRepository
 from app.services.production_capacity_service import ProductionCapacityService
 from core.plan_track_removal import TrackRemovalError, collect_plate_returns_from_track
 from core.production.capacity import clamp_day_max
+from core.production_capacity import TRACKS_PER_DAY_DEFAULT
 from core.production.dto import FilterMethod
 from core.production.ports import PlanLoadPort
 
 logger = logging.getLogger(__name__)
+
+
+def _reconcile_after_plate_return(
+    db_path: str,
+    reason: str,
+    promise_service: PromiseService | None,
+) -> None:
+    """Пересчёт после уже зафиксированного возврата плит. Откат операции не делает."""
+    try:
+        from app.services.promise_service import PromiseService
+
+        service = promise_service or PromiseService(db_path=db_path)
+        service.reconcile(None, reason)
+    except Exception:
+        logger.exception("promise reconcile after %s failed", reason)
 
 
 class PlanDistributionService:
@@ -194,7 +210,9 @@ class PlanDistributionService:
             date_key = current_date.strftime("%Y-%m-%d")
             day_number = day_offset + 1
             date_data = all_dates_data.get(date_key, {"occupied": 0, "completed": False})
-            day_max = capacity_map.get(current_date.date(), MAX_TRACKS_PER_DAY)
+            day_max = capacity_map.get(
+                current_date.date(), int(TRACKS_PER_DAY_DEFAULT)
+            )
             days_info[date_key] = {
                 "occupied": date_data["occupied"],
                 "max": clamp_day_max(int(day_max)),
@@ -287,6 +305,7 @@ class PlanDistributionService:
         db_path: str,
         actor: str | None = None,
         expected_version: int | None = None,
+        promise_service: PromiseService | None = None,
     ) -> dict[str, Any]:
         record = repo.get(plan_id)
         if not record:
@@ -378,6 +397,7 @@ class PlanDistributionService:
 
         version = expected_version if expected_version is not None else stored_version
         repo.save(plan, expected_version=version)
+        _reconcile_after_plate_return(db_path, "remove_track", promise_service)
 
         return {
             "plan_id": plan_id,

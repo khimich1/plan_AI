@@ -1,12 +1,17 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { httpClient } from "@/shared/api/httpClient";
 import { getErrorMessage } from "@/shared/lib/apiError";
 import { isPlanVersionConflict } from "@/shared/lib/planConflict";
 import {
+  productionKeys,
   useAnalyzeSubstratesMutation,
   useBuildPlanMutation,
   useGlobalCalendarQuery,
   useKpCandidatesQuery,
   usePlansListQuery,
+  useTailReadQuery,
+  useWorkCalendarQuery,
 } from "@/features/production/hooks/useProductionQueries";
 import { useSgpFreePlatesQuery } from "@/features/production/hooks/useSgpQueries";
 import {
@@ -17,6 +22,14 @@ import {
   getBasketKind,
   type BasketDayKind,
 } from "@/features/production/lib/basketDayKind";
+import { columnDue, localIso } from "@/features/production/lib/dueColumn";
+import {
+  applicableStartDay,
+  buildLaunchBasket,
+  launchCellPreview,
+  startDayForRead,
+  tailReadRange,
+} from "@/features/production/lib/launchBasket";
 import { planNameFromDates } from "@/features/production/lib/planNameFromDates";
 import {
   allPlatesLengthM,
@@ -33,7 +46,6 @@ import type {
   KpCandidateItem,
   KpCandidatePlateItem,
   PendingPromiseExclusion,
-  PromisedBlockItem,
   PromiseExclusion,
   SgpReservationItem,
   SubstrateRecommendation,
@@ -41,37 +53,95 @@ import type {
 } from "@/features/production/types/production";
 import { formatRu } from "@/features/production/components/create-plan-wizard/utils";
 
-export const isoWeekStart = (isoDate: string): string => {
-  const [y, m, d] = isoDate.split("-").map(Number);
-  const date = new Date(y, (m || 1) - 1, d || 1);
-  const day = date.getDay();
-  const mondayOffset = day === 0 ? -6 : 1 - day;
-  date.setDate(date.getDate() + mondayOffset);
-  const yyyy = date.getFullYear();
-  const mm = String(date.getMonth() + 1).padStart(2, "0");
-  const dd = String(date.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
+type AppendTail = {
+  date: string;
+  length_m: number;
+  gap_m: number;
+  plates_count: number;
 };
+
+export type AppendDialog =
+  | { status: "needs_tail_answer"; tail: AppendTail }
+  | {
+      status: "needs_confirm";
+      notFitPlates: number;
+      movedPlates: number;
+      skippedReason: string | null;
+    };
+
+type AppendResponse = {
+  status: "needs_tail_answer" | "needs_confirm" | "written";
+  plan_id?: string | null;
+  version?: number | null;
+  tail?: AppendTail | null;
+  top_up?: { moved_plates: number } | null;
+  top_up_skipped_reason?: string | null;
+  not_fit?: { plates: number } | null;
+};
+
+const shortDue = (iso: string): string => {
+  const [, month, day] = iso.split("-");
+  return `${day}.${month}`;
+};
+
+const isoFromDate = (day: Date): string => {
+  const month = String(day.getMonth() + 1).padStart(2, "0");
+  const date = String(day.getDate()).padStart(2, "0");
+  return `${day.getFullYear()}-${month}-${date}`;
+};
+
+const daysStrictlyBetween = (start: string, end: string): string[] => {
+  const cursor = new Date(`${start}T00:00:00`);
+  const limit = new Date(`${end}T00:00:00`);
+  cursor.setDate(cursor.getDate() + 1);
+  const out: string[] = [];
+  while (cursor < limit) {
+    out.push(isoFromDate(cursor));
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return out;
+};
+
+const isWorkingIso = (
+  iso: string,
+  holidays: ReadonlySet<string>,
+  extraWorkdays: ReadonlySet<string>,
+): boolean => {
+  const [year, month, day] = iso.split("-").map(Number);
+  const weekday = new Date(year, month - 1, day).getDay();
+  if (holidays.has(iso)) return false;
+  if ((weekday === 0 || weekday === 6) && !extraWorkdays.has(iso)) return false;
+  return true;
+};
+
+const FREE_GAP_WARNING =
+  "Между хвостом и днём старта есть свободные дни. Этот запуск их не заливает.";
+const LATE_START_WARNING =
+  "День старта позже самой ранней даты отмеченных КП. В корзину входит только выбранный день.";
 
 export type UseCreatePlanWizardStateOptions = {
   onCreated?: () => void;
   fillRequest?: FillTargetItem[] | null;
   onFillRequestConsumed?: () => void;
   onCancelFill?: () => void;
+  /** День старта этого запуска. Пусто — начало хвост. */
+  startDay?: string | null;
+  /**
+   * Ёмкость, которую клетка показывает мастеру.
+   * Ключ есть — это переопределение. Нет ключа — не закрытый день.
+   */
+  dayCapacity?: Readonly<Record<string, number>>;
 };
-
-const fillTargetsKey = (targets: FillTargetItem[] | null): string =>
-  targets?.map((t) => `${t.date}:${t.tracks}`).join("|") ?? "";
-
-const maxFillDate = (targets: FillTargetItem[]): string =>
-  targets.reduce((max, t) => (t.date > max ? t.date : max), targets[0].date);
 
 export const useCreatePlanWizardState = ({
   onCreated,
   fillRequest,
   onFillRequestConsumed,
   onCancelFill,
+  startDay = null,
+  dayCapacity,
 }: UseCreatePlanWizardStateOptions) => {
+  const queryClient = useQueryClient();
   const [filterMethod, setFilterMethod] = useState<FilterMethod>("all");
   const [selectedPlatesByKp, setSelectedPlatesByKp] = useState<
     Record<number, number[]>
@@ -92,13 +162,20 @@ export const useCreatePlanWizardState = ({
   } | null>(null);
   const [analyzeResult, setAnalyzeResult] =
     useState<AnalyzeSubstratesResponse | null>(null);
+  const [analyzedSignature, setAnalyzedSignature] = useState<string | null>(null);
   const [exclusionByKp, setExclusionByKp] = useState<
     Record<number, PromiseExclusion>
   >({});
   const [pendingExclusion, setPendingExclusion] =
     useState<PendingPromiseExclusion | null>(null);
+  const [appendDialog, setAppendDialog] = useState<AppendDialog | null>(null);
+  const [appendPending, setAppendPending] = useState(false);
+  const [appendError, setAppendError] = useState<string | null>(null);
+  const tailTopUp = useRef<boolean | null>(null);
+  const startedPlan = useRef<{ planId: string; version: number } | null>(null);
 
   const calendarQuery = useGlobalCalendarQuery();
+  const workCalendarQuery = useWorkCalendarQuery();
   const plansQuery = usePlansListQuery();
   const candidatesQuery = useKpCandidatesQuery(true);
   const freePlatesQuery = useSgpFreePlatesQuery(true);
@@ -106,7 +183,39 @@ export const useCreatePlanWizardState = ({
   const analyzeMutation = useAnalyzeSubstratesMutation();
 
   const daysInfo = calendarQuery.data?.days_info ?? {};
-  const targetsKey = fillTargetsKey(fillTargets);
+  const readRange = useMemo(() => {
+    if (fillTargets !== null && fillTargets.length > 0) return undefined;
+    const items = candidatesQuery.data?.items ?? [];
+    const byId = new Map(items.map((kp) => [kp.kp_id, kp]));
+    let launchDate: string | null = null;
+    for (const [kpIdStr, plateIds] of Object.entries(selectedPlatesByKp)) {
+      if (plateIds.length === 0) continue;
+      const kp = byId.get(Number(kpIdStr));
+      if (!kp) continue;
+      const due = columnDue(kp).iso;
+      if (!due) continue;
+      if (launchDate === null || due < launchDate) launchDate = due;
+    }
+    const holidays = workCalendarQuery.data?.extra_holidays ?? [];
+    const extraWorkdays = workCalendarQuery.data?.extra_workdays ?? [];
+    return tailReadRange(
+      localIso(new Date()),
+      launchDate,
+      Object.keys(daysInfo),
+      holidays,
+      extraWorkdays,
+      startDayForRead(startDay, launchDate, holidays, extraWorkdays, dayCapacity),
+    );
+  }, [
+    fillTargets,
+    candidatesQuery.data,
+    selectedPlatesByKp,
+    daysInfo,
+    workCalendarQuery.data,
+    startDay,
+    dayCapacity,
+  ]);
+  const tailReadQuery = useTailReadQuery(readRange);
 
   useEffect(() => {
     if (fillRequest && fillRequest.length > 0) {
@@ -163,56 +272,6 @@ export const useCreatePlanWizardState = ({
     });
   };
 
-  const applyUrgentDefaults = (positions: UrgentPosition[]) => {
-    if (positions.length === 0) return;
-    setFilterMethod("kp");
-    setSelectedPlatesByKp((prev) => {
-      const next = { ...prev };
-      for (const pos of positions) {
-        const current = next[pos.kp_id] ?? [];
-        if (!current.includes(pos.plate_id)) {
-          next[pos.kp_id] = [...current, pos.plate_id];
-        }
-      }
-      return next;
-    });
-    setSelectedPlateQtyByKp((prev) => {
-      const next = { ...prev };
-      for (const pos of positions) {
-        next[pos.kp_id] = {
-          ...(next[pos.kp_id] ?? {}),
-          [pos.plate_id]: pos.qty_remaining,
-        };
-      }
-      return next;
-    });
-  };
-
-  const applySubstrateDefaults = (recommendations: SubstrateRecommendation[]) => {
-    if (recommendations.length === 0) return;
-    setFilterMethod("kp");
-    setSelectedPlatesByKp((prev) => {
-      const next = { ...prev };
-      for (const rec of recommendations) {
-        const current = next[rec.kp_id] ?? [];
-        if (!current.includes(rec.plate_id)) {
-          next[rec.kp_id] = [...current, rec.plate_id];
-        }
-      }
-      return next;
-    });
-    setSelectedPlateQtyByKp((prev) => {
-      const next = { ...prev };
-      for (const rec of recommendations) {
-        next[rec.kp_id] = {
-          ...(next[rec.kp_id] ?? {}),
-          [rec.plate_id]: rec.qty_recommended,
-        };
-      }
-      return next;
-    });
-  };
-
   const {
     mutate: analyzeSubstrates,
     reset: resetAnalyze,
@@ -221,40 +280,56 @@ export const useCreatePlanWizardState = ({
     error: analyzeError,
   } = analyzeMutation;
 
-  /** Общий analyze: авто при fillTargets и кнопка «Найти подложки». */
-  const runAnalyzeSubstrates = (opts?: { isCancelled?: () => boolean }) => {
-    if (!fillTargets || fillTargets.length === 0) return;
-    const deadline_until = maxFillDate(fillTargets);
+  const markedForAnalyze = () => {
+    const items = candidatesQuery.data?.items ?? [];
+    const byId = new Map(items.map((kp) => [kp.kp_id, kp]));
+    const marked = Object.entries(selectedPlatesByKp)
+      .map(([kpId, plateIds]) => ({
+        kp_id: Number(kpId),
+        plate_ids: [...plateIds].sort((left, right) => left - right),
+      }))
+      .filter((row) => row.plate_ids.length > 0)
+      .sort((left, right) => left.kp_id - right.kp_id);
+    let launchDate: string | null = null;
+    for (const row of marked) {
+      const kp = byId.get(row.kp_id);
+      if (!kp) continue;
+      const iso = columnDue(kp).iso;
+      if (!iso) continue;
+      if (launchDate === null || iso < launchDate) launchDate = iso;
+    }
+    const signature = `${launchDate ?? ""}|${marked
+      .map((row) => `${row.kp_id}:${row.plate_ids.join(",")}`)
+      .join(";")}`;
+    return { marked, launchDate, signature };
+  };
+
+  /** Кнопка «Найти подложки». Само при смене выбора не стартует. */
+  const runAnalyzeSubstrates = () => {
+    const { marked, launchDate, signature } = markedForAnalyze();
     analyzeSubstrates(
-      { fill_targets: fillTargets, deadline_until },
+      { marked_kps: marked, launch_date: launchDate },
       {
         onSuccess: (data) => {
-          if (opts?.isCancelled?.()) return;
           setAnalyzeResult(data);
-          applyUrgentDefaults(data.urgent_positions);
-          applySubstrateDefaults(data.substrate_recommendations);
+          setAnalyzedSignature(signature);
         },
       },
     );
   };
 
-  /** Автопредложение срочных/подложек: один analyze на набор fillTargets. */
-  useEffect(() => {
-    if (!fillTargets || fillTargets.length === 0) {
-      setAnalyzeResult(null);
-      return;
-    }
+  const substratesStale =
+    analyzedSignature !== null && analyzedSignature !== markedForAnalyze().signature;
 
-    let cancelled = false;
-    setAnalyzeResult(null);
-    runAnalyzeSubstrates({ isCancelled: () => cancelled });
-
-    return () => {
-      cancelled = true;
-    };
-    // runAnalyzeSubstrates / fillTargets captured for current targetsKey
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [targetsKey, analyzeSubstrates]);
+  const substrateOrphanWarning = (analyzeResult?.substrate_recommendations ?? []).some(
+    (rec) => {
+      const substrateMarked = (selectedPlatesByKp[rec.kp_id] ?? []).includes(rec.plate_id);
+      const primaryMarked = (selectedPlatesByKp[rec.under_kp_id] ?? []).includes(
+        rec.under_plate_id,
+      );
+      return substrateMarked && !primaryMarked;
+    },
+  );
 
   const toggleUrgentPosition = (pos: UrgentPosition) => {
     const selected = (selectedPlatesByKp[pos.kp_id] ?? []).includes(pos.plate_id);
@@ -305,142 +380,48 @@ export const useCreatePlanWizardState = ({
     return map;
   };
 
-  const applyPromiseDefaults = (items: KpCandidateItem[]) => {
-    const selectedWeeks = new Set(
-      (fillTargets ?? []).map((target) => isoWeekStart(target.date)),
-    );
-    const promised = items.filter((kp) => {
-      if (!kp.promise || kp.plates.length === 0) {
-        return false;
-      }
-      return (
-        kp.promise.status === "overdue" ||
-        selectedWeeks.has(kp.promise.week_start)
-      );
-    });
-    if (promised.length === 0) {
-      return;
-    }
+  const addWholeKps = (kps: KpCandidateItem[]) => {
+    if (kps.length === 0) return;
     setFilterMethod("kp");
     setSelectedPlatesByKp((prev) => {
       const next = { ...prev };
-      let changed = false;
-      for (const kp of promised) {
-        if (exclusionByKp[kp.kp_id]) {
-          continue;
-        }
+      for (const kp of kps) {
         const ids = kp.plates.map((plate) => plate.id);
-        const already = next[kp.kp_id] ?? [];
-        const merged = [...new Set([...already, ...ids])];
-        if (
-          already.length !== merged.length ||
-          merged.some((id, index) => id !== already[index])
-        ) {
-          next[kp.kp_id] = merged;
-          changed = true;
-        }
+        next[kp.kp_id] = [...new Set([...(next[kp.kp_id] ?? []), ...ids])];
       }
-      return changed ? next : prev;
+      return next;
     });
     setSelectedPlateQtyByKp((prev) => {
       const next = { ...prev };
-      let changed = false;
-      for (const kp of promised) {
-        if (exclusionByKp[kp.kp_id]) {
-          continue;
-        }
+      for (const kp of kps) {
         const ids = kp.plates.map((plate) => plate.id);
-        const mapped = defaultQtyMap(kp, ids);
-        next[kp.kp_id] = { ...(next[kp.kp_id] ?? {}), ...mapped };
-        changed = true;
+        next[kp.kp_id] = { ...(next[kp.kp_id] ?? {}), ...defaultQtyMap(kp, ids) };
       }
-      return changed ? next : prev;
+      return next;
     });
   };
 
-  useEffect(() => {
-    const items = candidatesQuery.data?.items;
-    if (!items || !fillTargets || fillTargets.length === 0) {
-      return;
+  const markAllUntil = (boundaryIso: string | null) => {
+    const items = candidatesQuery.data?.items ?? [];
+    let boundary = boundaryIso?.trim() || null;
+    if (boundaryIso === null) {
+      let latest: string | null = null;
+      for (const kp of items) {
+        if ((selectedPlatesByKp[kp.kp_id] ?? []).length === 0) continue;
+        const iso = columnDue(kp).iso;
+        if (!iso) continue;
+        if (latest === null || iso > latest) latest = iso;
+      }
+      boundary = latest;
     }
-    applyPromiseDefaults(items);
-    // applyPromiseDefaults reads fillTargets / candidates for the current targetsKey
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [candidatesQuery.data, targetsKey, exclusionByKp]);
-
-  const promisedBlockItems = useMemo((): PromisedBlockItem[] => {
-    const payload = candidatesQuery.data;
-    if (!payload) {
-      return [];
-    }
-    const selectedWeeks = new Set(
-      (fillTargets ?? []).map((target) => isoWeekStart(target.date)),
+    if (!boundary) return;
+    addWholeKps(
+      items.filter((kp) => {
+        const iso = columnDue(kp).iso;
+        return iso !== null && iso <= boundary;
+      }),
     );
-    const byId = new Map(payload.items.map((kp) => [kp.kp_id, kp]));
-    const seen = new Set<number>();
-    const result: PromisedBlockItem[] = [];
-
-    const pushItem = (
-      kpId: number,
-      weekStart: string,
-      promisedDate: string,
-      tracks: number,
-      status: PromisedBlockItem["status"],
-    ) => {
-      if (seen.has(kpId)) {
-        return;
-      }
-      if (status !== "overdue" && !selectedWeeks.has(weekStart)) {
-        return;
-      }
-      seen.add(kpId);
-      result.push({
-        kp_id: kpId,
-        promised_date: promisedDate,
-        tracks,
-        status,
-        week_start: weekStart,
-        customer_name: byId.get(kpId)?.customer_name,
-      });
-    };
-
-    const weeks = [...(payload.promised_weeks ?? [])].sort((left, right) => {
-      const leftOverdue = left.items.some((item) => item.status === "overdue")
-        ? 0
-        : 1;
-      const rightOverdue = right.items.some((item) => item.status === "overdue")
-        ? 0
-        : 1;
-      if (leftOverdue !== rightOverdue) {
-        return leftOverdue - rightOverdue;
-      }
-      return left.week_start.localeCompare(right.week_start);
-    });
-    for (const week of weeks) {
-      for (const item of week.items) {
-        pushItem(
-          item.kp_id,
-          week.week_start,
-          item.promised_date,
-          item.tracks,
-          item.status,
-        );
-      }
-    }
-    for (const kp of payload.items) {
-      if (!kp.promise) {
-        continue;
-      }
-      pushItem(
-        kp.kp_id,
-        kp.promise.week_start,
-        kp.promise.promised_date,
-        kp.promise.tracks,
-        kp.promise.status,
-      );
-    }
-    return result;
-  }, [candidatesQuery.data, fillTargets]);
+  };
 
   const exclusions = useMemo(
     () => Object.values(exclusionByKp),
@@ -485,6 +466,7 @@ export const useCreatePlanWizardState = ({
   };
 
   const toggleKp = (kp: KpCandidateItem) => {
+    setFilterMethod("kp");
     const selected = (selectedPlatesByKp[kp.kp_id] ?? []).length > 0;
     if (selected && kp.promise && !exclusionByKp[kp.kp_id]) {
       setPendingExclusion({
@@ -523,6 +505,7 @@ export const useCreatePlanWizardState = ({
   };
 
   const togglePlate = (kp: KpCandidateItem, plateId: number) => {
+    setFilterMethod("kp");
     const currentIds = selectedPlatesByKp[kp.kp_id];
     const isRemoving = currentIds !== undefined && currentIds.includes(plateId);
     if (isRemoving && kp.promise && !exclusionByKp[kp.kp_id]) {
@@ -750,13 +733,6 @@ export const useCreatePlanWizardState = ({
 
   const cancelExclusion = () => setPendingExclusion(null);
 
-  const togglePromisedKp = (kpId: number) => {
-    const kp = candidatesQuery.data?.items.find((item) => item.kp_id === kpId);
-    if (kp) {
-      toggleKp(kp);
-    }
-  };
-
   const proposeCloseFromSgp = (kp: KpCandidateItem, plate: KpCandidatePlateItem) => {
     const freeQty = freeQtyByPlateKey.get(`${kp.kp_id}:${plate.id}`) ?? 0;
     const selectedQty =
@@ -925,6 +901,321 @@ export const useCreatePlanWizardState = ({
     onCancelFill?.();
   };
 
+  const launchBasket = useMemo(() => {
+    const items = candidatesQuery.data?.items ?? [];
+    const byId = new Map(items.map((kp) => [kp.kp_id, kp]));
+    let launchDate: string | null = null;
+    for (const [kpIdStr, plateIds] of Object.entries(selectedPlatesByKp)) {
+      if (plateIds.length === 0) continue;
+      const kp = byId.get(Number(kpIdStr));
+      if (!kp) continue;
+      const due = columnDue(kp).iso;
+      if (!due) continue;
+      if (launchDate === null || due < launchDate) launchDate = due;
+    }
+    const metersFor = (due: string | null): number => {
+      let total = 0;
+      for (const [kpIdStr, plateIds] of Object.entries(selectedPlatesByKp)) {
+        const kp = byId.get(Number(kpIdStr));
+        if (!kp || plateIds.length === 0) continue;
+        const iso = columnDue(kp).iso;
+        if (due === null ? Boolean(iso) : iso !== due) continue;
+        for (const plateId of plateIds) {
+          const plate = kp.plates.find((item) => item.id === plateId);
+          if (!plate) continue;
+          const qty = selectedPlateQtyByKp[kp.kp_id]?.[plateId] ?? plate.qty;
+          total += plate.length_m * qty;
+        }
+      }
+      return total;
+    };
+    return buildLaunchBasket({
+      tailDay: tailReadQuery.data?.tail_day ?? null,
+      launchDate,
+      startDay,
+      freeSlots: tailReadQuery.data?.free_slots ?? {},
+      openDays: Object.keys(daysInfo),
+      holidays: workCalendarQuery.data?.extra_holidays ?? [],
+      extraWorkdays: workCalendarQuery.data?.extra_workdays ?? [],
+      earlyMeters: launchDate ? metersFor(launchDate) : 0,
+      undatedMeters: metersFor(null),
+      dayCapacity,
+      today: localIso(new Date()),
+    });
+  }, [
+    candidatesQuery.data,
+    selectedPlatesByKp,
+    selectedPlateQtyByKp,
+    tailReadQuery.data,
+    workCalendarQuery.data,
+    daysInfo,
+    startDay,
+    dayCapacity,
+  ]);
+
+  const hasMarkedPlates = Object.values(selectedPlatesByKp).some((ids) => ids.length > 0);
+  const launchPreview = useMemo(
+    () => (isFillMode || !hasMarkedPlates ? {} : launchCellPreview(launchBasket)),
+    [isFillMode, hasMarkedPlates, launchBasket],
+  );
+  const launchDates = useMemo(() => {
+    if (isFillMode || !hasMarkedPlates) return [];
+    return launchBasket.fillTargets.map((target) => target.date).slice().sort();
+  }, [isFillMode, hasMarkedPlates, launchBasket]);
+
+  const launchHold = useMemo(() => {
+    const items = candidatesQuery.data?.items ?? [];
+    const byId = new Map(items.map((kp) => [kp.kp_id, kp]));
+    const marked: KpCandidateItem[] = [];
+    let launchDate: string | null = null;
+    for (const [kpIdStr, plateIds] of Object.entries(selectedPlatesByKp)) {
+      if (plateIds.length === 0) continue;
+      const kp = byId.get(Number(kpIdStr));
+      if (!kp) continue;
+      marked.push(kp);
+      const due = columnDue(kp).iso;
+      if (due && (launchDate === null || due < launchDate)) launchDate = due;
+    }
+    const tailDay = tailReadQuery.data?.tail_day ?? null;
+    const holidays = new Set(workCalendarQuery.data?.extra_holidays ?? []);
+    const extraWorkdays = new Set(workCalendarQuery.data?.extra_workdays ?? []);
+    const appliedStart = applicableStartDay({
+      startDay,
+      tailDay,
+      launchDate,
+      today: localIso(new Date()),
+      holidays,
+      extraWorkdays,
+      dayCapacity,
+    });
+    if (launchDate && tailDay && launchDate < tailDay && !appliedStart) {
+      return "Календарь позже срока";
+    }
+    if (marked.length > 0 && marked.every((kp) => !columnDue(kp).iso) && !tailDay) {
+      return "У отмеченных нет срока";
+    }
+    return null;
+  }, [
+    candidatesQuery.data,
+    selectedPlatesByKp,
+    tailReadQuery.data,
+    workCalendarQuery.data,
+    dayCapacity,
+    startDay,
+  ]);
+
+  const launchSelection = useMemo(() => {
+    const items = candidatesQuery.data?.items ?? [];
+    const byId = new Map(items.map((kp) => [kp.kp_id, kp]));
+    const marked: KpCandidateItem[] = [];
+    for (const [kpIdStr, plateIds] of Object.entries(selectedPlatesByKp)) {
+      if (plateIds.length === 0) continue;
+      const kp = byId.get(Number(kpIdStr));
+      if (kp) marked.push(kp);
+    }
+    let launchDate: string | null = null;
+    let latest: string | null = null;
+    const laterLabels: string[] = [];
+    const undatedLines: string[] = [];
+    for (const kp of marked) {
+      const due = columnDue(kp);
+      if (!due.iso) {
+        undatedLines.push(`КП №${kp.kp_id}, срок не задан`);
+        continue;
+      }
+      if (launchDate === null || due.iso < launchDate) launchDate = due.iso;
+      if (latest === null || due.iso > latest) latest = due.iso;
+    }
+    for (const kp of marked) {
+      const due = columnDue(kp);
+      if (due.iso && launchDate && due.iso > launchDate) laterLabels.push(due.label);
+    }
+    const warnings: string[] = [];
+    if (latest) {
+      for (const kp of items) {
+        if ((selectedPlatesByKp[kp.kp_id] ?? []).length > 0) continue;
+        const due = columnDue(kp);
+        if (!due.iso || due.iso >= latest) continue;
+        warnings.push(
+          `Не отмечено КП №${kp.kp_id}, срок ${shortDue(due.iso)}. Запустить без него?`,
+        );
+      }
+    }
+    warnings.push(...undatedLines);
+    const thisRun = marked.filter((kp) => {
+      const iso = columnDue(kp).iso;
+      return iso === null || iso === launchDate;
+    });
+    return {
+      laterMarkedLabel: laterLabels.join(", "),
+      launchWarnings: warnings,
+      thisRun,
+      launchDate,
+    };
+  }, [candidatesQuery.data, selectedPlatesByKp]);
+
+  const launchWarnings = useMemo(() => {
+    const warnings = [...launchSelection.launchWarnings];
+    const tailDay = tailReadQuery.data?.tail_day ?? null;
+    const freeSlots = tailReadQuery.data?.free_slots ?? {};
+    const holidays = new Set(workCalendarQuery.data?.extra_holidays ?? []);
+    const extraWorkdays = new Set(workCalendarQuery.data?.extra_workdays ?? []);
+    const applied = applicableStartDay({
+      startDay,
+      tailDay,
+      launchDate: launchSelection.launchDate,
+      today: localIso(new Date()),
+      holidays,
+      extraWorkdays,
+      dayCapacity,
+    });
+    if (applied && tailDay && applied > tailDay) {
+      const freeBetween = daysStrictlyBetween(tailDay, applied).some((iso) => {
+        if (!Object.prototype.hasOwnProperty.call(freeSlots, iso)) return false;
+        const slots = freeSlots[iso];
+        return Number.isFinite(slots) && slots > 0 && isWorkingIso(iso, holidays, extraWorkdays);
+      });
+      if (freeBetween) warnings.push(FREE_GAP_WARNING);
+    }
+    if (applied && launchSelection.launchDate && applied > launchSelection.launchDate) {
+      warnings.push(LATE_START_WARNING);
+    }
+    return warnings;
+  }, [
+    launchSelection,
+    tailReadQuery.data,
+    workCalendarQuery.data,
+    dayCapacity,
+    startDay,
+  ]);
+
+  const canLaunch =
+    !isFillMode &&
+    launchBasket.starts &&
+    launchBasket.fillTargets.length > 0 &&
+    launchSelection.thisRun.length > 0 &&
+    pendingExclusion === null &&
+    !appendPending;
+
+  const postAppend = async (
+    topUp: boolean | null,
+    confirm: { not_fit_plates: number; moved_plates: number } | null,
+  ) => {
+    if (isFillMode) return;
+    const readPlanId = tailReadQuery.data?.plan_id;
+    const readVersion = tailReadQuery.data?.version;
+    const readHasPlan = Boolean(readPlanId) && typeof readVersion === "number";
+    const remembered = startedPlan.current;
+    const planId = readHasPlan ? readPlanId : remembered?.planId;
+    const version = readHasPlan ? readVersion : remembered?.version;
+    const starting = !planId || typeof version !== "number";
+    if (!launchBasket.starts || launchBasket.fillTargets.length === 0) return;
+    if (launchSelection.thisRun.length === 0) return;
+
+    const tailTopUpBody = starting && topUp == null ? false : topUp;
+    if (starting) tailTopUp.current = tailTopUpBody;
+
+    const body: Record<string, unknown> = {
+      filter_method: "kp",
+      selected_kp_ids: launchSelection.thisRun.map((kp) => kp.kp_id),
+      layout_reinforcement_order: "desc",
+      fill_targets: launchBasket.fillTargets,
+      tail_top_up: tailTopUpBody,
+    };
+    if (!starting) body.expected_version = version;
+    const partial: Record<number, number[]> = {};
+    const qtyPayload: Record<number, Record<number, number>> = {};
+    for (const kp of launchSelection.thisRun) {
+      const plateIds = selectedPlatesByKp[kp.kp_id] ?? [];
+      if (plateIds.length === 0) continue;
+      if (plateIds.length < kp.plates.length) partial[kp.kp_id] = plateIds;
+      const perPlate: Record<number, number> = {};
+      for (const plateId of plateIds) {
+        const plate = kp.plates.find((item) => item.id === plateId);
+        if (!plate) continue;
+        perPlate[plateId] = selectedPlateQtyByKp[kp.kp_id]?.[plateId] ?? plate.qty;
+      }
+      if (Object.keys(perPlate).length > 0) qtyPayload[kp.kp_id] = perPlate;
+    }
+    if (Object.keys(partial).length > 0) body.selected_plate_ids = partial;
+    if (Object.keys(qtyPayload).length > 0) body.selected_plate_qty = qtyPayload;
+    if (confirm) body.confirm = confirm;
+
+    setAppendError(null);
+    setAppendPending(true);
+    try {
+      const url = starting
+        ? "/api/v1/production/plans/start"
+        : `/api/v1/production/plans/${encodeURIComponent(planId ?? "")}/append`;
+      const response = await httpClient.post<AppendResponse>(
+        url,
+        JSON.stringify(body),
+        { "Content-Type": "application/json" },
+      );
+      if (response.plan_id && typeof response.version === "number") {
+        startedPlan.current = { planId: response.plan_id, version: response.version };
+      }
+      if (response.status !== "written") void tailReadQuery.refetch();
+      if (response.status === "needs_tail_answer") {
+        setAppendDialog({
+          status: "needs_tail_answer",
+          tail: response.tail ?? {
+            date: "",
+            length_m: 0,
+            gap_m: 0,
+            plates_count: 0,
+          },
+        });
+        return;
+      }
+      if (response.status === "needs_confirm") {
+        setAppendDialog({
+          status: "needs_confirm",
+          notFitPlates: response.not_fit?.plates ?? 0,
+          movedPlates: response.top_up?.moved_plates ?? 0,
+          skippedReason: response.top_up_skipped_reason ?? null,
+        });
+        return;
+      }
+      if (response.status === "written") {
+        // Календарь на экране читает react-query и сам не узнает о записи плана.
+        void queryClient.invalidateQueries({ queryKey: productionKeys.all });
+      }
+      setAppendDialog(null);
+      startedPlan.current = null;
+      resetSelection();
+      onCreated?.();
+    } catch (error) {
+      if (isPlanVersionConflict(error)) {
+        startedPlan.current = null;
+        setAppendDialog(null);
+        void tailReadQuery.refetch();
+      } else {
+        setAppendError(getErrorMessage(error));
+      }
+    } finally {
+      setAppendPending(false);
+    }
+  };
+
+  const launch = () => {
+    tailTopUp.current = launchBasket.tailTopUp;
+    return postAppend(launchBasket.tailTopUp, null);
+  };
+
+  const answerTail = (topUp: boolean) => {
+    tailTopUp.current = topUp;
+    return postAppend(topUp, null);
+  };
+
+  const confirmAppend = () => {
+    if (appendDialog?.status !== "needs_confirm") return;
+    return postAppend(tailTopUp.current, {
+      not_fit_plates: appendDialog.notFitPlates,
+      moved_plates: appendDialog.movedPlates,
+    });
+  };
+
   const cardTitle =
     basketKind === "empty" ? "Начать планирование" : "Дозаполнение дней";
   const cardSubtitle = fillSubtitle;
@@ -973,25 +1264,41 @@ export const useCreatePlanWizardState = ({
     cancelCloseFromSgp,
     toggleKp,
     togglePlate,
+    markAllUntil,
     setPlateQty,
     toggleExpand,
     handleSubmit,
     handleCancelFill,
     fillTargets,
+    launchFillTargets: launchBasket.fillTargets,
+    launchFits: launchBasket.fits,
+    launchStarts: launchBasket.starts,
+    launchPreview,
+    launchDates,
+    launchHold,
+    appendError,
+    laterMarkedLabel: launchSelection.laterMarkedLabel,
+    launchWarnings,
+    canLaunch,
+    appendPending,
+    appendDialog,
+    launch,
+    answerTail,
+    confirmAppend,
     analyzeResult,
     analyzePending,
     analyzeErrorMessage,
     substrateErrorMessage,
+    substratesStale,
+    substrateOrphanWarning,
     runAnalyzeSubstrates,
     toggleUrgentPosition,
     toggleSubstrateRecommendation,
     setPlateSelectionById,
     applyCapacityOption,
-    promisedBlockItems,
     pendingExclusion,
     exclusions,
     confirmExclusion,
     cancelExclusion,
-    togglePromisedKp,
   };
 };

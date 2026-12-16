@@ -9,20 +9,28 @@ from pathlib import Path
 
 import pytest
 
+from core.production.capacity import day_free_tracks
 from core.production.promise_buckets import (
     DEFAULT_PROMISE_TRACKS_PER_DAY,
     DEFAULT_TRACK_BUFFER,
     OccupancyUnavailableError,
+    PoolStart,
     PromiseWindow,
     WeekBucket,
     allocate,
+    avail,
     build_quote,
     build_weeks,
+    check_from_pool,
     day_free,
+    earliest_date,
     estimate_tracks,
     iso_week_start,
     last_workday_of_week,
+    layout_from_pool,
     pack_pour,
+    pool_start,
+    slot_cap,
     solo_days,
     week_allocations,
     workday_predicate,
@@ -86,6 +94,15 @@ def test_estimate_tracks_zero_and_negative() -> None:
 
 def test_estimate_tracks_ceils_fraction() -> None:
     assert estimate_tracks(MAX_TRACK_LENGTH_M + 0.1, buffer=1.0) == 2
+
+
+def test_sum_track_estimates_adds_each_ceil() -> None:
+    """10 м + 10 м — два ceil, не один ceil от 20 м."""
+    from core.production.promise_buckets import sum_track_estimates
+
+    assert sum_track_estimates((10, 10), buffer=1.0) == 2
+    assert estimate_tracks(20, buffer=1.0) == 1
+    assert sum_track_estimates((10, 10), buffer=1.0) != estimate_tracks(20, buffer=1.0)
 
 
 def test_week_bucket_free_floors_at_zero() -> None:
@@ -378,6 +395,101 @@ def test_build_quote_example_a_uses_pour_plan() -> None:
     assert quote.window.from_week == WEEK_1
     assert quote.window.to_week == WEEK_1
     assert quote.window.allocations == ((WEEK_1, 5),)
+
+
+def test_slot_cap_is_zero_when_closed_or_day_capacity_is_zero() -> None:
+    thursday = date(2026, 9, 3)
+    saturday = date(2026, 9, 5)
+    assert slot_cap(saturday, is_workday=WEEKDAYS, knob=3, day_capacity={}) == 0
+    assert (
+        slot_cap(
+            thursday,
+            is_workday=WEEKDAYS,
+            knob=3,
+            day_capacity={thursday: 0},
+        )
+        == 0
+    )
+    assert slot_cap(thursday, is_workday=WEEKDAYS, knob=5, day_capacity={}) == 3
+    assert slot_cap(thursday, is_workday=WEEKDAYS, knob=3, day_capacity={thursday: 5}) == 3
+
+
+def test_day_free_follows_slot_not_poured_tracks_above_the_knob() -> None:
+    assert day_free(5, 3, day_capacity=5) == 0
+    assert day_free(2, 3, day_capacity=5) == 1
+    assert day_free(0, 3, day_capacity=0) == 0
+    assert day_free(0, 3, workday=False) == 0
+
+
+def test_zero_capacity_day_is_not_a_pool_slot() -> None:
+    today = date(2026, 9, 2)
+    thursday = date(2026, 9, 3)
+    friday = date(2026, 9, 4)
+    capacities = {thursday: 0}
+
+    def is_open(day: date) -> bool:
+        return WEEKDAYS(day) and slot_cap(
+            day, is_workday=WEEKDAYS, knob=3, day_capacity=capacities
+        ) > 0
+
+    def free_of(day: date) -> int:
+        return day_free(0, 3, day_capacity=0 if day == thursday else None)
+
+    start = pool_start(today, is_open, free_of)
+    assert start is not None
+    assert start.day == friday
+    assert start.free == 3
+    weeks = build_weeks(
+        today,
+        occupancy={},
+        week_count=1,
+        day_capacity=capacities,
+    )
+    assert weeks[0].capacity == 3
+
+
+def test_pool_free_matches_plan_when_knob_covers_day_capacity() -> None:
+    days = (date(2026, 9, 7), date(2026, 9, 8), date(2026, 9, 9))
+    overrides = {date(2026, 9, 7): 4, date(2026, 9, 8): 0, date(2026, 9, 9): 3}
+    occupancy = {"2026-09-07": 2, "2026-09-08": 1, "2026-09-09": 0}
+    plan_caps = {day.isoformat(): value for day, value in overrides.items()}
+    knob = 5
+    for day in days:
+        pool = day_free(
+            int(occupancy.get(day.isoformat(), 0)),
+            knob,
+            day_capacity=overrides[day],
+            workday=True,
+        )
+        plan = day_free_tracks(day, plan_caps, occupancy)
+        assert pool == plan
+
+
+def test_avail_uses_start_free_once() -> None:
+    start = PoolStart(date(2026, 9, 7), 1)
+
+    def free_of(day: date) -> int:
+        return 3
+
+    total = avail(start, date(2026, 9, 9), free_of, WEEKDAYS)
+    assert total == 1 + 3 + 3
+
+
+def test_replacing_pool_start_changes_check_earliest_and_layout(monkeypatch) -> None:
+    fixed = PoolStart(date(2026, 12, 1), 4)
+    monkeypatch.setattr(
+        "core.production.promise_buckets.pool_start",
+        lambda *_args, **_kwargs: fixed,
+    )
+    today = date(2026, 9, 2)
+
+    def free_of(_day: date) -> int:
+        return 3
+
+    assert earliest_date(today, WEEKDAYS, free_of) == date(2026, 12, 1)
+    assert check_from_pool(4, today, date(2026, 12, 1), WEEKDAYS, free_of) is True
+    assert check_from_pool(5, today, date(2026, 12, 1), WEEKDAYS, free_of) is False
+    assert layout_from_pool(today, WEEKDAYS, free_of) == ((date(2026, 12, 1), 4),)
 
 
 def test_module_has_no_app_sqlite_or_io() -> None:

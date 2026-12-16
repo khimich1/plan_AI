@@ -28,6 +28,7 @@ BOT_DIR = _PROJECT_ROOT / "bot"
 PLANS_DIR = BOT_DIR / "data" / "plans"
 PLANS_METADATA_PATH = BOT_DIR / "data" / "plans_metadata.json"
 
+# Потолок дорожек в день. День без настройки — TRACKS_PER_DAY_DEFAULT.
 MAX_TRACKS_PER_DAY = 5
 
 _PLAN_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")

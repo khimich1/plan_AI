@@ -247,6 +247,7 @@ class ArchiveOfferDetails(BaseModel):
     manager_name: str | None = None
     status: str | None = None
     execution_terms: str | None = None
+    promise_label: str | None = None
     delivery_conditions: str | None = None
     payment_conditions: str | None = None
     finance: ArchiveOfferFinance
@@ -325,6 +326,28 @@ class UpdateLogisticsCostRequest(BaseModel):
 
 class MoveToProductionRequest(BaseModel):
     execution_terms: str = Field(min_length=1, max_length=128)
+    kp_ids: list[int] = Field(default_factory=list)
+
+
+class ProductionCompanion(BaseModel):
+    kp_id: int
+    customer_name: str
+    order_number_1c: str
+    tracks: int
+    locked: bool
+
+
+class PourDay(BaseModel):
+    """День укладки pack_pour: только take ≥ 1."""
+
+    date: date
+    tracks: int = Field(ge=1)
+
+
+class ProductionCompanyPreview(BaseModel):
+    tracks: int
+    solo_date: date | None = None
+    pour_days: list[PourDay] = Field(default_factory=list)
 
 
 class ArchivePaymentRequest(BaseModel):
@@ -426,6 +449,21 @@ class PromiseQuoteWeek(BaseModel):
     free: int
 
 
+class PromisePoolRow(BaseModel):
+    """Пул одной даты: дорожки и число КП, без имён."""
+
+    due_date: date
+    tracks: int = Field(ge=0)
+    kp_count: int = Field(ge=0)
+
+
+class PromisePoolCell(BaseModel):
+    """Кусок пула в ячейке дня. Имени КП нет."""
+
+    due_date: date
+    tracks: int = Field(ge=1)
+
+
 class PromiseQuoteResponse(BaseModel):
     """Котировка недельных корзин для диалога «В производство»."""
 
@@ -442,6 +480,13 @@ class PromiseQuoteResponse(BaseModel):
     holidays: list[date] = Field(default_factory=list)
     extra_workdays: list[date] = Field(default_factory=list)
     occupancy: dict[str, int] = Field(default_factory=dict)
+    earliest_date: date | None = None
+    pool_start: date | None = None
+    pools: list[PromisePoolRow] = Field(default_factory=list)
+    pool_cells: dict[str, list[PromisePoolCell]] = Field(default_factory=dict)
+    far_weeks: int = 4
+    closed_days: list[date] = Field(default_factory=list)
+    pour_days: list[PourDay] = Field(default_factory=list)
 
 
 class PromiseWeekOccupant(BaseModel):
@@ -464,6 +509,12 @@ class PromiseHoldAllocation(BaseModel):
     tracks: int = Field(ge=1)
 
 
+class PromiseHoldCreateRequest(BaseModel):
+    """Дата из поля «Срок выполнения». Без тела холд берёт конец недели."""
+
+    execution_terms: str = Field(min_length=1, max_length=128)
+
+
 class PromiseHoldResponse(BaseModel):
     """Активный или снятый холд срока. Не статус КП — строка журнала."""
 
@@ -483,6 +534,35 @@ class PromiseTracksPerDayRequest(BaseModel):
     """PUT body: factory knob, 1..TRACKS_PER_DAY_HARD_CAP."""
 
     tracks_per_day: int = Field(ge=1, le=TRACKS_PER_DAY_HARD_CAP)
+
+
+class PromiseRescheduleRequest(BaseModel):
+    """Поставить ближайшую или другую дату. Срок КП меняется вместе с ней."""
+
+    date: date
+
+
+class PromiseKeepResponse(BaseModel):
+    """Дата осталась. Состояние — «срок под угрозой»."""
+
+    kp_id: int
+    promised_date: date
+    execution_terms: str
+    risk_state: str | None = None
+
+
+class PromiseFarWeeksRequest(BaseModel):
+    """PUT body: сколько недель до предупреждения о дальней дате."""
+
+    far_weeks: int = Field(ge=1, le=26)
+
+
+class PromiseFarWeeksResponse(BaseModel):
+    """Текущий порог дальней даты и кто его менял."""
+
+    far_weeks: int
+    updated_by: str | None = None
+    updated_at: datetime | None = None
 
 
 class DirectoryContractRef(BaseModel):
@@ -527,3 +607,14 @@ class PromiseTracksPerDayResponse(BaseModel):
     updated_at: datetime | None = None
     min: int = 1
     max: int = TRACKS_PER_DAY_HARD_CAP
+
+
+class PromiseNoRoomBody(BaseModel):
+    """409: дата не записана, в теле одно мешающее КП или пусто."""
+
+    code: Literal["promise_no_room"]
+    requested_date: date
+    earliest_date: date | None = None
+    blocker: str | None = None
+    far_warning: bool
+    far_weeks: int

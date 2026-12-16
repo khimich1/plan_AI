@@ -22,6 +22,13 @@ import type {
 
 const BASE = "/api/v1/production";
 
+export type TailRead = {
+  plan_id: string | null;
+  version: number | null;
+  tail_day: string | null;
+  free_slots: Record<string, number>;
+};
+
 export const productionApi = {
   listPlans: () => httpClient.get<PlansMetadataResponse>(`${BASE}/plans`),
 
@@ -132,6 +139,14 @@ export const productionApi = {
       JSON.stringify(payload),
       { "Content-Type": "application/json" },
     ),
+
+  getTailRead: (range?: { since?: string | null; until?: string | null }) => {
+    const params = new URLSearchParams();
+    if (range?.since) params.set("since", range.since);
+    if (range?.until) params.set("until", range.until);
+    const query = params.toString();
+    return httpClient.get<TailRead>(`${BASE}/tail-read${query ? `?${query}` : ""}`);
+  },
 
   getDayCapacity: (from: string, to: string) =>
     httpClient.get<DayCapacityMapResponse>(

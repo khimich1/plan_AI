@@ -5,8 +5,9 @@ import logging
 from datetime import datetime, timedelta
 from typing import Dict, Optional
 
+from core.production_capacity import TRACKS_PER_DAY_DEFAULT
+
 from .plan_storage import (
-    MAX_TRACKS_PER_DAY,
     count_day_tracks,
     load_plan,
     load_plans_metadata,
@@ -46,7 +47,7 @@ def get_free_tracks_for_date(date: str, exclude_plan_id: Optional[str] = None) -
     """Возвращает количество свободных дорожек на указанную дату."""
     occupancy = get_global_day_occupancy(exclude_plan_id)
     occupied = occupancy.get(date, 0)
-    free = MAX_TRACKS_PER_DAY - occupied
+    free = int(TRACKS_PER_DAY_DEFAULT) - occupied
     return max(0, free)
 
 
@@ -59,7 +60,7 @@ def get_global_days_info(plan: dict) -> Dict[str, dict]:
     for date_key, day_data in plan.get('days', {}).items():
         result[date_key] = {
             'occupied': global_occupancy.get(date_key, 0),
-            'max': MAX_TRACKS_PER_DAY,
+            'max': int(TRACKS_PER_DAY_DEFAULT),
             'completed': day_data.get('completed', False),
             'day_number': day_data.get('day_number', 1)
         }
@@ -133,7 +134,7 @@ def get_global_calendar_info() -> Optional[dict]:
 
         days_info[date_key] = {
             'occupied': date_data['occupied'],
-            'max': MAX_TRACKS_PER_DAY,
+            'max': int(TRACKS_PER_DAY_DEFAULT),
             'completed': date_data['completed'],
             'day_number': day_number
         }

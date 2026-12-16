@@ -498,10 +498,10 @@ def _allow_production(db_path: str):
 
     promise = MagicMock()
 
-    def _commit(kp_id: int, _terms: str, *, user: dict, raw: dict | None = None) -> None:
+    def _commit(kp_id: int, _terms: str, kp_ids=(), *, user: dict, gate=None) -> None:
         update_kp_status(kp_id, "в работе", db_path)
 
-    promise.commit_move_with_gate.side_effect = _commit
+    promise.commit_company_move.side_effect = _commit
     return promise
 
 

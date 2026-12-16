@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { PromisePeriodCalendar } from "@/features/factory-capacity/components/PromisePeriodCalendar";
+import { poolDateColor } from "@/features/production/components/MonthCalendarGrid";
 
 afterEach(() => {
   cleanup();
@@ -115,5 +116,43 @@ describe("PromisePeriodCalendar", () => {
       "title",
       "дата клиенту 2026-09-11",
     );
+  });
+
+  it("paints pool reserve from the date, marks a closed day, and hides KP names", () => {
+    render(
+      <PromisePeriodCalendar
+        month="2026-09-01"
+        minMonth="2026-08-01"
+        maxMonth="2026-10-01"
+        onMonthChange={() => undefined}
+        selectedWeekStart={null}
+        onSelectWeek={() => undefined}
+        occupancy={{ "2026-09-09": 1 }}
+        knob={3}
+        closedDates={["2026-09-10"]}
+        poolCells={{
+          "2026-09-09": [
+            { due_date: "2026-09-18", tracks: 2 },
+            { due_date: "2026-09-21", tracks: 1 },
+          ],
+          "2026-09-11": [{ due_date: "2026-09-18", tracks: 1 }],
+        }}
+      />,
+    );
+
+    expect(screen.getByTestId("promise-period-calendar")).toHaveTextContent(
+      "условная раскладка, это резерв места, а не обещание дня",
+    );
+    const first = screen.getByTestId("promise-cal-pool-2026-09-09-2026-09-18");
+    const sameDate = screen.getByTestId("promise-cal-pool-2026-09-11-2026-09-18");
+    const otherDate = screen.getByTestId("promise-cal-pool-2026-09-09-2026-09-21");
+    expect(first).toHaveAttribute("data-pool-color", poolDateColor("2026-09-18"));
+    expect(sameDate).toHaveAttribute("data-pool-color", poolDateColor("2026-09-18"));
+    expect(otherDate.getAttribute("data-pool-color")).not.toBe(first.getAttribute("data-pool-color"));
+    expect(first).toHaveTextContent("2");
+    expect(screen.getByTestId("promise-cal-frac-2026-09-09")).toHaveTextContent("1/3");
+    expect(screen.getByTestId("promise-cal-day-2026-09-10")).toHaveAttribute("data-closed", "true");
+    expect(screen.getByTestId("promise-cal-closed-2026-09-10")).toHaveTextContent("закрыт");
+    expect(screen.getByTestId("promise-period-calendar").textContent ?? "").not.toMatch(/КП/);
   });
 });

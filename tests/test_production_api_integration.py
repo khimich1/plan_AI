@@ -6,6 +6,7 @@ failure modes: 401 without cookie, 403 for disallowed roles, 409 plan_version_co
 from __future__ import annotations
 
 import sqlite3
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,7 @@ from app.schemas.errors import ERROR_CODE_PLAN_VERSION_CONFLICT
 from app.services.production_completion_service import ProductionCompletionError
 from app.services.production_planning_service import ProductionPlanningService
 from app.services.production_service import ProductionService
+from core.production.capacity import TRACKS_PER_DAY_HARD_CAP
 from core.production_capacity import TRACKS_PER_DAY_DEFAULT
 from tests.helpers import production_api_fixtures as paf
 
@@ -312,7 +314,7 @@ def test_get_day_occupancy_max_by_day_respects_override(
     production_api_client: TestClient,
     production_admin_cookie: dict[str, str],
 ) -> None:
-    """Override max_tracks=3 → max_by_day[date]=3; max_per_day stays default (5)."""
+    """Потолок max_per_day = 5. День без настройки в max_by_day = 3."""
     from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo
 
@@ -333,9 +335,11 @@ def test_get_day_occupancy_max_by_day_respects_override(
     )
     assert response.status_code == 200
     payload = response.json()
-    assert payload["max_per_day"] == int(TRACKS_PER_DAY_DEFAULT)
+    assert payload["max_per_day"] == TRACKS_PER_DAY_HARD_CAP
     assert "max_by_day" in payload
     assert payload["max_by_day"][target] == 3
+    unset = next(day for day in payload["max_by_day"] if day != target)
+    assert payload["max_by_day"][unset] == 3
     assert payload["max_by_day"][target] != payload["max_per_day"]
 
 
@@ -685,23 +689,26 @@ def test_complete_day_business_error_maps_to_422(
 # ---------------------------------------------------------------------------
 
 
+_MARKED_ANALYZE = {
+    "marked_kps": [{"kp_id": 1, "plate_ids": []}],
+    "launch_date": DATE_KEY,
+}
+
+
 def test_analyze_substrates_manager_forbidden(
     production_api_client: TestClient,
     production_manager_cookie: dict[str, str],
 ) -> None:
     response = production_api_client.post(
         f"{API_PREFIX}/analyze-substrates",
-        json={
-            "fill_targets": [{"date": DATE_KEY, "tracks": 1}],
-            "deadline_until": DATE_KEY,
-        },
+        json=_MARKED_ANALYZE,
         cookies=production_manager_cookie,
     )
     assert response.status_code == 403
     assert response.json()["detail"] == "Forbidden"
 
 
-def test_analyze_substrates_deadline_before_first_fill(
+def test_analyze_substrates_rejects_day_basket(
     production_api_client: TestClient,
     production_admin_cookie: dict[str, str],
 ) -> None:
@@ -714,7 +721,7 @@ def test_analyze_substrates_deadline_before_first_fill(
         cookies=production_admin_cookie,
     )
     assert response.status_code == 422
-    assert "deadline_until" in response.json()["detail"]
+    assert "fill_targets" in response.text
 
 
 def test_analyze_substrates_empty_backlog(
@@ -737,10 +744,7 @@ def test_analyze_substrates_empty_backlog(
     client = CsrfAwareTestClient(create_app())
     response = client.post(
         f"{API_PREFIX}/analyze-substrates",
-        json={
-            "fill_targets": [{"date": DATE_KEY, "tracks": 1}],
-            "deadline_until": DATE_KEY,
-        },
+        json=_MARKED_ANALYZE,
         cookies=production_admin_cookie,
     )
     assert response.status_code == 422
@@ -814,14 +818,20 @@ def test_analyze_substrates_happy_path(
         fake_optimize,
     )
 
+    for day, tracks in (("2026-04-20", 5), ("2026-04-21", 5)):
+        saved = production_api_client.put(
+            f"{API_PREFIX}/day-capacity",
+            json={"date": day, "max_tracks": tracks},
+            cookies=production_admin_cookie,
+        )
+        assert saved.status_code == 200, saved.text
+
+    launch = "2026-04-20"
     response = production_api_client.post(
         f"{API_PREFIX}/analyze-substrates",
         json={
-            "fill_targets": [
-                {"date": "2026-04-20", "tracks": 5},
-                {"date": "2026-04-21", "tracks": 3},
-            ],
-            "deadline_until": "2026-04-25",
+            "marked_kps": [{"kp_id": 1, "plate_ids": [urgent_plate_id]}],
+            "launch_date": launch,
         },
         cookies=production_admin_cookie,
     )
@@ -837,11 +847,11 @@ def test_analyze_substrates_happy_path(
     assert payload["analysis_meta"]["orders_count"] == 2
     assert isinstance(payload["analysis_meta"]["analysis_duration_ms"], int)
     assert payload["analysis_meta"]["error_message"] is None
-    # 5+3 tracks cover urgent length (~17 m) → no deficit
     assert payload["capacity_deficit"] is None
 
     urgent_ids = {item["plate_id"] for item in payload["urgent_positions"]}
-    assert urgent_plate_id in urgent_ids
+    assert urgent_ids == {urgent_plate_id}
+    assert late_plate_id not in urgent_ids
 
     assert len(payload["substrate_recommendations"]) == 1
     rec = payload["substrate_recommendations"][0]
@@ -851,6 +861,7 @@ def test_analyze_substrates_happy_path(
     assert rec["under_kp_id"] == 1
     assert rec["saving_mm"] == 480
     assert rec["saving_m"] == pytest.approx(480 * 5.7 / 1000.0)
+    assert rec["storage_days"] == (date(2026, 9, 5) - date.fromisoformat(launch)).days
 
 
 def test_analyze_substrates_capacity_deficit_present(
@@ -883,10 +894,7 @@ def test_analyze_substrates_capacity_deficit_present(
     )
     response = production_api_client.post(
         f"{API_PREFIX}/analyze-substrates",
-        json={
-            "fill_targets": [{"date": DATE_KEY, "tracks": 1}],
-            "deadline_until": DATE_KEY,
-        },
+        json=_MARKED_ANALYZE,
         cookies=production_admin_cookie,
     )
     assert response.status_code == 200, response.text
@@ -925,10 +933,7 @@ def test_analyze_substrates_uses_run_cpu_bound(
     )
     response = production_api_client.post(
         f"{API_PREFIX}/analyze-substrates",
-        json={
-            "fill_targets": [{"date": DATE_KEY, "tracks": 1}],
-            "deadline_until": DATE_KEY,
-        },
+        json=_MARKED_ANALYZE,
         cookies=production_admin_cookie,
     )
     assert response.status_code == 200, response.text
@@ -956,10 +961,7 @@ def test_analyze_substrates_optimizer_error_returns_error_message(
     )
     response = production_api_client.post(
         f"{API_PREFIX}/analyze-substrates",
-        json={
-            "fill_targets": [{"date": DATE_KEY, "tracks": 1}],
-            "deadline_until": DATE_KEY,
-        },
+        json=_MARKED_ANALYZE,
         cookies=production_admin_cookie,
     )
     assert response.status_code == 200, response.text
@@ -981,10 +983,7 @@ def test_analyze_substrates_production_role_allowed(
     )
     response = production_api_client.post(
         f"{API_PREFIX}/analyze-substrates",
-        json={
-            "fill_targets": [{"date": DATE_KEY, "tracks": 1}],
-            "deadline_until": DATE_KEY,
-        },
+        json=_MARKED_ANALYZE,
         cookies=production_user_cookie,
     )
     assert response.status_code == 200, response.text

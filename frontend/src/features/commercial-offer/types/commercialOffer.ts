@@ -388,6 +388,13 @@ export type CommercialSaveResult = {
     execution_terms: string;
   };
   file_notice?: string | null;
+  /** Правка КП: места нет, дата не сдвинута. Тот же диалог, что и 409. */
+  promise_check?: {
+    earliest_date: string | null;
+    blocker: string | null;
+    far_warning: boolean;
+    far_weeks?: number;
+  } | null;
 };
 
 export type WizardStoreState = {

@@ -1,5 +1,6 @@
 import { Alert } from "@/shared/ui/Alert";
 import { Spinner } from "@/shared/ui/Spinner";
+import { sortCandidatesByDue } from "@/features/production/lib/dueColumn";
 import type { ProductionEstimate } from "@/features/production/lib/productionEstimate";
 import type { KpCandidateItem } from "@/features/production/types/production";
 import { KpCandidateRow } from "./KpCandidateRow";
@@ -35,7 +36,9 @@ export const KpCandidatesTable = ({
   onTogglePlate,
   onSetPlateQty,
   onProposeCloseFromSgp,
-}: Props) => (
+}: Props) => {
+  const ordered = candidates ? sortCandidatesByDue(candidates) : candidates;
+  return (
   <div style={{ border: "1px solid #e4e7ec", borderRadius: 14, overflow: "hidden" }}>
     {loading && (
       <div style={{ padding: "1rem", display: "flex", gap: "0.5rem" }}>
@@ -55,7 +58,8 @@ export const KpCandidatesTable = ({
             <th style={thStyle}>Выбор</th>
             <th style={thStyle}>КП №</th>
             <th style={thStyle}>Заказчик</th>
-            <th style={thStyle}>Срок</th>
+            <th style={thStyle}>Выполнить до</th>
+            <th style={thStyle}>Счёт</th>
             <th style={thStyle}>Выполнено</th>
             <th style={thStyle}>В плане</th>
             <th style={thStyle}>Длина, м</th>
@@ -68,14 +72,14 @@ export const KpCandidatesTable = ({
           {candidates.length === 0 && (
             <tr>
               <td
-                colSpan={11}
+                colSpan={12}
                 style={{ padding: "1rem", textAlign: "center", color: "#475467" }}
               >
                 Нет КП в работе с неразмещёнными плитами.
               </td>
             </tr>
           )}
-          {candidates.map((kp) => {
+          {(ordered ?? []).map((kp) => {
             const totalPlates = kp.plates.length;
             const totalQty = kp.plates.reduce((s, p) => s + p.qty, 0);
             const selected = selectedPlatesByKp[kp.kp_id];
@@ -113,6 +117,7 @@ export const KpCandidatesTable = ({
               <KpCandidateRow
                 key={kp.kp_id}
                 kp={kp}
+                peers={ordered}
                 isExpanded={isExpanded}
                 isChecked={isChecked}
                 isIndeterminate={isIndeterminate}
@@ -136,4 +141,5 @@ export const KpCandidatesTable = ({
       </table>
     )}
   </div>
-);
+  );
+};

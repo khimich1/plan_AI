@@ -1,25 +1,28 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Alert } from "@/shared/ui/Alert";
 import { Card } from "@/shared/ui/Card";
 import { Spinner } from "@/shared/ui/Spinner";
 import { DayDrawer } from "@/features/production/components/DayDrawer";
-import { FillBasket } from "@/features/production/components/FillBasket";
-import { MonthCalendarGrid } from "@/features/production/components/MonthCalendarGrid";
+import {
+  MonthCalendarGrid,
+  type CellPreview,
+  type LaidPlate,
+  type PoolCell,
+} from "@/features/production/components/MonthCalendarGrid";
 import {
   useDayCapacityQuery,
   useGlobalCalendarQuery,
   useSaveDayCapacityMutation,
+  useTailReadQuery,
   useWorkCalendarQuery,
 } from "@/features/production/hooks/useProductionQueries";
-import type { BasketDayKind } from "@/features/production/lib/basketDayKind";
-import type {
-  CalendarViewMode,
-  DayInfo,
-  FillTargetItem,
-} from "@/features/production/types/production";
+import { useMonthRecordedTracks } from "@/features/production/lib/recordedDayLayers";
+import type { DayInfo } from "@/features/production/types/production";
 
 const startOfMonth = (d: Date) => new Date(d.getFullYear(), d.getMonth(), 1);
 const endOfMonth = (d: Date) => new Date(d.getFullYear(), d.getMonth() + 1, 0);
+
+const EMPTY_DAYS: Record<string, DayInfo> = {};
 
 const formatISO = (d: Date) => {
   const y = d.getFullYear();
@@ -29,58 +32,56 @@ const formatISO = (d: Date) => {
 };
 
 export type GlobalCalendarViewProps = {
-  basket: FillTargetItem[];
-  basketKind: BasketDayKind | null;
-  basketError: string | null;
-  /** daysInfo с родителя (для согласованности валидации); иначе из query. */
+  /** daysInfo с родителя; иначе из query. */
   daysInfo?: Record<string, DayInfo>;
-  brushTracks: number;
-  maxBrushTracks: number;
-  freeSlotsByDate?: Record<string, number>;
-  onBrushTracksChange: (tracks: number) => void;
-  onChipTracksChange: (date: string, tracks: number) => void;
-  onDayActivate: (
-    iso: string,
-    meta: { shiftKey: boolean },
-    holidays: Set<string>,
-    extraWorkdays: Set<string>,
-  ) => void;
-  onRemove: (date: string) => void;
-  onClear: () => void;
-  onProceed: () => void;
-  onDismissBasketError?: () => void;
+  /** До раскладки. Календарь объём не выдумывает. */
+  previewByDate?: Record<string, CellPreview>;
+  /** Даты корзины. Пустой список — синего фона нет. Сетка их не считает. */
+  launchDates?: readonly string[];
+  /** Выполненные дорожки. Нет пропа — из ответа дня, только occupied > 0. */
+  completedTracksByDate?: Record<string, LaidPlate[][]>;
+  /** Запланированные дорожки. Нет пропа — из ответа того же дня. */
+  plannedTracksByDate?: Record<string, LaidPlate[][]>;
+  /** Прежнее имя списка запланированных дорожек. */
+  laidTracksByDate?: Record<string, LaidPlate[][]>;
+  /** Отметка дня старта. Одна на запуск. */
+  startDay?: string | null;
+  onStartDayChange?: (iso: string | null) => void;
+  /** `pool_cells` контракта обещания. Раскладку пула экран не считает. */
+  poolCells?: Record<string, PoolCell[]>;
+  /** Карта, которую клетка показывает мастеру. Корзина читает её же. */
+  onDayCapacity?: (capacity: Record<string, number> | undefined) => void;
 };
 
 export const GlobalCalendarView = ({
-  basket,
-  basketKind,
-  basketError,
   daysInfo: daysInfoProp,
-  brushTracks,
-  maxBrushTracks,
-  freeSlotsByDate,
-  onBrushTracksChange,
-  onChipTracksChange,
-  onDayActivate,
-  onRemove,
-  onClear,
-  onProceed,
-  onDismissBasketError,
-}: GlobalCalendarViewProps) => {
+  previewByDate,
+  launchDates,
+  completedTracksByDate,
+  plannedTracksByDate,
+  laidTracksByDate,
+  startDay = null,
+  onStartDayChange,
+  poolCells,
+  onDayCapacity,
+}: GlobalCalendarViewProps = {}) => {
   const [month, setMonth] = useState(() => startOfMonth(new Date()));
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
-  const [mode, setMode] = useState<CalendarViewMode>("planning");
 
   const calendarQuery = useGlobalCalendarQuery();
   const workCalendar = useWorkCalendarQuery();
+  const tailRead = useTailReadQuery();
 
   const monthFrom = formatISO(startOfMonth(month));
   const monthTo = formatISO(endOfMonth(month));
-  const capacityQuery = useDayCapacityQuery(monthFrom, monthTo, mode === "capacity");
+  const capacityQuery = useDayCapacityQuery(monthFrom, monthTo);
   const saveCapacityMutation = useSaveDayCapacityMutation();
 
-  const daysInfo = daysInfoProp ?? calendarQuery.data?.days_info ?? {};
-  const maxPerDay = Object.values(daysInfo)[0]?.max ?? maxBrushTracks;
+  useEffect(() => {
+    onDayCapacity?.(capacityQuery.data?.capacity);
+  }, [capacityQuery.data, onDayCapacity]);
+
+  const daysInfo = daysInfoProp ?? calendarQuery.data?.days_info ?? EMPTY_DAYS;
   const holidays = useMemo(
     () => new Set(workCalendar.data?.extra_holidays ?? []),
     [workCalendar.data],
@@ -89,25 +90,13 @@ export const GlobalCalendarView = ({
     () => new Set(workCalendar.data?.extra_workdays ?? []),
     [workCalendar.data],
   );
-
-  const highlightedDates = useMemo(
-    () => new Set(basket.map((item) => item.date)),
-    [basket],
-  );
-
-  const basketTracksByDate = useMemo(() => {
-    const out: Record<string, number> = {};
-    for (const item of basket) {
-      out[item.date] = item.tracks;
-    }
-    return out;
-  }, [basket]);
+  const recordedTracks = useMonthRecordedTracks(month, daysInfo);
 
   const isLoading = calendarQuery.isLoading || workCalendar.isLoading;
   const selectedInfo: DayInfo | undefined = selectedDate
     ? (daysInfo[selectedDate] ?? {
         occupied: 0,
-        max: maxPerDay,
+        max: 3,
         completed: false,
         day_number: 0,
       })
@@ -116,7 +105,7 @@ export const GlobalCalendarView = ({
   return (
     <Card
       title="Календарный план"
-      subtitle="Задайте N дорожек, кликните дни или Shift+клик для диапазона. Двойной клик или «i» — подробности дня. Свободные и частично занятые дни нельзя смешивать."
+      subtitle="Синий день входит в этот запуск. Кружок — дорожка. Рамка — старт."
     >
       {isLoading && (
         <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
@@ -128,11 +117,11 @@ export const GlobalCalendarView = ({
         <Alert tone="error">Не удалось загрузить календарь производства.</Alert>
       )}
 
-      {mode === "capacity" && capacityQuery.isError && (
+      {capacityQuery.isError && (
         <Alert tone="error">Не удалось загрузить ёмкость дней.</Alert>
       )}
 
-      {mode === "capacity" && capacityQuery.isLoading && !capacityQuery.data && (
+      {capacityQuery.isLoading && !capacityQuery.data && (
         <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.5rem" }}>
           <Spinner /> Загрузка ёмкости…
         </div>
@@ -146,48 +135,35 @@ export const GlobalCalendarView = ({
           month={month}
           onMonthChange={setMonth}
           selectedDate={selectedDate}
-          mode={mode}
-          onModeChange={setMode}
           dayCapacity={capacityQuery.data?.capacity}
           capacitySaving={saveCapacityMutation.isPending}
           onSaveDayCapacity={async (date, maxTracks) => {
             await saveCapacityMutation.mutateAsync({ date, max_tracks: maxTracks });
           }}
-          onDayActivate={(iso, meta) => {
-            if (mode === "capacity") return;
-            onDismissBasketError?.();
-            onDayActivate(iso, meta, holidays, extraWorkdays);
-          }}
           onOpenDay={(iso) => {
-            if (mode === "capacity") return;
-            onDismissBasketError?.();
             setSelectedDate(iso);
           }}
-          highlightedDates={highlightedDates}
-          basketTracksByDate={basketTracksByDate}
-        />
-      )}
-
-      {mode === "planning" && (
-        <FillBasket
-          items={basket}
-          basketKind={basketKind}
-          basketError={basketError}
-          brushTracks={brushTracks}
-          maxBrushTracks={maxBrushTracks}
-          freeSlotsByDate={freeSlotsByDate}
-          onBrushTracksChange={onBrushTracksChange}
-          onChipTracksChange={onChipTracksChange}
-          onRemove={onRemove}
-          onClear={onClear}
-          onProceed={onProceed}
+          previewByDate={previewByDate}
+          launchDates={launchDates}
+          completedTracksByDate={
+            completedTracksByDate ?? recordedTracks.completedTracksByDate
+          }
+          plannedTracksByDate={
+            plannedTracksByDate ??
+            laidTracksByDate ??
+            recordedTracks.plannedTracksByDate
+          }
+          tailDay={tailRead.data?.tail_day ?? null}
+          startDay={startDay}
+          onStartDayChange={onStartDayChange}
+          poolCells={poolCells}
         />
       )}
 
       <DayDrawer
         date={selectedDate}
         summary={selectedInfo}
-        basketKind={basketKind}
+        basketKind={null}
         onClose={() => setSelectedDate(null)}
       />
     </Card>

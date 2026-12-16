@@ -74,12 +74,12 @@ def _make_raw(**overrides: Any) -> dict:
 def _passthrough_promise_service(repository: MagicMock) -> MagicMock:
     stub = MagicMock()
 
-    def _commit(kp_id, execution_terms, *, user, raw=None):
+    def _commit(kp_id, execution_terms, kp_ids=(), *, user, gate=None):
         from core.kp.offers_write import commit_move_to_production
 
         return commit_move_to_production(kp_id, execution_terms, repository.db_path)
 
-    stub.commit_move_with_gate.side_effect = _commit
+    stub.commit_company_move.side_effect = _commit
     return stub
 
 
@@ -433,7 +433,7 @@ def test_move_to_production_happy_path(
 
     assert details.status == "в работе"
     assert details.execution_terms == "01.04.2026"
-    commit.assert_called_once_with(42, "01.04.2026", repository.db_path)
+    assert commit.call_args.args[:3] == (42, "01.04.2026", repository.db_path)
 
 
 def test_move_to_production_blocks_before_promised_date(
@@ -451,7 +451,7 @@ def test_move_to_production_blocks_before_promised_date(
         "core.kp.offers_write.commit_move_to_production", commit
     )
     promise_service = MagicMock()
-    promise_service.commit_move_with_gate.side_effect = PromiseGateError(
+    promise_service.commit_company_move.side_effect = PromiseGateError(
         "Срок раньше ближайшей возможной даты 06.03.2026.",
         earliest=date(2026, 3, 6),
     )
@@ -485,7 +485,7 @@ def test_move_to_production_normalizes_iso_date(
 
     service.move_to_production(42, "2026-06-05", user=ADMIN)
 
-    commit.assert_called_once_with(42, "05.06.2026", repository.db_path)
+    assert commit.call_args.args[:3] == (42, "05.06.2026", repository.db_path)
 
 
 def test_move_to_production_normalizes_ddmmyyyy(
@@ -510,7 +510,7 @@ def test_move_to_production_normalizes_ddmmyyyy(
 
     service.move_to_production(42, "05.06.2026", user=ADMIN)
 
-    commit.assert_called_once_with(42, "05.06.2026", repository.db_path)
+    assert commit.call_args.args[:3] == (42, "05.06.2026", repository.db_path)
 
 
 def test_move_to_production_normalizes_five_days(
@@ -546,7 +546,7 @@ def test_move_to_production_normalizes_five_days(
 
     service.move_to_production(42, "5 дней", user=ADMIN)
 
-    commit.assert_called_once_with(42, "05.06.2026", repository.db_path)
+    assert commit.call_args.args[:3] == (42, "05.06.2026", repository.db_path)
 
 
 def test_move_to_production_raises_archive_error_on_commit_failure(
@@ -1137,3 +1137,83 @@ def test_archive_list_is_newest_kp_first(tmp_path: Path) -> None:
     archived = get_all_kp_list(db_path)["archived"]
 
     assert [row["kp_id"] for row in archived] == [newer, older]
+
+
+_SPEC_STALE = (
+    '{"payment":"custom","term":"by_date","term_date":"2026-10-01",'
+    '"delivery":"pickup","spec_date":"2026-09-18",'
+    '"custom_text":"Два транша по договорённости сторон.",'
+    '"composition_hash":"stale"}'
+)
+
+
+def _companion_raw(kp_id: int, **overrides: Any) -> dict:
+    raw = _approval_raw(
+        kp_id=kp_id,
+        customer_name=f"Клиент {kp_id}",
+        order_number_1c=f"СЧ-{kp_id}",
+        product_type="plates",
+        plates=[{"length_m": 10, "qty": 1}],
+    )
+    raw.update(overrides)
+    return raw
+
+
+def test_production_companions_keep_ready_plates_only(tmp_path: Path) -> None:
+    """Плиты и пустой тип проходят. Чужой тип, серый гейт и контрагент — нет."""
+    from core.production.promise_buckets import estimate_tracks
+
+    opened = _companion_raw(25)
+    earlier = _companion_raw(12, customer_name="Раньше")
+    later = _companion_raw(30, customer_name="Позже")
+    empty_type = _companion_raw(20, product_type="")
+    inactive = _companion_raw(18, counterparty_id=None, customer_name="Без контрагента")
+    foreign = [
+        _companion_raw(40, product_type="mixed"),
+        _companion_raw(41, product_type="piles"),
+        _companion_raw(42, product_type="steps"),
+        _companion_raw(43, product_type="marches"),
+        _companion_raw(44, product_type="bridge_piles"),
+        _companion_raw(45, product_type="composite_piles"),
+        _companion_raw(46, product_type="fbs"),
+        _companion_raw(50, order_number_1c=""),
+        _companion_raw(51, paid_at=None),
+        _companion_raw(52, specification_json=None),
+        _companion_raw(53, specification_json=_SPEC_STALE),
+        _companion_raw(54, status="в работе"),
+    ]
+    repository = MagicMock()
+    repository.get_by_id.return_value = opened
+    repository.list_by_status.return_value = [
+        later,
+        opened,
+        earlier,
+        empty_type,
+        inactive,
+        *foreign,
+    ]
+    service = _make_service(repository, tmp_path)
+
+    result = service.list_production_companions(25, user=ADMIN)
+
+    assert [item.kp_id for item in result] == [25, 12, 18, 20, 30]
+    assert result[0].locked is True
+    assert all(item.locked is False for item in result[1:])
+    assert result[0].customer_name == "Клиент 25"
+    assert result[0].order_number_1c == "СЧ-25"
+    assert result[0].tracks == estimate_tracks(10)
+    assert result[3].tracks == estimate_tracks(10)
+    names = {item.kp_id: item.customer_name for item in result}
+    assert names[18] == "Без контрагента"
+
+
+def test_production_companions_empty_when_open_offer_is_not_plates(
+    tmp_path: Path,
+) -> None:
+    opened = _companion_raw(7, product_type="mixed")
+    repository = MagicMock()
+    repository.get_by_id.return_value = opened
+    repository.list_by_status.return_value = [opened, _companion_raw(8)]
+    service = _make_service(repository, tmp_path)
+
+    assert service.list_production_companions(7, user=ADMIN) == []

@@ -131,17 +131,32 @@ def _optional_client_inn(raw: Any) -> str | None:
     return text or None
 
 
-def recalc_promise_after_edit(db_path: str, kp_id: int) -> None:
-    """Recalc active promise after constructor save. Occupancy errors are logged."""
+def recalc_promise_after_edit(db_path: str, kp_id: int) -> dict | None:
+    """Пересчёт после правки. Ошибка проверки не роняет сохранение."""
     from app.services.promise_service import PromiseService
     from core.production.promise_buckets import OccupancyUnavailableError
 
     try:
-        PromiseService(db_path=db_path).recalc_on_composition_change(int(kp_id))
+        result = PromiseService(db_path=db_path).recalc_on_composition_change(int(kp_id))
     except OccupancyUnavailableError:
         logger.exception("promise recalc after edit: occupancy unavailable kp_id=%s", kp_id)
+        return {
+            "needs_review": True,
+            "message": "срок требует проверки",
+            "blocker": None,
+            "earliest_date": None,
+            "far_warning": False,
+        }
     except Exception:
         logger.exception("promise recalc after edit failed kp_id=%s", kp_id)
+        return {
+            "needs_review": True,
+            "message": "срок требует проверки",
+            "blocker": None,
+            "earliest_date": None,
+            "far_warning": False,
+        }
+    return result.promise_check
 
 
 def _preview_unparsed_lines(preview: Any) -> list[str]:
@@ -1283,6 +1298,7 @@ class CommercialDraftLifecycle:
                     "status": existing_saved.get("status") or "в архиве",
                 }
         existing_status: str | None = None
+        promise_check = None
         if existing_kp_id is not None:
             existing_status = str(existing_saved.get("status", "") or "").strip()
             if existing_status not in _CONSTRUCTOR_EDIT_STATUSES:
@@ -1319,7 +1335,9 @@ class CommercialDraftLifecycle:
                 product_type=product_type,
                 changed_by=changed_by,
             )
-            recalc_promise_after_edit(str(self._wf.kp_repository.db_path), int(kp_id))
+            promise_check = recalc_promise_after_edit(
+                str(self._wf.kp_repository.db_path), int(kp_id)
+            )
             if persist_status != existing_status:
                 self._wf.kp_repository.update_offer_status(int(kp_id), persist_status)
         else:
@@ -1446,6 +1464,7 @@ class CommercialDraftLifecycle:
             "totals": totals,
             "offer_identity": offer_identity,
             "file_notice": file_notice,
+            "promise_check": promise_check,
             "result_card": self.build_result_card(
                 offer_identity=offer_identity,
                 metadata=metadata,
