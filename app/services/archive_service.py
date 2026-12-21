@@ -374,7 +374,8 @@ class ArchiveService:
         party = self._active_client(counterparty_id)
         if self._same_party(raw, party):
             return self.get_details(kp_id, user=user)
-        self._contract_ready_for_swap(int(party["id"]))
+        if raw.get("status") != STATUS_ARCHIVE:
+            self._contract_ready_for_swap(int(party["id"]))
         self._record_party_swap(kp_id, raw, party)
         return self.get_details(kp_id, user=user)
 
@@ -401,7 +402,8 @@ class ArchiveService:
         )
         if self._same_party(raw, party):
             return self.get_details(kp_id, user=user)
-        self._contract_ready_for_swap(int(party["id"]))
+        if raw.get("status") != STATUS_ARCHIVE:
+            self._contract_ready_for_swap(int(party["id"]))
         self._record_party_swap(kp_id, raw, party)
         return self.get_details(kp_id, user=user)
 

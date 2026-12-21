@@ -172,51 +172,65 @@ def test_swap_in_archive_with_contract_updates_card_and_writes_no_file(
     assert _exchange_files(tmp_path) == []
 
 
-def test_swap_in_archive_without_contract_keeps_the_card(tmp_path: Path) -> None:
+def test_swap_in_archive_without_contract_writes_the_card(tmp_path: Path) -> None:
     db = fx.make_iso_db(tmp_path)
     seeded = _seed_clients(db)
-    kp_id = _save_swap_kp(db, counterparty_id=int(seeded["client"]["id"]))
+    client_id = int(seeded["client"]["id"])
+    other_id = int(seeded["other"]["id"])
+    kp_id = _save_swap_kp(db, counterparty_id=client_id)
     service = _service(db, tmp_path)
 
-    with pytest.raises(ArchiveValidationError) as caught:
-        service.bind_counterparty(kp_id, int(seeded["other"]["id"]), user=ADMIN)
+    details = service.bind_counterparty(kp_id, other_id, user=ADMIN)
 
-    assert str(caught.value) == MSG_NO_CONTRACT
+    assert details.counterparty_id == other_id
+    assert details.customer_name == "ЛЮТИК ООО"
+    assert details.customer_inn == "7702000002"
+    assert details.customer_kpp == "770202002"
+    assert details.status == "в архиве"
+    assert details.invoice_export_block == MSG_NO_CONTRACT
     assert _snapshot(db, kp_id) == (
-        "СТАРОЕ ИМЯ",
-        seeded["client"]["id"],
-        "7701000001",
-        "770101001",
+        "ЛЮТИК ООО",
+        other_id,
+        "7702000002",
+        "770202002",
     )
-    assert _sent_party(db, kp_id) is None
+    assert _sent_party(db, kp_id) == client_id
     assert _exchange_files(tmp_path) == []
 
 
-def test_swap_in_archive_blank_or_cancelled_contract_keeps_the_card(
+def test_swap_in_archive_blank_or_cancelled_contract_writes_the_card(
     tmp_path: Path,
 ) -> None:
     db = fx.make_iso_db(tmp_path)
     seeded = _seed_clients(db)
-    kp_id = _save_swap_kp(db, counterparty_id=int(seeded["client"]["id"]))
-    _insert_contract(db, counterparty_id=int(seeded["other"]["id"]), number="")
+    client_id = int(seeded["client"]["id"])
+    other_id = int(seeded["other"]["id"])
+    kp_id = _save_swap_kp(db, counterparty_id=client_id)
+    _insert_contract(db, counterparty_id=other_id, number="")
     service = _service(db, tmp_path)
 
-    with pytest.raises(ArchiveValidationError) as blank:
-        service.bind_counterparty(kp_id, int(seeded["other"]["id"]), user=ADMIN)
-    assert str(blank.value) == MSG_NO_CONTRACT
-    assert _snapshot(db, kp_id)[0] == "СТАРОЕ ИМЯ"
+    blank = service.bind_counterparty(kp_id, other_id, user=ADMIN)
+    assert blank.customer_name == "ЛЮТИК ООО"
+    assert blank.counterparty_id == other_id
+    assert _snapshot(db, kp_id)[0] == "ЛЮТИК ООО"
+    assert _exchange_files(tmp_path) == []
+
+    back = service.bind_counterparty(kp_id, client_id, user=ADMIN)
+    assert back.counterparty_id == client_id
+    assert _snapshot(db, kp_id)[1] == client_id
 
     with sqlite3.connect(db) as conn:
         conn.execute(
             "UPDATE supply_contract SET number = ?, status = ? WHERE counterparty_id = ?",
-            ("0001/01/26", CANCELLED_STATUS, int(seeded["other"]["id"])),
+            ("0001/01/26", CANCELLED_STATUS, other_id),
         )
         conn.commit()
 
-    with pytest.raises(ArchiveValidationError) as cancelled:
-        service.bind_counterparty(kp_id, int(seeded["other"]["id"]), user=ADMIN)
-    assert str(cancelled.value) == MSG_NO_CONTRACT
-    assert _snapshot(db, kp_id)[0] == "СТАРОЕ ИМЯ"
+    cancelled = service.bind_counterparty(kp_id, other_id, user=ADMIN)
+    assert cancelled.customer_name == "ЛЮТИК ООО"
+    assert cancelled.counterparty_id == other_id
+    assert cancelled.invoice_export_block == MSG_NO_CONTRACT
+    assert _snapshot(db, kp_id)[0] == "ЛЮТИК ООО"
     assert _exchange_files(tmp_path) == []
 
 
@@ -237,32 +251,53 @@ def test_swap_same_counterparty_keeps_name_and_writes_no_file(tmp_path: Path) ->
     assert _exchange_files(tmp_path) == []
 
 
-def test_new_code_without_contract_stays_in_directory_only(tmp_path: Path) -> None:
+def test_new_code_without_contract_writes_directory_and_card(tmp_path: Path) -> None:
     db = fx.make_iso_db(tmp_path)
     seeded = _seed_clients(db)
-    kp_id = _save_swap_kp(db, counterparty_id=int(seeded["client"]["id"]))
+    client_id = int(seeded["client"]["id"])
+    kp_id = _save_swap_kp(db, counterparty_id=client_id)
     service = _service(db, tmp_path)
     before = _count_counterparties(db)
 
-    with pytest.raises(ArchiveValidationError) as caught:
-        service.create_and_bind_counterparty(
-            kp_id,
-            name="МЭКОС ООО",
-            code_1c="00-00003495",
-            inn="3528264720",
-            kpp="201501001",
-            user=ADMIN,
-        )
+    details = service.create_and_bind_counterparty(
+        kp_id,
+        name="МЭКОС ООО",
+        code_1c="00-00003495",
+        inn="3528264720",
+        kpp="201501001",
+        user=ADMIN,
+    )
 
-    assert str(caught.value) == MSG_NO_CONTRACT
     assert _count_counterparties(db) == before + 1
     row = CounterpartiesRepository(db_path=db).get_by_code_1c("00-00003495")
     assert row is not None
     assert row["source"] == "manual"
     assert row["name"] == "МЭКОС ООО"
-    assert _snapshot(db, kp_id)[0] == "СТАРОЕ ИМЯ"
-    assert _snapshot(db, kp_id)[1] == seeded["client"]["id"]
+    assert details.counterparty_id == row["id"]
+    assert details.customer_name == "МЭКОС ООО"
+    assert details.customer_inn == "3528264720"
+    assert details.customer_kpp == "201501001"
+    assert details.invoice_export_block == MSG_NO_CONTRACT
+    assert _snapshot(db, kp_id) == (
+        "МЭКОС ООО",
+        row["id"],
+        "3528264720",
+        "201501001",
+    )
+    assert _sent_party(db, kp_id) == client_id
     assert _exchange_files(tmp_path) == []
+
+    again = service.create_and_bind_counterparty(
+        kp_id,
+        name="МЭКОС ООО",
+        code_1c="00-00003495",
+        inn="3528264720",
+        kpp="201501001",
+        user=ADMIN,
+    )
+    assert _count_counterparties(db) == before + 1
+    assert again.counterparty_id == row["id"]
+    assert again.customer_name == "МЭКОС ООО"
 
 
 def test_empty_code_on_swap_does_not_insert_directory_row(tmp_path: Path) -> None:
@@ -690,6 +725,32 @@ def test_swap_card_error_keeps_file_and_old_name(
     assert _snapshot(db, kp_id)[0] == "ЛЮТИК ООО"
 
 
+def test_swap_on_approval_without_contract_keeps_the_card(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = fx.make_iso_db(tmp_path)
+    seeded = _seed_clients(db)
+    client_id = int(seeded["client"]["id"])
+    other_id = int(seeded["other"]["id"])
+    kp_id = _save_swap_kp(db, counterparty_id=client_id)
+    _stamp_approval(db, kp_id)
+    _patch_swap_gates(monkeypatch, {client_id: "0962/05/26"})
+    service = _service(db, tmp_path)
+
+    with pytest.raises(ArchiveValidationError) as caught:
+        service.bind_counterparty(kp_id, other_id, user=ADMIN)
+
+    assert str(caught.value) == MSG_NO_CONTRACT
+    assert _snapshot(db, kp_id) == (
+        "СТАРОЕ ИМЯ",
+        client_id,
+        "7701000001",
+        "770101001",
+    )
+    assert _sent_party(db, kp_id) is None
+    assert _exchange_files(tmp_path) == []
+
+
 def test_new_code_on_approval_without_contract_inserts_before_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -804,6 +865,45 @@ def test_payment_and_custom_specification_do_not_light_correction(
     assert swapped.paid_at == "2026-11-01T00:00:00"
     assert _frozen_invoice(db, kp_id)[0][4] == stored_spec
     assert _composition_hash(service, kp_id) == current
+
+
+def test_archive_swap_without_contract_blocks_invoice_until_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = fx.make_iso_db(tmp_path)
+    seeded = _seed_clients(db)
+    client_id = int(seeded["client"]["id"])
+    other_id = int(seeded["other"]["id"])
+    kp_id = _save_swap_kp(db, counterparty_id=client_id)
+    service = _service(db, tmp_path)
+
+    swapped = service.bind_counterparty(kp_id, other_id, user=ADMIN)
+    assert swapped.customer_name == "ЛЮТИК ООО"
+    assert swapped.invoice_export_block == MSG_NO_CONTRACT
+    assert swapped.status == "в архиве"
+
+    with pytest.raises(ArchiveValidationError) as caught:
+        service.export_invoice(kp_id, user=ADMIN, warehouse=_WAREHOUSE)
+
+    assert str(caught.value) == MSG_NO_CONTRACT
+    assert service.get_details(kp_id, user=ADMIN).status == "в архиве"
+    assert _exchange_files(tmp_path) == []
+
+    _insert_contract(db, counterparty_id=other_id, number="1034/11/26")
+    monkeypatch.setattr("app.services.archive_service.assert_invoice_guids", _allow_guid)
+
+    ready = service.get_details(kp_id, user=ADMIN)
+    assert ready.invoice_export_block is None
+
+    sent = service.export_invoice(kp_id, user=ADMIN, warehouse=_WAREHOUSE)
+    files = list((tmp_path / "exchange").glob(f"new_{kp_id}_*.json"))
+    assert len(files) == 1
+    assert list((tmp_path / "exchange").glob(f"delta_{kp_id}_*.json")) == []
+    payload = json.loads(files[0].read_text(encoding="utf-8"))
+    assert payload["Клиент"] == "ЛЮТИК ООО"
+    assert payload["НомерДоговора"] == "1034/11/26"
+    assert sent.status == "на согласовании"
+    assert sent.counterparty_id == other_id
 
 
 def test_archive_swap_then_invoice_remembers_the_new_client(

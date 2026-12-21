@@ -163,25 +163,13 @@ def test_rebind_in_archive_replaces_card(tmp_path: Path) -> None:
         customer_kpp="770101001",
     )
     service = _service(db, tmp_path)
-    with pytest.raises(ArchiveValidationError, match="Нет действующего договора"):
-        service.bind_counterparty(kp_id, int(seeded["other"]["id"]), user=ADMIN)
-    assert _snapshot(db, kp_id)[0] == "РОМАШКА ООО"
-    assert _snapshot(db, kp_id)[1] == seeded["client"]["id"]
-
-    with sqlite3.connect(db) as conn:
-        conn.execute(
-            """
-            INSERT INTO supply_contract (
-                counterparty_id, number, status, created_at, created_by_user_id
-            ) VALUES (?, '1034/11/26', 'нет', '2026-09-25T12:00:00', 1)
-            """,
-            (int(seeded["other"]["id"]),),
-        )
-        conn.commit()
     details = service.bind_counterparty(kp_id, int(seeded["other"]["id"]), user=ADMIN)
     assert details.counterparty_id == seeded["other"]["id"]
     assert details.customer_name == "ЛЮТИК ООО"
     assert details.customer_inn == "7702000002"
+    assert details.invoice_export_block == "Нет действующего договора поставки"
+    assert _snapshot(db, kp_id)[0] == "ЛЮТИК ООО"
+    assert _snapshot(db, kp_id)[1] == seeded["other"]["id"]
 
 
 def test_list_and_details_expose_counterparty_id(tmp_path: Path) -> None:

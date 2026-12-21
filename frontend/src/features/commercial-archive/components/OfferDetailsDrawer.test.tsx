@@ -1309,7 +1309,8 @@ describe("OfferDetailsDrawer counterparty requisites", () => {
     }
   });
 
-  it("does not call the API for a directory client without a contract", () => {
+  it("confirms a directory client without a contract in archive", async () => {
+    mockBindMutateAsync.mockResolvedValue(makeOffer("в архиве"));
     mockUseDirectoryQuery.mockReturnValue({
       data: {
         items: [
@@ -1332,6 +1333,60 @@ describe("OfferDetailsDrawer counterparty requisites", () => {
     });
     mockUseArchiveOfferQuery.mockReturnValue({
       data: makeOffer("в архиве", null, { counterparty_id: 15 }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Сменить юрлицо" }));
+    fireEvent.change(screen.getByLabelText("Найти юрлицо"), { target: { value: "МЭКОС" } });
+    fireEvent.click(screen.getByRole("button", { name: "МЭКОС ООО" }));
+
+    expect(screen.getByText("Нет действующего договора поставки")).toBeInTheDocument();
+    const confirm = screen.getByRole("button", { name: "Подтвердить смену" });
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+    await waitFor(() => {
+      expect(mockBindMutateAsync).toHaveBeenCalledWith({ kpId: 42, counterpartyId: 22 });
+    });
+    expect(mockCreateMutateAsync).not.toHaveBeenCalled();
+    mockUseDirectoryQuery.mockReturnValue({
+      data: { items: [], count: 0 },
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+  });
+
+  it("does not call the API for a directory client without a contract on approval", () => {
+    mockUseDirectoryQuery.mockReturnValue({
+      data: {
+        items: [
+          {
+            id: 22,
+            name: "МЭКОС ООО",
+            inn: "3528264720",
+            kpp: "201501001",
+            code: "00-00003495",
+            contract: null,
+            linkable: null,
+            candidates: [],
+          },
+        ],
+        count: 1,
+      },
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("на согласовании", null, {
+        counterparty_id: 15,
+        order_number_1c: "884",
+        uid_order_1c: "b5b2d0ff-eca3-11f1-900c-04d9f5387845",
+        uid_kp_1c: "b5b2d0ef-eca3-11f1-900c-04d9f5387845",
+      }),
       isPending: false,
       isError: false,
       error: null,

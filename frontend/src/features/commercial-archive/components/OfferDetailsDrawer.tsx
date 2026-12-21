@@ -340,12 +340,14 @@ function PartySwapForm({
   currentId,
   pending,
   errorText,
+  inArchive,
   onBind,
   onCreate,
 }: {
   currentId: number;
   pending: boolean;
   errorText: string | null;
+  inArchive: boolean;
   onBind: (counterpartyId: number) => void;
   onCreate: (body: {
     name: string;
@@ -365,7 +367,8 @@ function PartySwapForm({
   const contractNumber = selected?.contract?.number?.trim() ?? "";
   const sameClient = selected != null && selected.id === currentId;
   const missingContract = selected != null && contractNumber.length === 0;
-  const canPick = selected != null && contractNumber.length > 0 && !sameClient;
+  const canPick =
+    selected != null && !sameClient && (inArchive || contractNumber.length > 0);
   const canCreate = selected == null && needle.length > 0 && code.trim().length > 0;
 
   return (
@@ -448,7 +451,10 @@ function PartySwapForm({
             return;
           }
           if (selected) {
-            if (!contractNumber || selected.id === currentId) {
+            if (selected.id === currentId) {
+              return;
+            }
+            if (!inArchive && !contractNumber) {
               return;
             }
             onBind(selected.id);
@@ -1317,6 +1323,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                         <PartySwapForm
                           key={`${offer.kp_id}-${offer.counterparty_id}`}
                           currentId={offer.counterparty_id}
+                          inArchive={offer.status === "в архиве"}
                           pending={bindMutation.isPending || createBindMutation.isPending}
                           errorText={
                             bindMutation.isError || createBindMutation.isError
