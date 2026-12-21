@@ -182,7 +182,7 @@ export const useCreateAndBindCounterpartyMutation = () => {
     }: {
       kpId: number;
       name: string;
-      code_1c: string;
+      code_1c?: string | null;
       inn?: string | null;
       kpp?: string | null;
     }) => archiveApi.createAndBindCounterparty(kpId, { name, code_1c, inn, kpp }),

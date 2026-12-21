@@ -400,6 +400,36 @@ def test_create_and_bind_counterparty_empty_fields_are_422(
     fake_service.create_and_bind_counterparty.assert_not_called()
 
 
+def test_create_and_bind_counterparty_accepts_name_without_code(
+    client: TestClient,
+    auth_cookie: dict[str, str],
+    fake_service: MagicMock,
+) -> None:
+    fake_service.create_and_bind_counterparty.return_value = _fake_details(
+        counterparty_id=None,
+        customer_inn=None,
+        customer_kpp=None,
+    )
+
+    response = client.post(
+        "/api/v1/commercial/archive/42/counterparty",
+        json={"name": "НОВОЕ ЮРЛИЦО ООО"},
+        cookies=auth_cookie,
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["counterparty_id"] is None
+    fake_service.create_and_bind_counterparty.assert_called_once_with(
+        42,
+        name="НОВОЕ ЮРЛИЦО ООО",
+        code_1c=None,
+        inn=None,
+        kpp=None,
+        user=TESTER_USER,
+    )
+
+
 def test_create_and_bind_counterparty_validation(
     client: TestClient,
     auth_cookie: dict[str, str],

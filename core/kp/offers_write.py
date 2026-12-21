@@ -175,6 +175,49 @@ def update_kp_counterparty(
         conn.close()
 
 
+def unbind_kp_counterparty(
+    kp_id: int,
+    *,
+    customer_name: str,
+    db_path: str = DEFAULT_DB,
+) -> bool:
+    """Пишет имя и снимает FK с реквизитами. ``counterparty_id`` становится SQL NULL.
+
+    Запись проходит только если статус ещё «в архиве» и привязка ещё есть.
+    """
+    conn = _connect(db_path)
+    try:
+        conn.execute("PRAGMA foreign_keys = ON")
+        cur = conn.cursor()
+        cur.execute(
+            """
+            UPDATE KP_offers
+            SET counterparty_id = NULL,
+                customer_name = ?,
+                customer_inn = NULL,
+                customer_kpp = NULL
+            WHERE kp_id = ?
+              AND counterparty_id IS NOT NULL
+              AND EXISTS (
+                SELECT 1 FROM kp_meta
+                WHERE kp_meta.kp_id = KP_offers.kp_id
+                  AND kp_meta.status = ?
+              )
+            """,
+            (customer_name, int(kp_id), "в архиве"),
+        )
+        if cur.rowcount <= 0:
+            conn.rollback()
+            return False
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        return False
+    finally:
+        conn.close()
+
+
 def set_kp_counterparty_id(
     kp_id: int,
     counterparty_id: int,

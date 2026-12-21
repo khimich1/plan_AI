@@ -338,6 +338,7 @@ function invoiceIdsReady(offer: ArchiveOfferDetails): boolean {
 
 function PartySwapForm({
   currentId,
+  currentName,
   pending,
   errorText,
   inArchive,
@@ -345,6 +346,7 @@ function PartySwapForm({
   onCreate,
 }: {
   currentId: number;
+  currentName: string;
   pending: boolean;
   errorText: string | null;
   inArchive: boolean;
@@ -369,7 +371,12 @@ function PartySwapForm({
   const missingContract = selected != null && contractNumber.length === 0;
   const canPick =
     selected != null && !sameClient && (inArchive || contractNumber.length > 0);
-  const canCreate = selected == null && needle.length > 0 && code.trim().length > 0;
+  const codeValueReady = code.trim().length > 0;
+  const sameTypedName = needle === currentName.trim();
+  const canCreate =
+    selected == null &&
+    needle.length > 0 &&
+    (codeValueReady || (inArchive && !sameTypedName));
 
   return (
     <div style={{ display: "grid", gap: "0.5rem" }}>
@@ -462,7 +469,13 @@ function PartySwapForm({
           }
           const name = needle;
           const codeValue = code.trim();
-          if (!name || !codeValue) {
+          if (!name) {
+            return;
+          }
+          if (!codeValue && !inArchive) {
+            return;
+          }
+          if (!codeValue && inArchive && name === currentName.trim()) {
             return;
           }
           onCreate({
@@ -1323,6 +1336,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                         <PartySwapForm
                           key={`${offer.kp_id}-${offer.counterparty_id}`}
                           currentId={offer.counterparty_id}
+                          currentName={offer.customer_name ?? ""}
                           inArchive={offer.status === "в архиве"}
                           pending={bindMutation.isPending || createBindMutation.isPending}
                           errorText={

@@ -69,6 +69,14 @@ class KpArchiveRepository:
             db_path=self.db_path,
         )
 
+    def unbind_counterparty(self, kp_id: int, *, customer_name: str) -> bool:
+        """Снимает привязку: имя остаётся, FK и реквизиты — SQL NULL."""
+        return offers_write.unbind_kp_counterparty(
+            kp_id,
+            customer_name=customer_name,
+            db_path=self.db_path,
+        )
+
     def set_counterparty_id(self, kp_id: int, counterparty_id: int) -> bool:
         """Только ссылка на справочник. Имя и ИНН КП остаются как были."""
         return offers_write.set_kp_counterparty_id(

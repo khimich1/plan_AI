@@ -10,13 +10,20 @@ import pytest
 
 from app.repositories.counterparties_repository import CounterpartiesRepository
 from app.repositories.kp_archive_repository import KpArchiveRepository
-from app.services.archive_service import ArchiveService, ArchiveValidationError
+from app.services.archive_service import (
+    ArchiveNotFoundError,
+    ArchiveService,
+    ArchiveValidationError,
+    MSG_BIND_ONLY_ARCHIVE,
+)
+from core.kp.offers_write import unbind_kp_counterparty
 from core.kp_persistence_service import KpPersistenceService
 from core.supply_contract import CANCELLED_STATUS
 from tests.helpers import kp_db_fixtures as fx
 
 ADMIN = {"id": 1, "role": "admin"}
 MSG_NO_CONTRACT = "Нет действующего договора поставки"
+MSG_NEED_COUNTERPARTY = "Сначала занесите контрагента"
 
 _ORDER = [
     {
@@ -992,3 +999,266 @@ def test_new_code_on_approval_with_contract_writes_card_without_file(
     assert payload["Номер_ЗК"] == _ORDER_NUMBER
     assert sent.correction_pending is False
     assert _sent_party(db, kp_id) == details.counterparty_id
+
+
+def test_archive_name_without_code_unbinds_and_writes_name(tmp_path: Path) -> None:
+    db = fx.make_iso_db(tmp_path)
+    seeded = _seed_clients(db)
+    client_id = int(seeded["client"]["id"])
+    kp_id = _save_swap_kp(db, counterparty_id=client_id)
+    service = _service(db, tmp_path)
+    before = _count_counterparties(db)
+
+    details = service.create_and_bind_counterparty(
+        kp_id,
+        name="НОВОЕ ЮРЛИЦО ООО",
+        code_1c="",
+        inn="7709999999",
+        kpp="770901001",
+        user=ADMIN,
+    )
+
+    assert details.customer_name == "НОВОЕ ЮРЛИЦО ООО"
+    assert details.counterparty_id is None
+    assert details.customer_inn is None
+    assert details.customer_kpp is None
+    assert details.status == "в архиве"
+    assert details.invoice_export_block == MSG_NEED_COUNTERPARTY
+    assert _snapshot(db, kp_id) == ("НОВОЕ ЮРЛИЦО ООО", None, None, None)
+    with sqlite3.connect(db) as conn:
+        raw_id = conn.execute(
+            "SELECT counterparty_id FROM KP_offers WHERE kp_id = ?",
+            (kp_id,),
+        ).fetchone()
+    assert raw_id == (None,)
+    assert _count_counterparties(db) == before
+    assert _sent_party(db, kp_id) is None
+    assert _exchange_files(tmp_path) == []
+
+    with pytest.raises(ArchiveValidationError) as caught:
+        service.export_invoice(kp_id, user=ADMIN, warehouse=_WAREHOUSE)
+    assert str(caught.value) == MSG_NEED_COUNTERPARTY
+    assert _exchange_files(tmp_path) == []
+
+
+def test_archive_name_without_code_then_first_bind_with_code(tmp_path: Path) -> None:
+    db = fx.make_iso_db(tmp_path)
+    seeded = _seed_clients(db)
+    kp_id = _save_swap_kp(db, counterparty_id=int(seeded["client"]["id"]))
+    service = _service(db, tmp_path)
+
+    service.create_and_bind_counterparty(
+        kp_id, name="НОВОЕ ЮРЛИЦО ООО", code_1c="", user=ADMIN
+    )
+    details = service.create_and_bind_counterparty(
+        kp_id,
+        name="МЭКОС ООО",
+        code_1c="00-00003495",
+        inn="3528264720",
+        kpp="201501001",
+        user=ADMIN,
+    )
+
+    row = CounterpartiesRepository(db_path=db).get_by_code_1c("00-00003495")
+    assert row is not None
+    assert details.counterparty_id == row["id"]
+    assert details.customer_name == "МЭКОС ООО"
+    assert details.customer_inn == "3528264720"
+    assert details.customer_kpp == "201501001"
+    assert details.invoice_export_block == MSG_NO_CONTRACT
+    assert _snapshot(db, kp_id) == (
+        "МЭКОС ООО",
+        row["id"],
+        "3528264720",
+        "201501001",
+    )
+
+
+def test_archive_empty_name_without_code_keeps_the_card(tmp_path: Path) -> None:
+    db = fx.make_iso_db(tmp_path)
+    seeded = _seed_clients(db)
+    client_id = int(seeded["client"]["id"])
+    kp_id = _save_swap_kp(db, counterparty_id=client_id)
+    service = _service(db, tmp_path)
+    before = _count_counterparties(db)
+
+    with pytest.raises(ArchiveValidationError, match="обязательны"):
+        service.create_and_bind_counterparty(
+            kp_id, name="  ", code_1c="", user=ADMIN
+        )
+
+    assert _snapshot(db, kp_id) == (
+        "СТАРОЕ ИМЯ",
+        client_id,
+        "7701000001",
+        "770101001",
+    )
+    assert _count_counterparties(db) == before
+    assert _exchange_files(tmp_path) == []
+
+
+def test_approval_name_without_code_keeps_the_card(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, service, kp_id, seeded = _approval_case(tmp_path, monkeypatch)
+    client_id = int(seeded["client"]["id"])
+    before = _count_counterparties(db)
+
+    with pytest.raises(ArchiveValidationError, match="обязательны"):
+        service.create_and_bind_counterparty(
+            kp_id, name="НОВОЕ ЮРЛИЦО ООО", code_1c="", user=ADMIN
+        )
+
+    assert _snapshot(db, kp_id) == (
+        "СТАРОЕ ИМЯ",
+        client_id,
+        "7701000001",
+        "770101001",
+    )
+    assert _count_counterparties(db) == before
+    assert _sent_party(db, kp_id) is None
+    assert _exchange_files(tmp_path) == []
+
+
+def test_archive_same_name_without_code_is_noop(tmp_path: Path) -> None:
+    db = fx.make_iso_db(tmp_path)
+    seeded = _seed_clients(db)
+    client_id = int(seeded["client"]["id"])
+    kp_id = _save_swap_kp(db, counterparty_id=client_id)
+    service = _service(db, tmp_path)
+    before = _snapshot(db, kp_id)
+    details_before = service.get_details(kp_id, user=ADMIN)
+
+    details = service.create_and_bind_counterparty(
+        kp_id, name="  СТАРОЕ ИМЯ  ", code_1c="", user=ADMIN
+    )
+
+    assert details.customer_name == "СТАРОЕ ИМЯ"
+    assert details.counterparty_id == client_id
+    assert details.customer_inn == "7701000001"
+    assert details.customer_kpp == "770101001"
+    assert details.invoice_export_block == details_before.invoice_export_block
+    assert details.invoice_export_block != MSG_NEED_COUNTERPARTY
+    assert _snapshot(db, kp_id) == before
+    assert _exchange_files(tmp_path) == []
+
+
+def test_unbind_write_keeps_bind_when_status_left_archive(tmp_path: Path) -> None:
+    db = fx.make_iso_db(tmp_path)
+    seeded = _seed_clients(db)
+    client_id = int(seeded["client"]["id"])
+    kp_id = _save_swap_kp(db, counterparty_id=client_id)
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "UPDATE kp_meta SET status = ? WHERE kp_id = ?",
+            ("на согласовании", kp_id),
+        )
+        conn.commit()
+
+    written = unbind_kp_counterparty(
+        kp_id, customer_name="НОВОЕ ЮРЛИЦО ООО", db_path=db
+    )
+
+    assert written is False
+    assert _snapshot(db, kp_id) == (
+        "СТАРОЕ ИМЯ",
+        client_id,
+        "7701000001",
+        "770101001",
+    )
+
+
+def test_unbind_write_keeps_card_when_bind_already_null(tmp_path: Path) -> None:
+    db = fx.make_iso_db(tmp_path)
+    seeded = _seed_clients(db)
+    kp_id = _save_swap_kp(db, counterparty_id=int(seeded["client"]["id"]))
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            """
+            UPDATE KP_offers
+            SET counterparty_id = NULL, customer_inn = NULL, customer_kpp = NULL
+            WHERE kp_id = ?
+            """,
+            (kp_id,),
+        )
+        conn.commit()
+
+    written = unbind_kp_counterparty(
+        kp_id, customer_name="НОВОЕ ЮРЛИЦО ООО", db_path=db
+    )
+
+    assert written is False
+    assert _snapshot(db, kp_id) == ("СТАРОЕ ИМЯ", None, None, None)
+
+
+def test_stale_archive_read_does_not_unbind_after_status_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = fx.make_iso_db(tmp_path)
+    seeded = _seed_clients(db)
+    client_id = int(seeded["client"]["id"])
+    kp_id = _save_swap_kp(db, counterparty_id=client_id)
+    service = _service(db, tmp_path)
+    stale = service.repository.get_by_id(kp_id)
+    assert stale is not None
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "UPDATE kp_meta SET status = ? WHERE kp_id = ?",
+            ("на согласовании", kp_id),
+        )
+        conn.commit()
+    monkeypatch.setattr(
+        service, "_offer_for_party_swap", lambda *_args, **_kwargs: stale
+    )
+
+    with pytest.raises(ArchiveValidationError) as caught:
+        service.create_and_bind_counterparty(
+            kp_id, name="НОВОЕ ЮРЛИЦО ООО", code_1c="", user=ADMIN
+        )
+
+    assert "не найдено" not in str(caught.value).lower()
+    assert str(caught.value) in {
+        MSG_BIND_ONLY_ARCHIVE,
+        "Наименование и код 1С обязательны",
+    }
+    assert not isinstance(caught.value, ArchiveNotFoundError)
+    assert _snapshot(db, kp_id) == (
+        "СТАРОЕ ИМЯ",
+        client_id,
+        "7701000001",
+        "770101001",
+    )
+    assert _exchange_files(tmp_path) == []
+
+
+def test_stale_archive_read_does_not_unbind_when_bind_already_null(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = fx.make_iso_db(tmp_path)
+    seeded = _seed_clients(db)
+    kp_id = _save_swap_kp(db, counterparty_id=int(seeded["client"]["id"]))
+    service = _service(db, tmp_path)
+    stale = service.repository.get_by_id(kp_id)
+    assert stale is not None
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            """
+            UPDATE KP_offers
+            SET counterparty_id = NULL, customer_inn = NULL, customer_kpp = NULL
+            WHERE kp_id = ?
+            """,
+            (kp_id,),
+        )
+        conn.commit()
+    monkeypatch.setattr(
+        service, "_offer_for_party_swap", lambda *_args, **_kwargs: stale
+    )
+
+    with pytest.raises(ArchiveValidationError) as caught:
+        service.create_and_bind_counterparty(
+            kp_id, name="НОВОЕ ЮРЛИЦО ООО", code_1c="", user=ADMIN
+        )
+
+    assert "не найдено" not in str(caught.value).lower()
+    assert _snapshot(db, kp_id) == ("СТАРОЕ ИМЯ", None, None, None)
+    assert _exchange_files(tmp_path) == []

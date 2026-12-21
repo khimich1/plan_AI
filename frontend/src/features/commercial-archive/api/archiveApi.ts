@@ -93,7 +93,7 @@ export const archiveApi = {
 
   createAndBindCounterparty: (
     kpId: number,
-    payload: { name: string; code_1c: string; inn?: string | null; kpp?: string | null },
+    payload: { name: string; code_1c?: string | null; inn?: string | null; kpp?: string | null },
   ) =>
     httpClient.post<ArchiveOfferDetails>(
       `${BASE}/${kpId}/counterparty`,

@@ -1514,6 +1514,104 @@ describe("OfferDetailsDrawer counterparty requisites", () => {
     expect(mockBindMutateAsync).not.toHaveBeenCalled();
   });
 
+  it("posts a typed name without a 1C code in archive", async () => {
+    mockCreateMutateAsync.mockResolvedValue(
+      makeOffer("в архиве", null, {
+        counterparty_id: null,
+        customer_name: "НОВОЕ ЮРЛИЦО ООО",
+      }),
+    );
+    mockUseDirectoryQuery.mockReturnValue({
+      data: { items: [], count: 0 },
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве", null, { counterparty_id: 15 }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Сменить юрлицо" }));
+    fireEvent.change(screen.getByLabelText("Найти юрлицо"), {
+      target: { value: "НОВОЕ ЮРЛИЦО ООО" },
+    });
+    const confirm = screen.getByRole("button", { name: "Подтвердить смену" });
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+
+    await waitFor(() => {
+      expect(mockCreateMutateAsync).toHaveBeenCalledWith({
+        kpId: 42,
+        name: "НОВОЕ ЮРЛИЦО ООО",
+        code_1c: "",
+        inn: null,
+        kpp: null,
+      });
+    });
+    expect(mockBindMutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("does not post the current name without a 1C code in archive", () => {
+    mockUseDirectoryQuery.mockReturnValue({
+      data: { items: [], count: 0 },
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве", null, { counterparty_id: 15 }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Сменить юрлицо" }));
+    fireEvent.change(screen.getByLabelText("Найти юрлицо"), {
+      target: { value: "  ООО Тест  " },
+    });
+    const confirm = screen.getByRole("button", { name: "Подтвердить смену" });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(mockBindMutateAsync).not.toHaveBeenCalled();
+    expect(mockCreateMutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("does not call the API for a typed name without a 1C code on approval", () => {
+    mockUseDirectoryQuery.mockReturnValue({
+      data: { items: [], count: 0 },
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("на согласовании", null, {
+        counterparty_id: 15,
+        order_number_1c: "884",
+        uid_order_1c: "b5b2d0ff-eca3-11f1-900c-04d9f5387845",
+        uid_kp_1c: "b5b2d0ef-eca3-11f1-900c-04d9f5387845",
+      }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Сменить юрлицо" }));
+    fireEvent.change(screen.getByLabelText("Найти юрлицо"), {
+      target: { value: "НОВОЕ ЮРЛИЦО ООО" },
+    });
+    const confirm = screen.getByRole("button", { name: "Подтвердить смену" });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(mockBindMutateAsync).not.toHaveBeenCalled();
+    expect(mockCreateMutateAsync).not.toHaveBeenCalled();
+  });
+
   it("hides Сменить юрлицо after the offer leaves approval", () => {
     mockUseArchiveOfferQuery.mockReturnValue({
       data: makeOffer("в производстве", null, { counterparty_id: 15 }),

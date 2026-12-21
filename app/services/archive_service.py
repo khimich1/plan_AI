@@ -384,12 +384,25 @@ class ArchiveService:
         kp_id: int,
         *,
         name: str,
-        code_1c: str,
+        code_1c: str | None = None,
         inn: str | None = None,
         kpp: str | None = None,
         user: dict,
     ) -> ArchiveOfferDetails:
         raw = self._offer_for_party_swap(kp_id, user)
+        trimmed_name = (name or "").strip()
+        trimmed_code = (code_1c or "").strip()
+        if (
+            raw.get("status") == STATUS_ARCHIVE
+            and raw.get("counterparty_id") is not None
+            and trimmed_name
+            and not trimmed_code
+        ):
+            current_name = str(raw.get("customer_name") or "").strip()
+            if trimmed_name == current_name:
+                return self.get_details(kp_id, user=user)
+            self._unbind_keeping_customer_name(kp_id, trimmed_name)
+            return self.get_details(kp_id, user=user)
         if self._is_first_bind(raw):
             party = self._resolve_client_for_bind(
                 name=name, code_1c=code_1c, inn=inn, kpp=kpp
@@ -430,7 +443,7 @@ class ArchiveService:
         self,
         *,
         name: str,
-        code_1c: str,
+        code_1c: str | None,
         inn: str | None,
         kpp: str | None,
     ) -> dict:
@@ -438,7 +451,7 @@ class ArchiveService:
             return CounterpartiesService(
                 db_path=self.repository.db_path
             ).resolve_active_client_for_bind(
-                name=name, code_1c=code_1c, inn=inn, kpp=kpp
+                name=name, code_1c=code_1c or "", inn=inn, kpp=kpp
             )
         except CounterpartyValidationError as exc:
             raise ArchiveValidationError(str(exc)) from exc
@@ -493,6 +506,20 @@ class ArchiveService:
             raise ArchiveNotFoundError(
                 f"Не удалось привязать контрагента. КП №{kp_id} не найдено."
             )
+
+    def _unbind_keeping_customer_name(self, kp_id: int, customer_name: str) -> None:
+        if self.repository.unbind_counterparty(kp_id, customer_name=customer_name):
+            return
+        raw = self.repository.get_by_id(kp_id)
+        if not raw:
+            raise ArchiveNotFoundError(
+                f"Не удалось сменить имя клиента. КП №{kp_id} не найдено."
+            )
+        if raw.get("status") == STATUS_ON_APPROVAL:
+            raise ArchiveValidationError("Наименование и код 1С обязательны")
+        if raw.get("status") != STATUS_ARCHIVE:
+            raise ArchiveValidationError(MSG_BIND_ONLY_ARCHIVE)
+        raise ArchiveValidationError("Наименование и код 1С обязательны")
 
     def delete_offer(self, kp_id: int, *, user: dict) -> None:
         raw = self.repository.get_by_id(kp_id)

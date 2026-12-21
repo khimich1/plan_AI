@@ -379,3 +379,20 @@ def test_create_and_bind_empty_name_or_code_maps_to_archive_validation(
         )
     assert _snapshot(db, kp_id)[1] is None
     assert _count_counterparties(db) == 0
+
+
+def test_create_and_bind_without_code_on_unbound_card_still_refuses(
+    tmp_path: Path,
+) -> None:
+    db = fx.make_iso_db(tmp_path)
+    kp_id = _save_archived(db, customer_name="ИП Петров")
+    service = _service(db, tmp_path)
+
+    with pytest.raises(ArchiveValidationError, match="обязательны"):
+        service.create_and_bind_counterparty(
+            kp_id, name="НОВОЕ ЮРЛИЦО ООО", code_1c="", user=ADMIN
+        )
+
+    assert _snapshot(db, kp_id)[0] == "ИП Петров"
+    assert _snapshot(db, kp_id)[1] is None
+    assert _count_counterparties(db) == 0
