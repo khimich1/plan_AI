@@ -12,6 +12,7 @@ type ProductTypePickerProps = {
   managerName?: string;
   clientName?: string;
   onSelect: (productType: ProductType) => void;
+  onSelectBalcony?: () => void;
   onBackToResult?: () => void;
 };
 
@@ -133,9 +134,11 @@ export const ProductTypePicker = ({
   managerName,
   clientName,
   onSelect,
+  onSelectBalcony,
   onBackToResult,
 }: ProductTypePickerProps) => {
   const isAppend = mode === "append";
+  const showBalconyCard = !isAppend && Boolean(onSelectBalcony);
   const selectedSet = useMemo(() => new Set(selectedProductTypes), [selectedProductTypes]);
   const [infoType, setInfoType] = useState<ProductType | null>(null);
 
@@ -208,7 +211,9 @@ export const ProductTypePicker = ({
           <>
             <h1 style={{ margin: 0, fontSize: "1.75rem" }}>Создание коммерческого предложения</h1>
             <p style={{ margin: "0.4rem 0 0", color: "#475467" }}>
-              Выберите тип продукции: плиты, сваи, ступени, марши, мостовые сваи или ФБС.
+              {showBalconyCard
+                ? "Выберите тип продукции: плиты, сваи, ступени, марши, мостовые сваи, ФБС или балконы."
+                : "Выберите тип продукции: плиты, сваи, ступени, марши, мостовые сваи или ФБС."}
             </p>
           </>
         )}
@@ -293,6 +298,23 @@ export const ProductTypePicker = ({
             </button>
           );
         })}
+        {showBalconyCard ? (
+          <button
+            type="button"
+            data-product-type="balcony"
+            onClick={onSelectBalcony}
+            style={{ ...tileBaseStyle, cursor: "pointer" }}
+            onMouseEnter={(event) => applyHover(event.currentTarget, true)}
+            onMouseLeave={(event) => applyHover(event.currentTarget, false)}
+          >
+            <Card
+              title="🏠 Балконы"
+              subtitle="Карточки комплектов балконных плит: чертёж, состав и выгрузка шаблона."
+            >
+              <div style={{ color: "#175cd3", fontWeight: 600 }}>Выбрать →</div>
+            </Card>
+          </button>
+        ) : null}
       </div>
 
       <Drawer

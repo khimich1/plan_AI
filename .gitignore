@@ -101,3 +101,4 @@ agent-skills-main/
 #json files
 .app_data/drafts/
 .app_data/supply-contract-scans/
+.app_data/balcony-cards/

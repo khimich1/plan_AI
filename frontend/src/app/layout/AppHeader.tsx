@@ -9,6 +9,7 @@ import { NotificationBell } from "@/features/notifications/components/Notificati
 
 const NEW_OFFER_PATH = "/new";
 const ARCHIVE_PATH = "/archive";
+const BALCONY_CARDS_PATH = "/balcony-cards";
 const PRODUCTION_PATH = "/production";
 const LOGISTICS_PATH = "/logistics";
 const GSM_PATH = "/gsm";
@@ -33,6 +34,10 @@ export const AppHeader = () => {
   const canSeeLogistics = isAdmin || isLogistics;
   const canSeeGsm = isAdmin || isAccountant;
   const canSeePrices = isAdmin || isEconomist;
+  const isConstructorSection =
+    location.pathname === NEW_OFFER_PATH ||
+    location.pathname === BALCONY_CARDS_PATH ||
+    location.pathname.startsWith(`${BALCONY_CARDS_PATH}/`);
 
   const onLogoutClick = async () => {
     try {
@@ -85,7 +90,7 @@ export const AppHeader = () => {
                 href={newOfferHref}
                 onClick={onNewOfferClick}
                 className={
-                  location.pathname === NEW_OFFER_PATH ? "app-nav__link app-nav__link--active" : "app-nav__link"
+                  isConstructorSection ? "app-nav__link app-nav__link--active" : "app-nav__link"
                 }
               >
                 Конструктор КП

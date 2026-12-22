@@ -6,6 +6,8 @@ import { useAuth } from "@/features/auth/model/AuthProvider";
 import { LoginPage } from "@/pages/login/LoginPage";
 import { CommercialOfferCreatePage } from "@/pages/commercial-offer-create/CommercialOfferCreatePage";
 import { CommercialOfferArchivePage } from "@/pages/commercial-offer-archive/CommercialOfferArchivePage";
+import { BalconyCardListPage } from "@/pages/balcony-cards/BalconyCardListPage";
+import { BalconyCardPage } from "@/pages/balcony-cards/BalconyCardPage";
 import { ProductionPage } from "@/pages/production/ProductionPage";
 import { LogisticsPage } from "@/pages/logistics/LogisticsPage";
 import { LogisticsCarriersPage } from "@/pages/logistics/LogisticsCarriersPage";
@@ -31,6 +33,8 @@ export const AppRouter = () => (
           <Route element={<RequireRole allowedRoles={["admin", "manager"]} />}>
             <Route path="new" element={<CommercialOfferCreatePage />} />
             <Route path="archive" element={<CommercialOfferArchivePage />} />
+            <Route path="balcony-cards" element={<BalconyCardListPage />} />
+            <Route path="balcony-cards/:id" element={<BalconyCardPage />} />
           </Route>
           <Route element={<RequireRole allowedRoles={["admin", "production"]} />}>
             <Route path="production" element={<ProductionPage />} />

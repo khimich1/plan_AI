@@ -22,6 +22,28 @@ describe("ProductTypePicker", () => {
       expect(screen.getByRole("button", { name: /фундаментные блоки ФБС/i })).toBeInTheDocument();
     });
 
+    it("shows a Балконы card with the other products and opens the balcony flow, not a KP type", () => {
+      const onSelect = vi.fn();
+      const onSelectBalcony = vi.fn();
+
+      render(<ProductTypePicker onSelect={onSelect} onSelectBalcony={onSelectBalcony} />);
+
+      const balconyCard = screen.getByRole("button", { name: /Балконы/i });
+      expect(balconyCard).toBeInTheDocument();
+      expect(screen.getByText(/Выберите тип продукции:.*балкон/i)).toBeInTheDocument();
+
+      fireEvent.click(balconyCard);
+
+      expect(onSelectBalcony).toHaveBeenCalledTimes(1);
+      expect(onSelect).not.toHaveBeenCalled();
+    });
+
+    it("does not show Балконы when the balcony entry callback is omitted", () => {
+      render(<ProductTypePicker onSelect={vi.fn()} />);
+
+      expect(screen.queryByRole("button", { name: /Балконы/i })).not.toBeInTheDocument();
+    });
+
     it("calls onSelect with steps when the steps card is clicked", () => {
       const onSelect = vi.fn();
 
@@ -144,6 +166,12 @@ describe("ProductTypePicker", () => {
       fireEvent.click(screen.getByRole("button", { name: /фундаментные блоки ФБС/i }));
 
       expect(onSelect).toHaveBeenCalledWith("fbs");
+    });
+
+    it("does not offer Балконы while appending products to an existing KP", () => {
+      renderAppend({ onSelectBalcony: vi.fn() });
+
+      expect(screen.queryByRole("button", { name: /Балконы/i })).not.toBeInTheDocument();
     });
 
     it("does not call onSelect when clicking the background of an already-selected tile (S3)", () => {

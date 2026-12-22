@@ -97,6 +97,20 @@ def detect_upload_format(data: bytes) -> UploadFormat | None:
     return None
 
 
+def require_pdf_bytes(data: bytes) -> None:
+    """Accept only a non-empty PDF payload. JPEG/PNG/DWG are rejected."""
+    if not data:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Пустой файл.",
+        )
+    if not data.startswith(b"%PDF"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Нужен файл PDF.",
+        )
+
+
 def require_magic_image_or_pdf(data: bytes) -> UploadFormat:
     if not data:
         raise HTTPException(

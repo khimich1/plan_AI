@@ -104,4 +104,20 @@ describe("canAccessRoute", () => {
     expect(canAccessRoute("production", "/login")).toBe(true);
     expect(canAccessRoute(undefined, "/unknown")).toBe(true);
   });
+
+  it("allows admin and manager on balcony card routes including nested ids", () => {
+    expect(canAccessRoute("admin", "/balcony-cards")).toBe(true);
+    expect(canAccessRoute("manager", "/balcony-cards")).toBe(true);
+    expect(canAccessRoute("admin", "/balcony-cards/1")).toBe(true);
+    expect(canAccessRoute("manager", "/balcony-cards/12")).toBe(true);
+  });
+
+  it("denies production and other roles on balcony card routes", () => {
+    expect(canAccessRoute("production", "/balcony-cards")).toBe(false);
+    expect(canAccessRoute("production", "/balcony-cards/1")).toBe(false);
+    expect(canAccessRoute("logistics", "/balcony-cards/1")).toBe(false);
+    expect(canAccessRoute("accountant", "/balcony-cards")).toBe(false);
+    expect(canAccessRoute("economist", "/balcony-cards/3")).toBe(false);
+    expect(canAccessRoute(undefined, "/balcony-cards/1")).toBe(false);
+  });
 });

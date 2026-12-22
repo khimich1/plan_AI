@@ -73,6 +73,7 @@ describe("AppHeader nav", () => {
     );
 
     expect(screen.getByRole("link", { name: "Конструктор КП" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Балконы" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Создать КП" })).not.toBeInTheDocument();
   });
 
@@ -99,6 +100,7 @@ describe("AppHeader nav", () => {
     );
 
     expect(screen.queryByRole("button", { name: "Выгрузка 1С" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Балконы" })).not.toBeInTheDocument();
   });
 
   it("hides 1C import and commercial nav from economist", () => {

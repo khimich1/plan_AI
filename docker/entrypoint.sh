@@ -2,7 +2,7 @@
 set -e
 # Том /data при первом монтировании часто root:root — даём appuser запись в постоянные файлы.
 if [ "$(id -u)" = "0" ]; then
-  mkdir -p /data/drafts /data/outputs /data/logs /data/plans
+  mkdir -p /data/drafts /data/balcony-cards /data/outputs /data/logs /data/plans
   # Снимки БД из образа: один раз копируем на пустой том (пути из PB_DB_PATH / PLITA_DB_PATH).
   SEED_DIR=/app/docker/seed
   if [ -n "${PB_DB_PATH:-}" ] && [ ! -f "$PB_DB_PATH" ]; then

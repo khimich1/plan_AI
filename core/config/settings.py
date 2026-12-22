@@ -126,6 +126,7 @@ class Settings(BaseSettings):
     archived_data_dir: Path = Field(default=PROJECT_ROOT / "bot_archived" / "data")
     logs_dir: Path = Field(default=PROJECT_ROOT / "logs")
     drafts_dir: Path = Field(default=PROJECT_ROOT / ".app_data" / "drafts")
+    balcony_cards_dir: Path = Field(default=PROJECT_ROOT / ".app_data" / "balcony-cards")
     frontend_dist_dir: Path = Field(default=PROJECT_ROOT / "frontend" / "dist")
 
     # single_instance: локальные каталоги, горизонтальное масштабирование без sticky/session affinity
@@ -442,6 +443,7 @@ class Settings(BaseSettings):
         self.plans_dir.mkdir(parents=True, exist_ok=True)
         self.work_calendar_path.parent.mkdir(parents=True, exist_ok=True)
         self.drafts_dir.mkdir(parents=True, exist_ok=True)
+        self.balcony_cards_dir.mkdir(parents=True, exist_ok=True)
 
 
 @lru_cache(maxsize=1)
@@ -449,9 +451,10 @@ def get_settings() -> Settings:
     settings = Settings()
     settings.ensure_directories()
     _logger.info(
-        "App storage: layout=%s drafts_dir=%s outputs_dir=%s",
+        "App storage: layout=%s drafts_dir=%s balcony_cards_dir=%s outputs_dir=%s",
         settings.app_storage_layout,
         settings.drafts_dir,
+        settings.balcony_cards_dir,
         settings.outputs_dir,
     )
     if (

@@ -17,6 +17,7 @@ const PRICES_ROLES = ["admin", "economist"] as const satisfies readonly UserRole
 export const ROUTE_ACCESS: Record<string, readonly UserRole[]> = {
   "/new": COMMERCIAL_ROLES,
   "/archive": COMMERCIAL_ROLES,
+  "/balcony-cards": COMMERCIAL_ROLES,
   "/production": PRODUCTION_ROLES,
   "/logistics": LOGISTICS_ROLES,
   "/logistics/carriers": LOGISTICS_ROLES,
@@ -29,9 +30,20 @@ function normalizeRoutePath(path: string): string {
   return withLeadingSlash.replace(/\/$/, "") || "/";
 }
 
+function allowedRolesForPath(path: string): readonly UserRole[] | undefined {
+  const exact = ROUTE_ACCESS[path];
+  if (exact) {
+    return exact;
+  }
+  if (path === "/balcony-cards" || path.startsWith("/balcony-cards/")) {
+    return COMMERCIAL_ROLES;
+  }
+  return undefined;
+}
+
 export function canAccessRoute(role: UserRole | undefined, path: string): boolean {
   const normalized = normalizeRoutePath(path);
-  const allowedRoles = ROUTE_ACCESS[normalized];
+  const allowedRoles = allowedRolesForPath(normalized);
   if (!allowedRoles) {
     return true;
   }

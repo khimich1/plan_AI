@@ -18,6 +18,7 @@ from app.services.admin_service import AdminService
 from app.services.auth_service import AuthService
 from app.core.settings import get_settings
 from app.services.archive_service import ArchiveService
+from app.services.balcony_card_service import BalconyCardService
 from app.services.supply_contract_service import SupplyContractService
 from app.services.commercial_calculation_service import CommercialCalculationService
 from app.services.commercial_service import CommercialService
@@ -91,6 +92,12 @@ def get_counterparties_service() -> CounterpartiesService:
     from app.services.counterparties_service import CounterpartiesService
 
     return CounterpartiesService(db_path=KpRepository().db_path)
+
+
+def get_balcony_card_service() -> BalconyCardService:
+    from app.repositories.kp_repository import KpRepository
+
+    return BalconyCardService(db_path=KpRepository().db_path)
 
 
 def get_commercial_service() -> CommercialService:

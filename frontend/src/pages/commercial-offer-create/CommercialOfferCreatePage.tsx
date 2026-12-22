@@ -1,5 +1,5 @@
 ﻿import { useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { CommercialOfferWizard } from "@/features/commercial-offer/components/CommercialOfferWizard";
 import { ProductTypePicker } from "@/features/commercial-offer/components/ProductTypePicker";
 import { useWizardDraftStore } from "@/features/commercial-offer/store/wizardDraftStore";
@@ -10,6 +10,7 @@ const LEGACY_DRAFT_NOTICE =
   "Старый HTML-интерфейс черновиков устарел. Продолжайте работу в новом мастере КП.";
 
 export const CommercialOfferCreatePage = () => {
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { state, dispatch } = useWizardDraftStore();
   const [dismissedBanner, setDismissedBanner] = useState(false);
@@ -123,7 +124,10 @@ export const CommercialOfferCreatePage = () => {
         </div>
       ) : null}
       {showProductTypePicker ? (
-        <ProductTypePicker onSelect={handleProductTypeSelect} />
+        <ProductTypePicker
+          onSelect={handleProductTypeSelect}
+          onSelectBalcony={() => navigate("/balcony-cards")}
+        />
       ) : (
         <CommercialOfferWizard productType={state.productType} />
       )}

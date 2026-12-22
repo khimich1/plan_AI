@@ -22,6 +22,7 @@ services:
       PB_DB_PATH: /data/pb.db
       PLITA_DB_PATH: /data/plita.db
       DRAFTS_DIR: /data/drafts
+      BALCONY_CARDS_DIR: /data/balcony-cards
       OUTPUTS_DIR: /data/outputs
       LOGS_DIR: /data/logs
       PLANS_DIR: /data/plans
