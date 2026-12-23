@@ -1,4 +1,8 @@
-import type { BatchDraft, OfferPlateForSchedule } from "@/features/delivery-schedule/lib/scheduleDraft";
+import {
+  aggregateSchedulePlates,
+  type BatchDraft,
+  type OfferPlateForSchedule,
+} from "@/features/delivery-schedule/lib/scheduleDraft";
 
 export const SECTION_IN_SCHEDULE = "Уже в поставках";
 export const SECTION_REMAINDER = "Остаток";
@@ -44,7 +48,8 @@ export function buildScheduleTemplateRows(
   plates: OfferPlateForSchedule[],
   batches: BatchDraft[],
 ): TemplateRow[] {
-  const plateById = new Map(plates.map((plate) => [plate.id, plate]));
+  const demandPlates = aggregateSchedulePlates(plates);
+  const plateById = new Map(demandPlates.map((plate) => [plate.id, plate]));
   const allocated = new Map<number, number>();
   const scheduled: TemplateRow[] = [];
 
@@ -72,7 +77,7 @@ export function buildScheduleTemplateRows(
   }
 
   const remainder: TemplateRow[] = [];
-  for (const plate of plates) {
+  for (const plate of demandPlates) {
     const mark = plateMark(plate);
     if (!mark) {
       continue;

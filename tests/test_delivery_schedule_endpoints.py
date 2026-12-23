@@ -369,6 +369,47 @@ def test_get_own_kp_without_schedule_returns_404(
     assert fake_service.get.call_args.kwargs["user"]["id"] == 2
 
 
+def test_put_with_id_returns_same_id(
+    client: TestClient,
+    fake_service: MagicMock,
+) -> None:
+    """T22: PUT с id возвращает тот же id."""
+    view = _fake_view(kp_id=42, qty=3)
+    fake_service.replace.return_value = view
+    payload = _put_payload(qty=3)
+    payload["batches"][0]["id"] = 1
+
+    response = client.put(
+        API.format(kp_id=42),
+        json=payload,
+        cookies=_admin_cookie(),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["batches"][0]["id"] == 1
+    fake_service.replace.assert_called_once()
+    sent = fake_service.replace.call_args.args[1]
+    assert sent.batches[0].id == 1
+
+
+def test_put_id_less_than_one_returns_422(
+    client: TestClient,
+    fake_service: MagicMock,
+) -> None:
+    """PUT с id < 1 → 422 схемы, сервис не вызывается."""
+    payload = _put_payload(qty=3)
+    payload["batches"][0]["id"] = 0
+
+    response = client.put(
+        API.format(kp_id=42),
+        json=payload,
+        cookies=_admin_cookie(),
+    )
+
+    assert response.status_code == 422
+    fake_service.replace.assert_not_called()
+
+
 def test_put_qty_exceeded_returns_422(
     client: TestClient,
     fake_service: MagicMock,

@@ -12,6 +12,43 @@ export type OfferPlateForSchedule = {
   plate_name: string;
   qty: number;
   position_number?: number | null;
+  origin_plate_id?: number | null;
+};
+
+export const demandPlateId = (
+  plate: Pick<OfferPlateForSchedule, "id" | "origin_plate_id">,
+): number =>
+  typeof plate.origin_plate_id === "number" && plate.origin_plate_id > 0
+    ? plate.origin_plate_id
+    : plate.id;
+
+/** Строки одной потребности складываются в позицию с ключом спроса. */
+export const aggregateSchedulePlates = (
+  plates: OfferPlateForSchedule[],
+): OfferPlateForSchedule[] => {
+  const byDemand = new Map<number, OfferPlateForSchedule>();
+  for (const plate of plates) {
+    const demandId = demandPlateId(plate);
+    const current = byDemand.get(demandId);
+    if (!current) {
+      byDemand.set(demandId, {
+        id: demandId,
+        plate_name: plate.plate_name,
+        qty: plate.qty,
+        position_number: plate.position_number ?? null,
+        origin_plate_id: demandId,
+      });
+      continue;
+    }
+    current.qty += plate.qty;
+    if (current.position_number == null && plate.position_number != null) {
+      current.position_number = plate.position_number;
+    }
+    if (!current.plate_name && plate.plate_name) {
+      current.plate_name = plate.plate_name;
+    }
+  }
+  return [...byDemand.values()];
 };
 
 export type BatchDraftItem = {
@@ -22,6 +59,8 @@ export type BatchDraftItem = {
 export type BatchDraft = {
   /** Локальный ключ для React (не id БД). */
   key: string;
+  /** Серверный номер партии; null до первого сохранения. */
+  id: number | null;
   name: string;
   deliver_from: string;
   deliver_to: string;
@@ -51,6 +90,7 @@ export const nextDraftKey = (): string => {
 
 export const emptyBatchDraft = (name = ""): BatchDraft => ({
   key: nextDraftKey(),
+  id: null,
   name,
   deliver_from: "",
   deliver_to: "",
@@ -64,6 +104,7 @@ export const emptyBatchDraft = (name = ""): BatchDraft => ({
 
 export const batchOutToDraft = (batch: BatchOut): BatchDraft => ({
   key: nextDraftKey(),
+  id: batch.id,
   name: batch.name,
   deliver_from: batch.deliver_from,
   deliver_to: batch.deliver_to,
@@ -88,6 +129,7 @@ export const viewToDrafts = (view: DeliveryScheduleView | null | undefined): Bat
 export const importBatchesToDrafts = (batches: BatchDraftOut[]): BatchDraft[] =>
   batches.map((batch) => ({
     key: nextDraftKey(),
+    id: null,
     name: batch.name,
     deliver_from: batch.deliver_from,
     deliver_to: batch.deliver_to,
@@ -117,7 +159,7 @@ export const computePositionSplits = (
   batches: BatchDraft[],
 ): PositionSplit[] => {
   const allocated = allocatedByPlate(batches);
-  return plates.map((plate) => {
+  return aggregateSchedulePlates(plates).map((plate) => {
     const used = allocated.get(plate.id) ?? 0;
     return {
       plate_id: plate.id,
@@ -165,16 +207,22 @@ export const draftsToPut = (
   batches: BatchDraft[],
   meta?: { invoice_number?: string | null; contract_number?: string | null },
 ): DeliverySchedulePut => {
-  const payloadBatches: BatchIn[] = batches.map((batch, index) => ({
-    name: batch.name.trim() || `Партия ${index + 1}`,
-    deliver_from: batch.deliver_from,
-    deliver_to: batch.deliver_to,
-    produce_by: batch.produce_by,
-    items: batch.items
-      .filter((item) => item.qty >= 1)
-      .map((item) => ({ plate_id: item.plate_id, qty: item.qty })),
-    sort_order: index,
-  }));
+  const payloadBatches: BatchIn[] = batches.map((batch, index) => {
+    const payload: BatchIn = {
+      name: batch.name.trim() || `Партия ${index + 1}`,
+      deliver_from: batch.deliver_from,
+      deliver_to: batch.deliver_to,
+      produce_by: batch.produce_by,
+      items: batch.items
+        .filter((item) => item.qty >= 1)
+        .map((item) => ({ plate_id: item.plate_id, qty: item.qty })),
+      sort_order: index,
+    };
+    if (typeof batch.id === "number" && batch.id >= 1) {
+      payload.id = batch.id;
+    }
+    return payload;
+  });
   return {
     invoice_number: meta?.invoice_number ?? null,
     contract_number: meta?.contract_number ?? null,

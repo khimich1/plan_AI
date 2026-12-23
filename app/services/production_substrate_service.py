@@ -8,6 +8,7 @@ from typing import Any, Mapping, Sequence
 
 from app.core.settings import get_settings
 from app.repositories.kp_repository import KpRepository
+from app.services.delivery_schedule_service import load_output_by_plate_id_for_kp
 from core.domain.plate_order import normalize_load_code
 from core.optimization import optimize_with_cascading_longitudinal_cuts
 from core.optimization.result_contract import (
@@ -179,17 +180,41 @@ class ProductionSubstrateService:
         for row in self.kp_repository.list_delivery_batch_items_for_in_production_plates():
             batches_by_plate[int(row["plate_id"])].append(
                 {
+                    "batch_id": row.get("batch_id"),
                     "produce_by": row["produce_by"],
                     "qty": row["qty"],
                     "batch_name": row["batch_name"],
                 }
             )
 
+        produced_by_plate = self._produced_by_plate_for_kps(kp_meta.keys())
         positions = collect_urgent_positions(
             plates_for_urgent,
             batches_by_plate,
             kp_meta,
             date.max,
             now=now,
+            produced_by_plate=produced_by_plate,
         )
-        return {int(p.plate_id): p.deadline for p in positions}
+        deadlines: dict[int, date] = {}
+        for position in positions:
+            if int(position.qty_remaining) <= 0:
+                continue
+            plate_id = int(position.plate_id)
+            current = deadlines.get(plate_id)
+            if current is None or position.deadline < current:
+                deadlines[plate_id] = position.deadline
+        return deadlines
+
+    def _produced_by_plate_for_kps(self, kp_ids: Any) -> dict[int, int]:
+        produced: dict[int, int] = {}
+        try:
+            for kp_id in kp_ids:
+                produced.update(
+                    load_output_by_plate_id_for_kp(self.db_path, int(kp_id))
+                )
+        except Exception as exc:
+            raise ProductionSubstrateError(
+                "Не удалось загрузить выпуск СГП для срока подложки."
+            ) from exc
+        return produced

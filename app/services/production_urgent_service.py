@@ -7,6 +7,7 @@ from datetime import date, datetime
 
 from app.core.settings import get_settings
 from app.repositories.kp_repository import KpRepository
+from app.services.delivery_schedule_service import load_output_by_plate_id_for_kp
 from core.production.urgent import UrgentPosition, collect_urgent_positions
 
 __all__ = ["ProductionUrgentService", "UrgentPosition"]
@@ -58,10 +59,17 @@ class ProductionUrgentService:
         for row in self.kp_repository.list_delivery_batch_items_for_in_production_plates():
             batches_by_plate[int(row["plate_id"])].append(
                 {
+                    "batch_id": row.get("batch_id"),
                     "produce_by": row["produce_by"],
                     "qty": row["qty"],
                     "batch_name": row["batch_name"],
                 }
+            )
+
+        produced_by_plate: dict[int, int] = {}
+        for kp_id in kp_meta:
+            produced_by_plate.update(
+                load_output_by_plate_id_for_kp(self.db_path, kp_id)
             )
 
         return collect_urgent_positions(
@@ -70,4 +78,5 @@ class ProductionUrgentService:
             kp_meta,
             deadline_until,
             now=now,
+            produced_by_plate=produced_by_plate,
         )

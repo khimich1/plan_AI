@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import date, datetime
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from app.domain.enums import PlateStatus
 from app.services.production_substrate_service import (
     ProductionSubstrateError,
     ProductionSubstrateService,
     SubstrateRecommendation,
 )
+from tests.helpers import kp_db_fixtures as fx
 from core.production.substrate import (
     SubstrateRecommendation as CoreSubstrateRecommendation,
     extract_substrate_recommendations,
@@ -93,7 +97,10 @@ def _opt_ok(
 
 
 def _service(backlog: list[dict]) -> ProductionSubstrateService:
-    return ProductionSubstrateService(kp_repository=_repo_from_backlog(backlog))
+    svc = ProductionSubstrateService(kp_repository=_repo_from_backlog(backlog))
+    # Мок-репозиторий не поднимает SQLite; без выпуска produced = 0.
+    svc._produced_by_plate_for_kps = lambda kp_ids: {}  # type: ignore[method-assign]
+    return svc
 
 
 def test_substrate_recommendation_reexported_from_core() -> None:
@@ -439,6 +446,7 @@ def test_needed_by_uses_produce_by_over_execution_terms(mock_opt: MagicMock) -> 
     svc.kp_repository.list_delivery_batch_items_for_in_production_plates.return_value = [
         {
             "plate_id": 20,
+            "batch_id": 9,
             "produce_by": "2026-08-25",
             "qty": 3,
             "batch_name": "Этаж 2",
@@ -455,6 +463,308 @@ def test_needed_by_uses_produce_by_over_execution_terms(mock_opt: MagicMock) -> 
     assert len(result) == 1
     assert result[0].needed_by == date(2026, 8, 25)
     assert result[0].storage_days == (date(2026, 8, 25) - FIRST_FILL).days
+
+
+def test_deadline_by_plate_id_uses_earliest_open_slice() -> None:
+    """T19: при двух срезах берётся ранний срок; после закрытия раннего — срок хвоста."""
+    late = _plate(
+        plate_id=20,
+        kp_id=2,
+        plate_name="Late",
+        qty_remaining=5,
+        execution_terms="05.09.2026",
+    )
+    svc = _service([late])
+    svc.kp_repository.list_delivery_batch_items_for_in_production_plates.return_value = [
+        {
+            "plate_id": 20,
+            "batch_id": 1,
+            "produce_by": "2026-08-10",
+            "qty": 2,
+            "batch_name": "ранняя",
+        },
+    ]
+    backlog = svc._load_backlog_plates()
+    open_deadlines = svc._deadline_by_plate_id(backlog, now=FIXED_NOW)
+    assert open_deadlines[20] == date(2026, 8, 10)
+
+    svc._produced_by_plate_for_kps = lambda kp_ids: {20: 2}  # type: ignore[method-assign]
+    closed_early = svc._deadline_by_plate_id(backlog, now=FIXED_NOW)
+    assert closed_early[20] == date(2026, 9, 5)
+
+
+def _seed_substrate_schedule(
+    db_path: str,
+    *,
+    kp_id: int,
+    plate_id: int,
+) -> None:
+    ts = "2026-08-01T12:00:00"
+    with sqlite3.connect(db_path) as conn:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            INSERT INTO delivery_schedule (
+                kp_id, invoice_number, contract_number, status, created_at, updated_at
+            ) VALUES (?, 'СЧ-1', 'Д-1', 'draft', ?, ?)
+            """,
+            (kp_id, ts, ts),
+        )
+        schedule_id = int(cur.lastrowid)
+        cur.execute(
+            """
+            INSERT INTO delivery_batch (
+                schedule_id, name, deliver_from, deliver_to, produce_by, sort_order
+            ) VALUES (?, 'ранняя', '2026-09-01', '2026-09-10', '2026-08-10', 0)
+            """,
+            (schedule_id,),
+        )
+        early_id = int(cur.lastrowid)
+        cur.execute(
+            "INSERT INTO delivery_batch_item (batch_id, plate_id, qty) VALUES (?, ?, 3)",
+            (early_id, plate_id),
+        )
+        cur.execute(
+            """
+            INSERT INTO delivery_batch (
+                schedule_id, name, deliver_from, deliver_to, produce_by, sort_order
+            ) VALUES (?, 'поздняя', '2026-09-15', '2026-09-20', '2026-08-20', 1)
+            """,
+            (schedule_id,),
+        )
+        late_id = int(cur.lastrowid)
+        cur.execute(
+            "INSERT INTO delivery_batch_item (batch_id, plate_id, qty) VALUES (?, ?, 5)",
+            (late_id, plate_id),
+        )
+        conn.commit()
+
+
+def test_deadline_uses_real_produced_without_stub(tmp_path: Path) -> None:
+    """Интеграция без заглушки produced: после живого СГП ранний срок закрыт."""
+    db_path = fx.make_iso_db(tmp_path)
+    fx.seed_kp_offer(db_path, 1)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "UPDATE KP_offers SET execution_terms = ? WHERE kp_id = ?",
+            ("30.08.2026", 1),
+        )
+        conn.commit()
+    plate_name = "ПБ 60"
+    plate_id = fx.seed_plate(
+        db_path,
+        kp_id=1,
+        plate_name=plate_name,
+        length_m=6.0,
+        width_m=1.2,
+        qty=8,
+        status=PlateStatus.IN_PRODUCTION.value,
+    )
+    _seed_substrate_schedule(db_path, kp_id=1, plate_id=plate_id)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("UPDATE kp_plates SET qty = 2 WHERE id = ?", (plate_id,))
+        conn.execute(
+            """
+            INSERT INTO completed_plates (
+                kp_id, plate_name, length_m, width_m, load_class,
+                qty, completed_date, production_day, plan_id
+            ) VALUES (1, ?, 6.0, 1.2, 800, 6, '07.08.2026', 1, 'plan-live-sgp')
+            """,
+            (plate_name,),
+        )
+        conn.commit()
+
+    svc = ProductionSubstrateService(db_path=db_path)
+    backlog = svc._load_backlog_plates()
+    deadlines = svc._deadline_by_plate_id(backlog, now=FIXED_NOW)
+    assert deadlines[plate_id] == date(2026, 8, 20)
+
+
+def test_deadline_two_same_mark_rows_uses_late_batch_after_live_sgp(
+    tmp_path: Path,
+) -> None:
+    """Две строки одной марки: выпуск 6 не переезжает на соседнюю строку."""
+    db_path = fx.make_iso_db(tmp_path)
+    fx.seed_kp_offer(db_path, 1)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "UPDATE KP_offers SET execution_terms = ? WHERE kp_id = ?",
+            ("30.08.2026", 1),
+        )
+        conn.commit()
+    plate_name = "ПБ 60"
+    plate_a = fx.seed_plate(
+        db_path,
+        kp_id=1,
+        plate_name=plate_name,
+        length_m=6.0,
+        width_m=1.2,
+        qty=8,
+        status=PlateStatus.IN_PRODUCTION.value,
+        position_number=1,
+    )
+    fx.seed_plate(
+        db_path,
+        kp_id=1,
+        plate_name=plate_name,
+        length_m=6.0,
+        width_m=1.2,
+        qty=8,
+        status=PlateStatus.IN_PRODUCTION.value,
+        position_number=2,
+    )
+    _seed_substrate_schedule(db_path, kp_id=1, plate_id=plate_a)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("UPDATE kp_plates SET qty = 2 WHERE id = ?", (plate_a,))
+        conn.execute(
+            """
+            INSERT INTO completed_plates (
+                kp_id, plate_name, length_m, width_m, load_class,
+                qty, completed_date, production_day, plan_id
+            ) VALUES (1, ?, 6.0, 1.2, 800, 6, '07.08.2026', 1, 'plan-live-sgp')
+            """,
+            (plate_name,),
+        )
+        conn.execute(
+            """
+            INSERT INTO plate_status_log (
+                plate_id, kp_id, plate_name, from_status, to_status, qty, reason
+            ) VALUES (?, 1, ?, 'в плане', 'on_sgp', 6, 'sgp_send')
+            """,
+            (plate_a, plate_name),
+        )
+        conn.commit()
+
+    svc = ProductionSubstrateService(db_path=db_path)
+    backlog = svc._load_backlog_plates()
+    deadlines = svc._deadline_by_plate_id(backlog, now=FIXED_NOW)
+    assert deadlines[plate_a] == date(2026, 8, 20)
+
+
+def test_deadline_after_live_move_and_plan_split_uses_late_batch(
+    tmp_path: Path,
+) -> None:
+    """T44: после живого СГП разрезанной строки срок остатка — поздняя партия."""
+    from core.kp_db_plates_planning import mark_plates_as_planned
+    from core.plate_completion_service import PlateCompletionService
+
+    db_path = fx.make_iso_db(tmp_path)
+    fx.seed_kp_offer(db_path, 1)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "UPDATE KP_offers SET execution_terms = ? WHERE kp_id = ?",
+            ("30.08.2026", 1),
+        )
+        conn.commit()
+    plate_name = "ПБ 60"
+    plate_id = fx.seed_plate(
+        db_path,
+        kp_id=1,
+        plate_name=plate_name,
+        length_m=6.0,
+        width_m=1.2,
+        qty=8,
+        status=PlateStatus.IN_PRODUCTION.value,
+    )
+    _seed_substrate_schedule(db_path, kp_id=1, plate_id=plate_id)
+    planned = mark_plates_as_planned(
+        1, plate_name, 3, "plan-live-sgp", db_path, day_number=1
+    )
+    assert planned["success"], planned
+    moved = PlateCompletionService.move_plates_to_completed(
+        1,
+        [
+            {
+                "plate_name": plate_name,
+                "qty": 3,
+                "length_m": 6.0,
+                "width_m": 1.2,
+                "load_class": 800,
+                "kp_plate_id": plate_id,
+            }
+        ],
+        production_day=1,
+        db_path=db_path,
+        plan_ids=["plan-live-sgp"],
+    )
+    assert int(moved) == 3
+
+    svc = ProductionSubstrateService(db_path=db_path)
+    backlog = svc._load_backlog_plates()
+    assert backlog, "остаток после разреза должен остаться в backlog"
+    deadlines = svc._deadline_by_plate_id(backlog, now=FIXED_NOW)
+    remainder_ids = [int(row["plate_id"]) for row in backlog]
+    assert any(deadlines.get(pid) == date(2026, 8, 20) for pid in remainder_ids)
+    assert all(deadlines.get(pid) != date(2026, 8, 10) for pid in remainder_ids)
+
+
+def test_deadline_after_plan_split_before_sgp_uses_late_batch(
+    tmp_path: Path,
+) -> None:
+    """T49: разрез 3 из 8 до СГП — срок остатка поздняя партия, не ранняя."""
+    from core.kp_db_plates_planning import mark_plates_as_planned
+
+    db_path = fx.make_iso_db(tmp_path)
+    fx.seed_kp_offer(db_path, 1)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "UPDATE KP_offers SET execution_terms = ? WHERE kp_id = ?",
+            ("30.08.2026", 1),
+        )
+        conn.commit()
+    plate_name = "ПБ 60"
+    plate_id = fx.seed_plate(
+        db_path,
+        kp_id=1,
+        plate_name=plate_name,
+        length_m=6.0,
+        width_m=1.2,
+        qty=8,
+        status=PlateStatus.IN_PRODUCTION.value,
+    )
+    _seed_substrate_schedule(db_path, kp_id=1, plate_id=plate_id)
+    planned = mark_plates_as_planned(
+        1, plate_name, 3, "plan-split-before-sgp", db_path, day_number=1
+    )
+    assert planned["success"], planned
+
+    svc = ProductionSubstrateService(db_path=db_path)
+    backlog = svc._load_backlog_plates()
+    assert backlog, "остаток после разреза должен остаться в backlog"
+    deadlines = svc._deadline_by_plate_id(backlog, now=FIXED_NOW)
+    remainder_ids = [int(row["plate_id"]) for row in backlog]
+    assert any(deadlines.get(pid) == date(2026, 8, 20) for pid in remainder_ids)
+    assert all(deadlines.get(pid) != date(2026, 8, 10) for pid in remainder_ids)
+
+
+def test_deadline_raises_when_readiness_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Сбой readiness не маскируется produced=0 и не уходит сырым RuntimeError."""
+    db_path = fx.make_iso_db(tmp_path)
+    fx.seed_kp_offer(db_path, 1)
+    plate_id = fx.seed_plate(
+        db_path,
+        kp_id=1,
+        plate_name="ПБ 60",
+        length_m=6.0,
+        width_m=1.2,
+        qty=3,
+        status=PlateStatus.IN_PRODUCTION.value,
+    )
+    _seed_substrate_schedule(db_path, kp_id=1, plate_id=plate_id)
+
+    def _boom(*_args, **_kwargs):
+        raise RuntimeError("KpReadinessService.list_positions недоступен")
+
+    monkeypatch.setattr(
+        "app.services.production_substrate_service.load_output_by_plate_id_for_kp",
+        _boom,
+    )
+    svc = ProductionSubstrateService(db_path=db_path)
+    backlog = svc._load_backlog_plates()
+    with pytest.raises(ProductionSubstrateError, match="выпуск"):
+        svc._deadline_by_plate_id(backlog, now=FIXED_NOW)
 
 
 def test_extract_skips_orphan_secondary_and_missing_deadline() -> None:

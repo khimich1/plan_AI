@@ -13,6 +13,7 @@ FIXED_NOW = datetime(2026, 8, 1, 12, 0, 0)
 
 
 def test_batch_only_urgent() -> None:
+    """T12: две партии 2+3, пул 5 → два среза, не одна позиция qty 5."""
     plates = [
         {
             "plate_id": 10,
@@ -23,23 +24,34 @@ def test_batch_only_urgent() -> None:
     ]
     batches = {
         10: [
-            {"produce_by": "2026-08-10", "qty": 2, "batch_name": "П1"},
-            {"produce_by": date(2026, 8, 15), "qty": 3, "batch_name": "П2"},
+            {
+                "batch_id": 1,
+                "produce_by": "2026-08-10",
+                "qty": 2,
+                "batch_name": "П1",
+            },
+            {
+                "batch_id": 2,
+                "produce_by": date(2026, 8, 15),
+                "qty": 3,
+                "batch_name": "П2",
+            },
         ]
     }
     result = collect_urgent_positions(
         plates, batches, {1: {}}, date(2026, 8, 20), now=FIXED_NOW
     )
-    assert len(result) == 1
-    pos = result[0]
-    assert isinstance(pos, UrgentPosition)
-    assert pos.deadline == date(2026, 8, 10)
-    assert pos.deadline_source == "delivery_batch"
-    assert pos.qty_remaining == 5
-    assert pos.conflict is None
-    assert len(pos.deadline_details) == 2
-    assert pos.deadline_details[0]["type"] == "delivery_batch"
-    assert pos.deadline_details[0]["deadline"] == "2026-08-10"
+    assert len(result) == 2
+    early, late = result
+    assert isinstance(early, UrgentPosition)
+    assert early.deadline == date(2026, 8, 10)
+    assert early.deadline_source == "delivery_batch"
+    assert early.qty_remaining == 2
+    assert late.deadline == date(2026, 8, 15)
+    assert late.deadline_source == "delivery_batch"
+    assert late.qty_remaining == 3
+    assert early.deadline_details[0]["type"] == "delivery_batch"
+    assert early.deadline_details[0]["deadline"] == "2026-08-10"
 
 
 def test_terms_only_urgent() -> None:
@@ -74,7 +86,14 @@ def test_batches_win_as_primary_details_include_both() -> None:
         }
     ]
     batches = {
-        30: [{"produce_by": "2026-08-05", "qty": 4, "batch_name": "A"}]
+        30: [
+            {
+                "batch_id": 11,
+                "produce_by": "2026-08-05",
+                "qty": 4,
+                "batch_name": "A",
+            }
+        ]
     }
     result = collect_urgent_positions(
         plates,
@@ -83,15 +102,18 @@ def test_batches_win_as_primary_details_include_both() -> None:
         date(2026, 8, 20),
         now=FIXED_NOW,
     )
-    assert len(result) == 1
-    pos = result[0]
-    assert pos.deadline == date(2026, 8, 5)
-    assert pos.deadline_source == "delivery_batch"
-    types = [d["type"] for d in pos.deadline_details]
-    assert types == ["delivery_batch", "execution_terms"]
-    assert pos.deadline_details[1]["deadline"] == "2026-08-12"
-    assert pos.deadline_details[1]["qty"] == 7
-    assert pos.conflict is None  # 7 days exactly → no conflict
+    assert len(result) == 2
+    batch_slice, tail = result
+    assert batch_slice.deadline == date(2026, 8, 5)
+    assert batch_slice.deadline_source == "delivery_batch"
+    assert batch_slice.qty_remaining == 4
+    types = [d["type"] for d in batch_slice.deadline_details]
+    assert "delivery_batch" in types
+    assert batch_slice.conflict is None  # 7 days exactly → no conflict
+    assert tail.deadline == date(2026, 8, 12)
+    assert tail.deadline_source == "execution_terms"
+    assert tail.qty_remaining == 3
+    assert all(d["type"] == "execution_terms" for d in tail.deadline_details)
 
 
 def test_filter_by_deadline_until() -> None:
@@ -305,6 +327,227 @@ def test_relative_execution_terms_uses_now() -> None:
         now=FIXED_NOW,
     )
     assert result[0].deadline == date(2026, 8, 6)
+
+
+def test_partial_batch_leaves_tail_on_kp_terms() -> None:
+    """T13: партия qty 2, пул 5 → срез 2 с датой партии и хвост 3 со сроком КП."""
+    plates = [
+        {
+            "plate_id": 10,
+            "kp_id": 1,
+            "plate_name": "ПБ 60",
+            "qty_remaining": 5,
+        }
+    ]
+    batches = {
+        10: [
+            {
+                "batch_id": 7,
+                "produce_by": "2026-08-10",
+                "qty": 2,
+                "batch_name": "ранняя",
+            }
+        ]
+    }
+    result = collect_urgent_positions(
+        plates,
+        batches,
+        {1: {"execution_terms": "20.08.2026"}},
+        date(2026, 8, 30),
+        now=FIXED_NOW,
+    )
+    assert [(p.qty_remaining, p.deadline, p.deadline_source) for p in result] == [
+        (2, date(2026, 8, 10), "delivery_batch"),
+        (3, date(2026, 8, 20), "execution_terms"),
+    ]
+
+
+def test_early_batch_does_not_paint_tail_and_until_cuts_only_early() -> None:
+    """T14: №831-подобное — ранняя дата не садится на хвост."""
+    plates = [
+        {
+            "plate_id": 10,
+            "kp_id": 831,
+            "plate_name": "ПБ 60",
+            "qty_remaining": 4,
+        }
+    ]
+    batches = {
+        10: [
+            {
+                "batch_id": 3,
+                "produce_by": "2026-08-10",
+                "qty": 1,
+                "batch_name": "ранняя",
+            }
+        ]
+    }
+    both = collect_urgent_positions(
+        plates,
+        batches,
+        {831: {"execution_terms": "25.08.2026"}},
+        date(2026, 8, 30),
+        now=FIXED_NOW,
+    )
+    assert [(p.qty_remaining, p.deadline_source) for p in both] == [
+        (1, "delivery_batch"),
+        (3, "execution_terms"),
+    ]
+    assert both[1].deadline == date(2026, 8, 25)
+
+    only_early = collect_urgent_positions(
+        plates,
+        batches,
+        {831: {"execution_terms": "25.08.2026"}},
+        date(2026, 8, 12),
+        now=FIXED_NOW,
+    )
+    assert len(only_early) == 1
+    assert only_early[0].qty_remaining == 1
+    assert only_early[0].deadline == date(2026, 8, 10)
+
+
+def test_partial_batch_tail_without_terms_gets_plus_14() -> None:
+    """Хвост частичной партии без разбираемого срока КП получает +14, не дату партии."""
+    plates = [
+        {
+            "plate_id": 10,
+            "kp_id": 1,
+            "plate_name": "ПБ 60",
+            "qty_remaining": 5,
+        }
+    ]
+    batches = {
+        10: [
+            {
+                "batch_id": 7,
+                "produce_by": "2026-08-10",
+                "qty": 2,
+                "batch_name": "ранняя",
+            }
+        ]
+    }
+    until = date(2026, 8, 1) + timedelta(days=DEFAULT_EXECUTION_TERMS_DAYS)
+    result = collect_urgent_positions(
+        plates,
+        batches,
+        {1: {"execution_terms": "как можно скорее"}},
+        until,
+        now=FIXED_NOW,
+    )
+    assert [(p.qty_remaining, p.deadline, p.deadline_source) for p in result] == [
+        (2, date(2026, 8, 10), "delivery_batch"),
+        (3, date(2026, 8, 15), "execution_terms"),
+    ]
+
+
+def test_same_produce_by_closes_smaller_batch_id_first() -> None:
+    """Одинаковый produce_by: меньший batch_id закрывается выпуском первым."""
+    plates = [
+        {
+            "plate_id": 10,
+            "kp_id": 1,
+            "plate_name": "ПБ 60",
+            "qty_remaining": 5,
+        }
+    ]
+    batches = {
+        10: [
+            {
+                "batch_id": 9,
+                "produce_by": "2026-08-10",
+                "qty": 5,
+                "batch_name": "большая",
+            },
+            {
+                "batch_id": 7,
+                "produce_by": "2026-08-10",
+                "qty": 3,
+                "batch_name": "меньший номер",
+            },
+        ]
+    }
+    result = collect_urgent_positions(
+        plates,
+        batches,
+        {1: {"execution_terms": "30.08.2026"}},
+        date(2026, 8, 30),
+        now=FIXED_NOW,
+        produced_by_plate={10: 3},
+    )
+    assert len(result) == 1
+    assert result[0].batch_id == 9
+    assert result[0].qty_remaining == 5
+    assert result[0].deadline == date(2026, 8, 10)
+
+
+def test_produced_closes_early_slice_leaves_late_batch() -> None:
+    """T15: партии 3+5, produced=3, пул 5 → один срез поздней партии qty 5."""
+    plates = [
+        {
+            "plate_id": 10,
+            "kp_id": 1,
+            "plate_name": "ПБ 60",
+            "qty_remaining": 5,
+        }
+    ]
+    batches = {
+        10: [
+            {
+                "batch_id": 41,
+                "produce_by": "2026-08-10",
+                "qty": 3,
+                "batch_name": "ранняя",
+            },
+            {
+                "batch_id": 42,
+                "produce_by": "2026-08-20",
+                "qty": 5,
+                "batch_name": "поздняя",
+            },
+        ]
+    }
+    result = collect_urgent_positions(
+        plates,
+        batches,
+        {1: {"execution_terms": "30.08.2026"}},
+        date(2026, 8, 30),
+        now=FIXED_NOW,
+        produced_by_plate={10: 3},
+    )
+    assert len(result) == 1
+    assert result[0].qty_remaining == 5
+    assert result[0].deadline == date(2026, 8, 20)
+    assert result[0].deadline_source == "delivery_batch"
+
+
+def test_no_batches_keeps_terms_and_fallback() -> None:
+    """T16: нет партий — поведение как terms / fallback +14."""
+    plates = [
+        {"plate_id": 20, "kp_id": 2, "plate_name": "ПБ 50", "qty_remaining": 3}
+    ]
+    terms = collect_urgent_positions(
+        plates,
+        {},
+        {2: {"execution_terms": "10.08.2026"}},
+        date(2026, 8, 20),
+        now=FIXED_NOW,
+    )
+    assert len(terms) == 1
+    assert terms[0].deadline == date(2026, 8, 10)
+    assert terms[0].deadline_source == "execution_terms"
+    assert terms[0].qty_remaining == 3
+
+    until = date(2026, 8, 1) + timedelta(days=DEFAULT_EXECUTION_TERMS_DAYS)
+    fallback = collect_urgent_positions(
+        plates,
+        {},
+        {2: {"execution_terms": "как можно скорее"}},
+        until,
+        now=FIXED_NOW,
+    )
+    assert fallback[0].deadline == date(2026, 8, 15)
+    assert fallback[0].deadline_source == "execution_terms"
 
 
 def test_urgent_module_has_no_app_imports() -> None:

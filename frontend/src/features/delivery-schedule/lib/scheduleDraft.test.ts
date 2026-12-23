@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  aggregateSchedulePlates,
   allocatedByPlate,
+  batchOutToDraft,
   computePositionSplits,
   draftsToPut,
   findQtyOverflows,
   importBatchesToDrafts,
   splitProgress,
+  viewToDrafts,
   type BatchDraft,
   type OfferPlateForSchedule,
 } from "@/features/delivery-schedule/lib/scheduleDraft";
@@ -18,6 +21,7 @@ const plates: OfferPlateForSchedule[] = [
 
 const batch = (overrides: Partial<BatchDraft> & { items: BatchDraft["items"] }): BatchDraft => ({
   key: "k1",
+  id: null,
   name: "Партия 1",
   deliver_from: "2026-08-10",
   deliver_to: "2026-08-12",
@@ -86,5 +90,72 @@ describe("scheduleDraft", () => {
       changed: false,
     });
     expect(drafts[0].key).toBeTruthy();
+    expect(drafts[0].id).toBeNull();
+  });
+
+  it("keeps server batch id in drafts and PUT payload", () => {
+    const drafts = viewToDrafts({
+      id: 1,
+      kp_id: 1,
+      invoice_number: null,
+      contract_number: null,
+      status: "draft",
+      updated_at: "2026-08-01T00:00:00",
+      batches: [
+        {
+          id: 41,
+          name: "ранняя",
+          deliver_from: "2026-12-08",
+          deliver_to: "2026-12-10",
+          produce_by: "2026-12-01",
+          items: [{ plate_id: 10, qty: 3, plate_name: "ПБ", changed: false }],
+          sort_order: 0,
+          status: "green",
+          ready_date: null,
+          hint: null,
+          changed: false,
+        },
+      ],
+    });
+    expect(drafts[0].id).toBe(41);
+    expect(batchOutToDraft({
+      id: 42,
+      name: "поздняя",
+      deliver_from: "2026-12-15",
+      deliver_to: "2026-12-18",
+      produce_by: "2026-12-12",
+      items: [{ plate_id: 10, qty: 5, plate_name: "ПБ", changed: false }],
+      sort_order: 1,
+      status: null,
+      ready_date: null,
+      hint: null,
+      changed: false,
+    }).id).toBe(42);
+    expect(draftsToPut(drafts).batches[0].id).toBe(41);
+    expect(draftsToPut([batch({ items: [{ plate_id: 1, qty: 1 }] })]).batches[0].id).toBeUndefined();
+  });
+
+  it("aggregates split remainder rows into the demand key", () => {
+    const splitPlates: OfferPlateForSchedule[] = [
+      { id: 1, plate_name: "ПБ 60-12-8", qty: 3, position_number: 1 },
+      { id: 2, plate_name: "ПБ 60-12-8", qty: 5, position_number: 1, origin_plate_id: 1 },
+    ];
+    const aggregated = aggregateSchedulePlates(splitPlates);
+    expect(aggregated).toEqual([
+      { id: 1, plate_name: "ПБ 60-12-8", qty: 8, position_number: 1, origin_plate_id: 1 },
+    ]);
+    const batches = [
+      batch({ items: [{ plate_id: 1, qty: 3 }] }),
+      batch({ key: "k2", name: "П2", items: [{ plate_id: 1, qty: 5 }] }),
+    ];
+    expect(findQtyOverflows(aggregated, batches)).toHaveLength(0);
+    expect(computePositionSplits(aggregated, batches)[0]).toMatchObject({
+      plate_id: 1,
+      ordered: 8,
+      allocated: 8,
+      remaining: 0,
+    });
+    expect(findQtyOverflows(splitPlates, batches)).toHaveLength(0);
+    expect(computePositionSplits(splitPlates, batches)).toHaveLength(1);
   });
 });

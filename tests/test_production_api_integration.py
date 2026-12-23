@@ -852,6 +852,8 @@ def test_analyze_substrates_happy_path(
     urgent_ids = {item["plate_id"] for item in payload["urgent_positions"]}
     assert urgent_ids == {urgent_plate_id}
     assert late_plate_id not in urgent_ids
+    # T23: мастер по-прежнему ставит срок КП, не разрез партий.
+    assert payload["urgent_positions"][0]["deadline_source"] == "execution_terms"
 
     assert len(payload["substrate_recommendations"]) == 1
     rec = payload["substrate_recommendations"][0]
@@ -970,6 +972,45 @@ def test_analyze_substrates_optimizer_error_returns_error_message(
     assert payload["analysis_meta"]["optimization_status"] == "error"
     assert payload["analysis_meta"]["error_message"]
     assert "подлож" in payload["analysis_meta"]["error_message"].lower()
+
+
+def test_analyze_substrates_readiness_failure_returns_error_status(
+    production_api_client: TestClient,
+    production_admin_cookie: dict[str, str],
+    production_api_db: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Сбой readiness на «Найти подложки» → optimization_status=error, не сырой 500."""
+    with sqlite3.connect(production_api_db) as conn:
+        plate_id = int(
+            conn.execute("SELECT id FROM kp_plates WHERE kp_id = 1").fetchone()[0]
+        )
+
+    monkeypatch.setattr(
+        "app.services.production_substrate_service.optimize_with_cascading_longitudinal_cuts",
+        lambda **kwargs: {"_opt_status": "ok", "primary_cuts": [], "secondary_cuts": []},
+    )
+
+    def _boom(*_args, **_kwargs):
+        raise RuntimeError("KpReadinessService.list_positions недоступен")
+
+    monkeypatch.setattr(
+        "app.services.production_substrate_service.load_output_by_plate_id_for_kp",
+        _boom,
+    )
+    response = production_api_client.post(
+        f"{API_PREFIX}/analyze-substrates",
+        json={
+            "marked_kps": [{"kp_id": 1, "plate_ids": [plate_id]}],
+            "launch_date": DATE_KEY,
+        },
+        cookies=production_admin_cookie,
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["analysis_meta"]["optimization_status"] == "error"
+    assert payload["analysis_meta"]["error_message"]
+    assert payload["substrate_recommendations"] == []
 
 
 def test_analyze_substrates_production_role_allowed(

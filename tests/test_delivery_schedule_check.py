@@ -121,6 +121,7 @@ def test_status_red_when_ready_after_produce_by() -> None:
 
 
 def test_remaining_qty_subtracts_produced() -> None:
+    """T9: одиночная партия по-прежнему qty − produced."""
     batches = [_batch(1, "2026-03-20", qty=10, plate_id=7)]
     results = check_batches(
         batches=batches,
@@ -131,6 +132,61 @@ def test_remaining_qty_subtracts_produced() -> None:
     )
     assert results[0].remaining_qty == 7
     assert results[0].tracks_needed == 7
+
+
+def test_produced_closes_early_batch_once_leaves_late_remainder() -> None:
+    """T6: партии 3+5 одной plate_id, produced=3 → остатки 0 и 5."""
+    batches = [
+        _batch(41, "2026-03-10", qty=3, plate_id=10),
+        _batch(42, "2026-03-20", qty=5, plate_id=10),
+    ]
+    results = check_batches(
+        batches=batches,
+        occupancy=_full_capacity_days(_TODAY),
+        workdays=_mon_fri_workdays(_TODAY),
+        produced={10: 3},
+        today=_TODAY,
+    )
+    by_id = {row.batch_id: row for row in results}
+    assert by_id[41].remaining_qty == 0
+    assert by_id[42].remaining_qty == 5
+    assert by_id[41].tracks_needed == 0
+    assert by_id[42].tracks_needed == 5
+
+
+def test_same_produce_by_closes_smaller_id_first() -> None:
+    """T7: одинаковый produce_by, меньший id закрывается первым."""
+    batches = [
+        _batch(1, "2026-03-20", qty=3, plate_id=10),
+        _batch(2, "2026-03-20", qty=5, plate_id=10),
+    ]
+    results = check_batches(
+        batches=batches,
+        occupancy=_full_capacity_days(_TODAY),
+        workdays=_mon_fri_workdays(_TODAY),
+        produced={10: 3},
+        today=_TODAY,
+    )
+    by_id = {row.batch_id: row for row in results}
+    assert by_id[1].remaining_qty == 0
+    assert by_id[2].remaining_qty == 5
+
+
+def test_produced_above_sum_of_batches_zeros_remainders() -> None:
+    """T8: produced больше суммы партий → остатки 0 и 0."""
+    batches = [
+        _batch(1, "2026-03-10", qty=3, plate_id=10),
+        _batch(2, "2026-03-20", qty=5, plate_id=10),
+    ]
+    results = check_batches(
+        batches=batches,
+        occupancy={},
+        workdays=set(),
+        produced={10: 9},
+        today=_TODAY,
+    )
+    assert [row.remaining_qty for row in results] == [0, 0]
+    assert all(row.tracks_needed == 0 for row in results)
 
 
 def test_fully_produced_batch_is_green_with_zero_tracks() -> None:

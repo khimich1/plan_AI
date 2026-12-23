@@ -16,6 +16,7 @@ const plate = (
 
 const batch = (overrides: Partial<BatchDraft> & { items: BatchDraft["items"] }): BatchDraft => ({
   key: "k1",
+  id: null,
   name: "Партия 1",
   deliver_from: "2026-04-01",
   deliver_to: "2026-04-10",
@@ -105,6 +106,24 @@ describe("buildScheduleTemplateRows", () => {
     );
     expect(itemRows(rows)).toHaveLength(1);
     expect(itemRows(rows)[0].qty).toBe(40);
+  });
+
+  it("uses demand key after plan split so remainder is not a second position", () => {
+    const plates = [
+      plate({ id: 1, plate_name: "ПБ 60-12-8", qty: 3, origin_plate_id: null }),
+      plate({ id: 2, plate_name: "ПБ 60-12-8", qty: 5, origin_plate_id: 1 }),
+    ];
+    const batches = [
+      batch({ items: [{ plate_id: 1, qty: 3 }] }),
+      batch({ key: "k2", name: "Партия 2", items: [{ plate_id: 1, qty: 5 }] }),
+    ];
+
+    const rows = buildScheduleTemplateRows(plates, batches);
+
+    expect(itemRows(rows).map((row) => row.qty)).toEqual([3, 5]);
+    expect(rows.some((row) => row.kind === "section" && row.title === SECTION_REMAINDER)).toBe(
+      false,
+    );
   });
 
   it("skips plates without a mark and items with qty < 1", () => {

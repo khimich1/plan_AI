@@ -393,31 +393,56 @@ class KpRepository:
     def list_delivery_batch_items_for_in_production_plates(self) -> list[dict]:
         """Cross-KP delivery batch lines for plates still ``в производстве``.
 
-        Returns dicts with keys ``plate_id``, ``produce_by``, ``qty``,
-        ``batch_name``. SQL stays in the repository so services stay I/O-thin.
+        Returns dicts with keys ``plate_id``, ``batch_id``, ``produce_by``,
+        ``qty``, ``batch_name``. SQL stays in the repository so services stay I/O-thin.
         """
-        query = """
+        items_query = """
         SELECT
-            i.plate_id AS plate_id,
+            i.plate_id AS demand_plate_id,
+            s.kp_id AS kp_id,
+            b.id AS batch_id,
             b.produce_by AS produce_by,
             i.qty AS qty,
             b.name AS batch_name
         FROM delivery_batch_item i
         JOIN delivery_batch b ON b.id = i.batch_id
-        JOIN kp_plates p ON p.id = i.plate_id
-        WHERE p.status = ?
-        ORDER BY i.plate_id ASC, b.produce_by ASC, i.id ASC
+        JOIN delivery_schedule s ON s.id = b.schedule_id
+        ORDER BY i.plate_id ASC, b.produce_by ASC, b.id ASC, i.id ASC
+        """
+        plates_query = """
+        SELECT id, kp_id, origin_plate_id
+        FROM kp_plates
+        WHERE status = ?
         """
         with sqlite3.connect(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
-            cursor.execute(query, (PlateStatus.IN_PRODUCTION.value,))
-            return [
-                {
-                    "plate_id": int(row["plate_id"]),
-                    "produce_by": row["produce_by"],
-                    "qty": int(row["qty"]),
-                    "batch_name": row["batch_name"],
-                }
-                for row in cursor.fetchall()
-            ]
+            cursor.execute(plates_query, (PlateStatus.IN_PRODUCTION.value,))
+            live_by_demand: dict[tuple[int, int], list[int]] = defaultdict(list)
+            for row in cursor.fetchall():
+                demand_id = (
+                    int(row["origin_plate_id"])
+                    if row["origin_plate_id"] is not None
+                    else int(row["id"])
+                )
+                live_by_demand[(int(row["kp_id"]), demand_id)].append(int(row["id"]))
+
+            cursor.execute(items_query)
+            result: list[dict] = []
+            for row in cursor.fetchall():
+                demand_id = int(row["demand_plate_id"])
+                kp_id = int(row["kp_id"])
+                live_ids = live_by_demand.get((kp_id, demand_id)) or []
+                if not live_ids:
+                    continue
+                owner_id = demand_id if demand_id in live_ids else min(live_ids)
+                result.append(
+                    {
+                        "plate_id": owner_id,
+                        "batch_id": int(row["batch_id"]),
+                        "produce_by": row["produce_by"],
+                        "qty": int(row["qty"]),
+                        "batch_name": row["batch_name"],
+                    }
+                )
+            return result

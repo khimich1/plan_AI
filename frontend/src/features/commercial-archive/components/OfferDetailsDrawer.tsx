@@ -66,7 +66,12 @@ import type {
 import { useWizardDraftStore } from "@/features/commercial-offer/store/wizardDraftStore";
 import { DeliveryScheduleDialog } from "@/features/delivery-schedule/components/DeliveryScheduleDialog";
 import { useDeliveryScheduleQuery } from "@/features/delivery-schedule/hooks/useDeliveryScheduleQueries";
-import type { OfferPlateForSchedule } from "@/features/delivery-schedule/lib/scheduleDraft";
+import {
+  aggregateSchedulePlates,
+  allocatedByPlate,
+  viewToDrafts,
+  type OfferPlateForSchedule,
+} from "@/features/delivery-schedule/lib/scheduleDraft";
 import { downloadFile } from "@/shared/lib/downloadFile";
 import { getErrorMessage } from "@/shared/lib/apiError";
 import { DeleteConfirmDialog } from "./DeleteConfirmDialog";
@@ -669,15 +674,26 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
     if (!offer || isSimpleProductOffer) {
       return [];
     }
-    return offer.plates
+    const livePlates = offer.plates
       .filter((plate): plate is typeof plate & { id: number } => typeof plate.id === "number" && plate.id > 0)
       .map((plate) => ({
         id: plate.id,
         plate_name: plate.plate_name,
         qty: plate.qty,
         position_number: plate.position_number,
+        origin_plate_id: plate.origin_plate_id ?? null,
       }));
-  }, [offer, isSimpleProductOffer]);
+    const aggregated = aggregateSchedulePlates(livePlates);
+    const savedDrafts = viewToDrafts(scheduleQuery.data);
+    if (savedDrafts.length === 0) {
+      return aggregated;
+    }
+    const promised = allocatedByPlate(savedDrafts);
+    return aggregated.map((plate) => ({
+      ...plate,
+      qty: Math.max(plate.qty, promised.get(plate.id) ?? 0),
+    }));
+  }, [offer, isSimpleProductOffer, scheduleQuery.data]);
   const pileItems = offer && isPileOffer ? resolvePileItems(offer) : [];
   const stepItems = offer && isStepOffer ? resolveStepItems(offer) : [];
   const marchItems = offer && isMarchOffer ? resolveMarchItems(offer) : [];

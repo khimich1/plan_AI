@@ -1,7 +1,8 @@
 """Светофор графика поставки: чистая проверка партий по загрузке производства.
 
 Алгоритм (docs/specs/delivery-schedule.md):
-1. Остаток партии = Σ max(0, qty − produced) по позициям.
+1. Выпуск марки разносится по партиям один раз (produce_by, затем id);
+   остаток партии = Σ оставшихся qty позиций после разноса.
 2. Потребность в дорожках = ceil( Σ(остаток × length_m) / 101 × 1.15 ).
 3. Симуляция от ``start_date`` (по умолчанию = ``today``) по рабочим дням:
    свободно = max − occupied; партии в порядке ``produce_by`` съедают ёмкость.
@@ -116,10 +117,13 @@ def check_batches(
         free_by_day[day.isoformat()] = value
 
     # Считаем метрики партий; симулируем в порядке produce_by, затем id.
+    remaining_by_batch = allocate_produced_to_batches(batches, produced)
     metrics: dict[int | str, tuple[int, int]] = {}
     for batch in batches:
         rem_qty, tracks = _batch_remaining_and_tracks(
-            batch, produced, capacity_buffer=capacity_buffer
+            batch,
+            remaining_by_batch[batch.id],
+            capacity_buffer=capacity_buffer,
         )
         metrics[batch.id] = (rem_qty, tracks)
 
@@ -180,16 +184,57 @@ def check_batches(
     return [results[b.id] for b in batches]
 
 
+def batch_allocation_sort_key(
+    batch: BatchInput,
+    payload_index: int,
+) -> tuple[str, int, int]:
+    """Порядок разноса: produce_by, сохранённый id раньше новой карточки, затем ключ."""
+    saved = isinstance(batch.id, int)
+    tie = int(batch.id) if saved else int(payload_index)
+    return (batch.produce_by, 0 if saved else 1, tie)
+
+
+def allocate_produced_to_batches(
+    batches: list[BatchInput],
+    produced: dict[int, int],
+) -> dict[int | str, list[int]]:
+    """Оставшийся qty каждой позиции партии после одного разноса produced.
+
+    Один выпуск марки закрывает партии этой plate_id по ``batch_allocation_sort_key``.
+    """
+    remaining: dict[int | str, list[int]] = {
+        batch.id: [max(0, int(item.qty)) for item in batch.items] for batch in batches
+    }
+    index_by_id = {batch.id: idx for idx, batch in enumerate(batches)}
+    by_plate: dict[int, list[tuple[BatchInput, int]]] = {}
+    for batch in batches:
+        for item_idx, item in enumerate(batch.items):
+            by_plate.setdefault(int(item.plate_id), []).append((batch, item_idx))
+
+    for plate_id, occurrences in by_plate.items():
+        occurrences.sort(
+            key=lambda pair: batch_allocation_sort_key(
+                pair[0], index_by_id[pair[0].id]
+            )
+        )
+        left = max(0, int(produced.get(plate_id, 0)))
+        for batch, item_idx in occurrences:
+            qty = remaining[batch.id][item_idx]
+            take = min(qty, left)
+            remaining[batch.id][item_idx] = qty - take
+            left -= take
+    return remaining
+
+
 def _batch_remaining_and_tracks(
     batch: BatchInput,
-    produced: dict[int, int],
+    remaining_items: list[int],
     *,
     capacity_buffer: float,
 ) -> tuple[int, int]:
     remaining_qty = 0
     remaining_length_m = 0.0
-    for item in batch.items:
-        rem = max(0, int(item.qty) - int(produced.get(item.plate_id, 0)))
+    for item, rem in zip(batch.items, remaining_items, strict=True):
         remaining_qty += rem
         remaining_length_m += rem * float(item.length_m)
 

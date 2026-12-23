@@ -33,6 +33,7 @@ const plates: OfferPlateForSchedule[] = [{ id: 1, plate_name: "ПБ 60-12-8", qt
 const batches: BatchDraft[] = [
   {
     key: "k1",
+    id: null,
     name: "Партия 1",
     deliver_from: "2026-04-01",
     deliver_to: "2026-04-10",

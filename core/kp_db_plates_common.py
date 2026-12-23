@@ -80,7 +80,34 @@ def _insert_completed_plate(
     production_day: int,
     row_nomenclature_id,
     plan_id: str | None = None,
+    origin_plate_id: int | None = None,
 ) -> None:
+    cur.execute("PRAGMA table_info(completed_plates)")
+    completed_cols = {row[1] for row in cur.fetchall()}
+    if "origin_plate_id" in completed_cols:
+        cur.execute(
+            """
+            INSERT INTO completed_plates (
+                kp_id, plate_name, length_m, width_m, load_class,
+                qty, completed_date, production_day, nomenclature_id, plan_id,
+                origin_plate_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                row_kp_id,
+                row_plate_name,
+                length_m,
+                row_width_m,
+                load_class,
+                deduct,
+                completed_date,
+                production_day,
+                row_nomenclature_id,
+                plan_id,
+                origin_plate_id,
+            ),
+        )
+        return
     cur.execute(
         """
         INSERT INTO completed_plates (
@@ -120,6 +147,7 @@ def _record_plate_completion(
     actor: str | None,
 ) -> None:
     plan_id = plan_ids[0] if plan_ids else None
+    origin_plate_id = _demand_key_for_plate_row(cur, row_id)
     _deduct_kp_plate_qty(cur, row_id, deduct)
     _insert_completed_plate(
         cur,
@@ -133,6 +161,7 @@ def _record_plate_completion(
         production_day=production_day,
         row_nomenclature_id=row_nomenclature_id,
         plan_id=plan_id,
+        origin_plate_id=origin_plate_id,
     )
     audit_append(
         cur,
@@ -146,7 +175,23 @@ def _record_plate_completion(
         qty=deduct,
         reason=PlateTransitionReason.SGP_SEND.value,
         actor=actor,
+        origin_plate_id=origin_plate_id,
+        length_m=length_m,
+        width_m=row_width_m,
+        load_class=load_class,
     )
+
+
+def _demand_key_for_plate_row(cur: sqlite3.Cursor, plate_id: int) -> int:
+    cur.execute(
+        "SELECT origin_plate_id FROM kp_plates WHERE id = ?",
+        (int(plate_id),),
+    )
+    row = cur.fetchone()
+    if row is None:
+        return int(plate_id)
+    origin = row[0]
+    return int(origin) if origin is not None else int(plate_id)
 
 
 def _purge_zero_qty_plates(cur: sqlite3.Cursor) -> None:
@@ -172,12 +217,13 @@ def insert_kp_plate_remainder_row(
         INSERT INTO kp_plates (
             kp_id, position_number, plate_name, length_m, width_m, load_class,
             qty, unit_weight, total_weight, discounted_price, status, plan_id, day_number,
-            concrete_grade, nomenclature_id, length_dm_raw
+            concrete_grade, nomenclature_id, length_dm_raw, origin_plate_id
         )
         SELECT
             kp_id, position_number, plate_name, length_m, width_m, load_class,
             ?, unit_weight, total_weight, discounted_price, ?, ?, ?,
-            concrete_grade, nomenclature_id, length_dm_raw
+            concrete_grade, nomenclature_id, length_dm_raw,
+            COALESCE(origin_plate_id, id)
         FROM kp_plates WHERE id = ?
         """,
         (remainder_qty, status, plan_id, day_number, source_plate_id),

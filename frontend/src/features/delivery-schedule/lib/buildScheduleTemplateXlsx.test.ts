@@ -15,6 +15,7 @@ const plate: OfferPlateForSchedule = {
 
 const batch = (qty: number): BatchDraft => ({
   key: "k1",
+  id: null,
   name: "Партия 1",
   deliver_from: "2026-04-01",
   deliver_to: "2026-04-10",

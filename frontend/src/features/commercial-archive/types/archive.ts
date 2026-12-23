@@ -50,6 +50,8 @@ export type ArchiveOfferListItem = {
 export type ArchivePlateItem = {
   /** kp_plates.id — нужен для графика поставки; может отсутствовать у агрегатов. */
   id?: number | null;
+  /** Ключ спроса после разреза плана; пусто, если строка сама есть ключ. */
+  origin_plate_id?: number | null;
   position_number: number | null;
   plate_name: string;
   length_m: number | null;

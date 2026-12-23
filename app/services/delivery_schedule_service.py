@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from app.core.settings import get_settings
-from app.domain.enums import KpStatus
+from app.domain.enums import KpStatus, PlateStatus, PlateTransitionReason
 from app.repositories.plan_repository import PlanRepository
 from app.schemas.delivery_schedule import (
     BatchDraftItemOut,
@@ -44,6 +44,40 @@ from core.work_calendar import is_working_day, load_extra_workdays, load_holiday
 
 logger = logging.getLogger(__name__)
 
+
+def load_produced_by_plate_id_for_kp(db_path: str, kp_id: int) -> dict[int, int]:
+    """Светофор и гейт: on_sgp на ключ спроса с потолком текущего живого qty.
+
+    После send_to_sgp ``kp_plates.qty`` уже уменьшен. Повторное вычитание полного
+    выпуска закрыло бы ещё нужный остаток, поэтому здесь produced режется текущим qty.
+    Разнос identity→ключ спроса идёт по списанной потребности, не по уже уменьшенному остатку.
+    """
+    service = DeliveryScheduleService(db_path=db_path)
+    plates = service._load_plates_meta(kp_id)
+    return service._load_produced_by_plate_id(kp_id, plates)
+
+
+def load_output_by_plate_id_for_kp(db_path: str, kp_id: int) -> dict[int, int]:
+    """Срочные и подложки: фактический on_sgp без потолка текущего qty.
+
+    Ключи — живые ``plate_id`` строк «в производстве», чтобы совпасть с backlog.
+    Сам выпуск берётся с ключа спроса, в том числе после purge и разреза плана.
+    Объём, уже лежащий в плане, закрывает ранние партии так же, как выпуск:
+    иначе после разреза до СГП остаток снова получает раннюю дату.
+    """
+    service = DeliveryScheduleService(db_path=db_path)
+    plates = service._load_plates_meta(kp_id)
+    produced_by_demand = service._load_produced_by_plate_id(
+        kp_id, plates, cap_to_remaining_qty=False
+    )
+    planned_by_demand = service._load_planned_qty_by_demand_id(kp_id)
+    covered = {
+        demand_id: int(produced_by_demand.get(demand_id, 0))
+        + int(planned_by_demand.get(demand_id, 0))
+        for demand_id in set(produced_by_demand) | set(planned_by_demand)
+    }
+    return service._map_demand_qty_to_live_plate_ids(kp_id, covered)
+
 ALLOWED_EDIT_KP_STATUSES: tuple[str, ...] = (
     KpStatus.IN_WORK.value,
     KpStatus.ON_SGP.value,
@@ -73,7 +107,7 @@ class DeliveryScheduleValidationError(DeliveryScheduleError):
 
 
 class DeliveryScheduleService:
-    """Полная замена партий (PUT) и чтение графика (GET) со светофором."""
+    """Upsert партий (PUT) и чтение графика (GET) со светофором."""
 
     def __init__(
         self,
@@ -136,7 +170,11 @@ class DeliveryScheduleService:
                 )
 
             plate_qty = self._load_plate_qty_map(cur, kp_id)
-            self._validate_batches_against_plates(payload, plate_qty)
+            save_ceiling = self._demand_save_ceiling(kp_id, plate_qty)
+            self._validate_batches_against_plates(payload, plate_qty, save_ceiling)
+            schedule = self._fetch_schedule(cur, kp_id)
+            schedule_id_for_ids = int(schedule["id"]) if schedule is not None else None
+            self._validate_batch_ids(cur, schedule_id_for_ids, payload)
             self._enforce_capacity_gate(
                 kp_id=kp_id,
                 payload=payload,
@@ -146,7 +184,7 @@ class DeliveryScheduleService:
 
             now = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
             schedule_id = self._upsert_schedule_header(cur, kp_id, payload, now)
-            self._replace_batches(cur, schedule_id, payload)
+            self._upsert_batches(cur, schedule_id, payload)
             conn.commit()
         except Exception:
             conn.rollback()
@@ -195,7 +233,7 @@ class DeliveryScheduleService:
                 )
             batch_inputs.append(
                 BatchInput(
-                    id=idx,
+                    id=int(batch.id) if batch.id is not None else f"unsaved:{idx}",
                     name=batch.name,
                     produce_by=batch.produce_by,
                     items=items_in,
@@ -486,6 +524,7 @@ class DeliveryScheduleService:
         )
 
     def _load_plates_meta(self, kp_id: int) -> dict[int, dict[str, Any]]:
+        """Метаданные ключей спроса: живой qty суммируется по origin_plate_id."""
         ensure_schema(self.db_path)
         conn = _connect(self.db_path)
         try:
@@ -493,7 +532,7 @@ class DeliveryScheduleService:
             cur = conn.cursor()
             cur.execute(
                 """
-                SELECT id, plate_name, qty, length_m, width_m, load_class
+                SELECT id, origin_plate_id, plate_name, qty, length_m, width_m, load_class
                 FROM kp_plates
                 WHERE kp_id = ?
                 """,
@@ -501,26 +540,130 @@ class DeliveryScheduleService:
             )
             result: dict[int, dict[str, Any]] = {}
             for row in cur.fetchall():
-                result[int(row["id"])] = {
-                    "plate_name": row["plate_name"],
-                    "qty": int(row["qty"] or 0),
-                    "length_m": row["length_m"],
-                    "width_m": row["width_m"],
-                    "load_class": row["load_class"],
-                }
+                demand_id = self._demand_plate_id(row["id"], row["origin_plate_id"])
+                qty = int(row["qty"] or 0)
+                current = result.get(demand_id)
+                if current is None:
+                    result[demand_id] = {
+                        "plate_name": row["plate_name"],
+                        "qty": qty,
+                        "length_m": row["length_m"],
+                        "width_m": row["width_m"],
+                        "load_class": row["load_class"],
+                    }
+                else:
+                    current["qty"] = int(current["qty"]) + qty
+            self._ensure_historical_demand_meta(cur, kp_id, result)
             return result
         finally:
             conn.close()
+
+    def _ensure_historical_demand_meta(
+        self,
+        cur: sqlite3.Cursor,
+        kp_id: int,
+        result: dict[int, dict[str, Any]],
+    ) -> None:
+        """Ключи спроса из партий и журнала остаются в мете после purge строки."""
+        cur.execute(
+            """
+            SELECT DISTINCT i.plate_id
+            FROM delivery_batch_item i
+            JOIN delivery_batch b ON b.id = i.batch_id
+            JOIN delivery_schedule s ON s.id = b.schedule_id
+            WHERE s.kp_id = ?
+            """,
+            (int(kp_id),),
+        )
+        demand_ids = {int(row[0]) for row in cur.fetchall()}
+        cur.execute(
+            """
+            SELECT plate_id, origin_plate_id, plate_name, length_m, width_m, load_class
+            FROM plate_status_log
+            WHERE kp_id = ?
+              AND reason = ?
+            """,
+            (int(kp_id), PlateTransitionReason.SGP_SEND.value),
+        )
+        log_names: dict[int, str] = {}
+        journal_identity: dict[int, tuple[Any, Any, Any]] = {}
+        for plate_id, origin_plate_id, plate_name, length_m, width_m, load_class in cur.fetchall():
+            demand_id = self._demand_plate_id(plate_id, origin_plate_id)
+            demand_ids.add(demand_id)
+            if plate_name and demand_id not in log_names:
+                log_names[demand_id] = str(plate_name)
+            if demand_id not in journal_identity and self._dims_known(
+                length_m, width_m, load_class
+            ):
+                journal_identity[demand_id] = (length_m, width_m, load_class)
+        warehouse_by_origin: dict[int, tuple[Any, Any, Any, Any]] = {}
+        cur.execute(
+            """
+            SELECT origin_plate_id, plate_name, length_m, width_m, load_class
+            FROM completed_plates
+            WHERE kp_id = ?
+            """,
+            (int(kp_id),),
+        )
+        warehouse_rows = cur.fetchall()
+        for origin_plate_id, plate_name, length_m, width_m, load_class in warehouse_rows:
+            if origin_plate_id is not None and str(origin_plate_id).strip() != "":
+                warehouse_by_origin[int(origin_plate_id)] = (
+                    plate_name,
+                    length_m,
+                    width_m,
+                    load_class,
+                )
+        for demand_id in demand_ids:
+            if demand_id in result:
+                continue
+            plate_name = log_names.get(demand_id)
+            length_m, width_m, load_class = (None, None, None)
+            if demand_id in journal_identity:
+                length_m, width_m, load_class = journal_identity[demand_id]
+            elif demand_id in warehouse_by_origin:
+                warehouse_name, length_m, width_m, load_class = warehouse_by_origin[
+                    demand_id
+                ]
+                if not plate_name and warehouse_name:
+                    plate_name = str(warehouse_name)
+            if not self._dims_known(length_m, width_m, load_class):
+                unique = self._unique_warehouse_identity_for_name(
+                    warehouse_rows, plate_name
+                )
+                if unique is not None:
+                    length_m, width_m, load_class = unique
+            result[demand_id] = {
+                "plate_name": plate_name,
+                "qty": 0,
+                "length_m": length_m,
+                "width_m": width_m,
+                "load_class": load_class,
+            }
 
     def _load_produced_by_plate_id(
         self,
         kp_id: int,
         plates: dict[int, dict[str, Any]],
+        *,
+        cap_to_remaining_qty: bool = True,
     ) -> dict[int, int]:
-        """produced[plate_id]: on_sgp по identity, распределённый пропорционально qty.
+        """produced[demand_plate_id]: on_sgp по identity, разложенный на ключ спроса.
 
-        Сумма allocated по группе = min(on_sgp, Σ qty); без дублирования полного
-        on_sgp на каждый plate_id одной марки.
+        ``completed_plates`` хранит только identity, без ``plate_id``. Живой
+        ``send_to_sgp`` пишет списанную строку в ``plate_status_log`` (``sgp_send``),
+        включая уже удалённые ``plate_id``. Вес ключа — net-журнал
+        ``Σ sgp_send − Σ sgp_unlink + Σ sgp_relink``: после возврата одной строки выпуск не
+        делится по историческим отправкам соседней потребности, а relink снова
+        открывает лот того же ключа.
+
+        Если журнал марки уже есть, текущий остаток qty не используется как вес.
+        Если журнала нет (seed без списания), остаётся пропорциональный разнос
+        по текущему qty живых ключей спроса.
+
+        Светофор (cap_to_remaining_qty=True): после разноса produced режется
+        текущим живым qty потребности, чтобы не вычесть полный выпуск повторно.
+        Срочные/подложки (False): фактический on_sgp без этого потолка.
         """
         try:
             positions = KpReadinessService(db_path=self.db_path).list_positions(kp_id)
@@ -538,6 +681,9 @@ class DeliveryScheduleService:
             )
             by_identity[key] = int(pos.on_sgp or 0)
 
+        sgp_send = self._load_sgp_net_qty_by_demand_id(kp_id)
+        journal_identities = self._load_sgp_send_identities(kp_id)
+
         groups: dict[tuple[Any, ...], list[tuple[int, int]]] = {}
         for plate_id, meta in plates.items():
             key = self._plate_identity_key(
@@ -552,22 +698,275 @@ class DeliveryScheduleService:
         produced: dict[int, int] = {}
         for key, members in groups.items():
             on_sgp = by_identity.get(key, 0)
-            qtys = [q for _, q in members]
-            allocated = self._allocate_largest_remainder(on_sgp, qtys)
-            for (plate_id, _), alloc in zip(members, allocated, strict=True):
-                produced[plate_id] = alloc
+            remaining_qtys = [q for _, q in members]
+            log_weights = [int(sgp_send.get(pid, 0)) for pid, _ in members]
+            journal_exists = key in journal_identities or sum(log_weights) > 0
+            if journal_exists:
+                allocated = self._allocate_largest_remainder(
+                    on_sgp, log_weights, cap_to_weights=False
+                )
+            elif cap_to_remaining_qty:
+                allocated = self._allocate_largest_remainder(on_sgp, remaining_qtys)
+            else:
+                weights = (
+                    remaining_qtys
+                    if sum(remaining_qtys) > 0
+                    else [1] * len(members)
+                )
+                allocated = self._allocate_largest_remainder(
+                    on_sgp, weights, cap_to_weights=False
+                )
+            for (plate_id, qty), alloc in zip(members, allocated, strict=True):
+                value = int(alloc)
+                if cap_to_remaining_qty:
+                    value = min(value, int(qty))
+                produced[plate_id] = value
         return produced
 
+    def _load_sgp_net_qty_by_demand_id(self, kp_id: int) -> dict[int, int]:
+        """Сколько штук ключа спроса ещё лежит на СГП: send минус unlink плюс relink."""
+        ensure_schema(self.db_path)
+        conn = _connect(self.db_path)
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                SELECT plate_id, origin_plate_id, reason, COALESCE(SUM(qty), 0)
+                FROM plate_status_log
+                WHERE kp_id = ?
+                  AND reason IN (?, ?, ?)
+                  AND plate_id IS NOT NULL
+                GROUP BY plate_id, origin_plate_id, reason
+                """,
+                (
+                    int(kp_id),
+                    PlateTransitionReason.SGP_SEND.value,
+                    PlateTransitionReason.SGP_UNLINK.value,
+                    PlateTransitionReason.SGP_RELINK.value,
+                ),
+            )
+            totals: dict[int, int] = {}
+            for plate_id, origin_plate_id, reason, qty in cur.fetchall():
+                demand_id = self._demand_plate_id(plate_id, origin_plate_id)
+                delta = int(qty or 0)
+                if str(reason) == PlateTransitionReason.SGP_UNLINK.value:
+                    delta = -delta
+                totals[demand_id] = totals.get(demand_id, 0) + delta
+            return {
+                demand_id: max(0, qty) for demand_id, qty in totals.items()
+            }
+        finally:
+            conn.close()
+
+    def _load_sgp_send_identities(self, kp_id: int) -> set[tuple[Any, ...]]:
+        """Марки, по которым журнал sgp_send уже есть, даже если строка удалена."""
+        ensure_schema(self.db_path)
+        conn = _connect(self.db_path)
+        try:
+            conn.row_factory = sqlite3.Row
+            cur = conn.cursor()
+            plates = {}
+            cur.execute(
+                """
+                SELECT id, origin_plate_id, plate_name, length_m, width_m, load_class
+                FROM kp_plates
+                WHERE kp_id = ?
+                """,
+                (int(kp_id),),
+            )
+            for row in cur.fetchall():
+                demand_id = self._demand_plate_id(row["id"], row["origin_plate_id"])
+                plates[demand_id] = row
+            cur.execute(
+                """
+                SELECT plate_id, origin_plate_id, plate_name, length_m, width_m, load_class
+                FROM plate_status_log
+                WHERE kp_id = ?
+                  AND reason = ?
+                """,
+                (int(kp_id), PlateTransitionReason.SGP_SEND.value),
+            )
+            log_rows = cur.fetchall()
+            cur.execute(
+                """
+                SELECT origin_plate_id, plate_name, length_m, width_m, load_class
+                FROM completed_plates
+                WHERE kp_id = ?
+                """,
+                (int(kp_id),),
+            )
+            completed_rows = cur.fetchall()
+            warehouse_by_origin = {
+                int(origin): (name, length_m, width_m, load_class)
+                for origin, name, length_m, width_m, load_class in completed_rows
+                if origin is not None and str(origin).strip() != ""
+            }
+            identities: set[tuple[Any, ...]] = set()
+            for plate_id, origin_plate_id, plate_name, log_length, log_width, log_load in log_rows:
+                demand_id = self._demand_plate_id(plate_id, origin_plate_id)
+                live = plates.get(demand_id)
+                if live is not None:
+                    identities.add(
+                        self._plate_identity_key(
+                            live["plate_name"],
+                            live["length_m"],
+                            live["width_m"],
+                            live["load_class"],
+                        )
+                    )
+                    continue
+                length_m, width_m, load_class = (log_length, log_width, log_load)
+                if not self._dims_known(length_m, width_m, load_class):
+                    warehouse = warehouse_by_origin.get(demand_id)
+                    if warehouse is not None:
+                        warehouse_name, length_m, width_m, load_class = warehouse
+                        if not plate_name and warehouse_name:
+                            plate_name = warehouse_name
+                if not self._dims_known(length_m, width_m, load_class):
+                    unique = self._unique_warehouse_identity_for_name(
+                        completed_rows, plate_name
+                    )
+                    if unique is not None:
+                        length_m, width_m, load_class = unique
+                identities.add(
+                    self._plate_identity_key(
+                        plate_name, length_m, width_m, load_class
+                    )
+                )
+            return identities
+        finally:
+            conn.close()
+
+    def _map_demand_qty_to_live_plate_ids(
+        self,
+        kp_id: int,
+        produced_by_demand: dict[int, int],
+    ) -> dict[int, int]:
+        """Переносит выпуск ключа спроса на живые plate_id backlog.
+
+        Владелец — строка «в производстве», если она есть: после разреза
+        исходный ключ может остаться в плане, а срочные читают остаток.
+        """
+        ensure_schema(self.db_path)
+        conn = _connect(self.db_path)
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                SELECT id, origin_plate_id, status
+                FROM kp_plates
+                WHERE kp_id = ?
+                """,
+                (int(kp_id),),
+            )
+            live_rows = [
+                (
+                    int(plate_id),
+                    self._demand_plate_id(plate_id, origin_plate_id),
+                    str(status or ""),
+                )
+                for plate_id, origin_plate_id, status in cur.fetchall()
+            ]
+        finally:
+            conn.close()
+
+        in_production = PlateStatus.IN_PRODUCTION.value
+        owner_by_demand: dict[int, int] = {}
+        for plate_id, demand_id, status in live_rows:
+            current = owner_by_demand.get(demand_id)
+            if current is None:
+                owner_by_demand[demand_id] = plate_id
+                continue
+            current_status = next(
+                row_status
+                for row_id, _demand, row_status in live_rows
+                if row_id == current
+            )
+            challenger_prod = status == in_production
+            current_prod = current_status == in_production
+            if challenger_prod and not current_prod:
+                owner_by_demand[demand_id] = plate_id
+            elif challenger_prod == current_prod and (
+                plate_id == demand_id
+                or (current != demand_id and plate_id < current)
+            ):
+                owner_by_demand[demand_id] = plate_id
+
+        mapped: dict[int, int] = {}
+        for plate_id, demand_id, _status in live_rows:
+            if owner_by_demand.get(demand_id) == plate_id:
+                mapped[plate_id] = int(produced_by_demand.get(demand_id, 0))
+            else:
+                mapped[plate_id] = 0
+        return mapped
+
+    def _load_planned_qty_by_demand_id(self, kp_id: int) -> dict[int, int]:
+        """Сколько штук ключа спроса уже лежит в плане и ещё не ушло на СГП."""
+        ensure_schema(self.db_path)
+        conn = _connect(self.db_path)
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                SELECT id, origin_plate_id, qty
+                FROM kp_plates
+                WHERE kp_id = ?
+                  AND status = ?
+                  AND plan_id IS NOT NULL
+                  AND plan_id != ''
+                """,
+                (int(kp_id), PlateStatus.IN_PLAN.value),
+            )
+            totals: dict[int, int] = {}
+            for plate_id, origin_plate_id, qty in cur.fetchall():
+                demand_id = self._demand_plate_id(plate_id, origin_plate_id)
+                totals[demand_id] = totals.get(demand_id, 0) + int(qty or 0)
+            return totals
+        finally:
+            conn.close()
+
+    def _demand_save_ceiling(
+        self,
+        kp_id: int,
+        plate_qty: dict[int, dict[str, Any]],
+    ) -> dict[int, int]:
+        """Потолок PUT: живой qty ключа плюс текущий on_sgp того же ключа."""
+        plates_meta = self._load_plates_meta(kp_id)
+        on_sgp = self._load_produced_by_plate_id(
+            kp_id, plates_meta, cap_to_remaining_qty=False
+        )
+        ceiling: dict[int, int] = {}
+        demand_ids = set(plate_qty) | set(plates_meta) | set(on_sgp)
+        for demand_id in demand_ids:
+            live = int((plate_qty.get(demand_id) or {}).get("qty") or 0)
+            ceiling[int(demand_id)] = live + int(on_sgp.get(demand_id, 0))
+        return ceiling
+
     @staticmethod
-    def _allocate_largest_remainder(total: int, weights: list[int]) -> list[int]:
-        """Пропорциональное целое распределение: Σ result = min(total, Σ weights)."""
+    def _demand_plate_id(plate_id: Any, origin_plate_id: Any) -> int:
+        if origin_plate_id is not None and str(origin_plate_id).strip() != "":
+            return int(origin_plate_id)
+        return int(plate_id)
+
+    @staticmethod
+    def _allocate_largest_remainder(
+        total: int,
+        weights: list[int],
+        *,
+        cap_to_weights: bool = True,
+    ) -> list[int]:
+        """Пропорциональное целое распределение.
+
+        При cap_to_weights Σ result = min(total, Σ weights); иначе Σ result = total,
+        если Σ weights > 0.
+        """
         n = len(weights)
         if n == 0:
             return []
         sum_w = sum(weights)
         if total <= 0 or sum_w <= 0:
             return [0] * n
-        capped = min(int(total), sum_w)
+        capped = min(int(total), sum_w) if cap_to_weights else int(total)
         exact = [capped * w / sum_w for w in weights]
         floors = [int(x) for x in exact]
         leftover = capped - sum(floors)
@@ -578,6 +977,40 @@ class DeliveryScheduleService:
         for i in order[:leftover]:
             floors[i] += 1
         return floors
+
+    @staticmethod
+    def _dims_known(length_m: Any, width_m: Any, load_class: Any) -> bool:
+        return length_m is not None and width_m is not None and load_class is not None
+
+    @staticmethod
+    def _unique_warehouse_identity_for_name(
+        warehouse_rows: list[Any],
+        plate_name: Any,
+    ) -> tuple[Any, Any, Any] | None:
+        """Одна известная identity марки на складе; две длины не выбираем."""
+        target = str(plate_name or "")
+        if not target:
+            return None
+        identities: dict[tuple[Any, ...], tuple[Any, Any, Any]] = {}
+        for row in warehouse_rows:
+            name = row[1]
+            length_m, width_m, load_class = row[2], row[3], row[4]
+            if str(name or "") != target:
+                continue
+            if not DeliveryScheduleService._dims_known(length_m, width_m, load_class):
+                continue
+            try:
+                key = (
+                    round(float(length_m), 3),
+                    round(float(width_m), 3),
+                    int(load_class),
+                )
+            except (TypeError, ValueError):
+                continue
+            identities[key] = (length_m, width_m, load_class)
+        if len(identities) == 1:
+            return next(iter(identities.values()))
+        return None
 
     @staticmethod
     def _plate_identity_key(
@@ -679,7 +1112,7 @@ class DeliveryScheduleService:
     def _load_plate_qty_map(cur: sqlite3.Cursor, kp_id: int) -> dict[int, dict[str, Any]]:
         cur.execute(
             """
-            SELECT id, plate_name, qty
+            SELECT id, origin_plate_id, plate_name, qty
             FROM kp_plates
             WHERE kp_id = ?
             """,
@@ -687,32 +1120,75 @@ class DeliveryScheduleService:
         )
         result: dict[int, dict[str, Any]] = {}
         for row in cur.fetchall():
-            result[int(row["id"])] = {
-                "plate_name": row["plate_name"],
-                "qty": int(row["qty"]),
-            }
+            demand_id = DeliveryScheduleService._demand_plate_id(
+                row["id"], row["origin_plate_id"]
+            )
+            current = result.get(demand_id)
+            if current is None:
+                result[demand_id] = {
+                    "plate_name": row["plate_name"],
+                    "qty": int(row["qty"]),
+                }
+            else:
+                current["qty"] = int(current["qty"]) + int(row["qty"])
+        cur.execute(
+            """
+            SELECT DISTINCT i.plate_id
+            FROM delivery_batch_item i
+            JOIN delivery_batch b ON b.id = i.batch_id
+            JOIN delivery_schedule s ON s.id = b.schedule_id
+            WHERE s.kp_id = ?
+            """,
+            (int(kp_id),),
+        )
+        for (plate_id,) in cur.fetchall():
+            demand_id = int(plate_id)
+            result.setdefault(
+                demand_id,
+                {"plate_name": None, "qty": 0},
+            )
         return result
 
     @staticmethod
     def _load_kp_plates_for_import(
         cur: sqlite3.Cursor, kp_id: int
     ) -> list[dict[str, Any]]:
-        """Список позиций КП для ``parse_template`` (ключ ``id`` + ``plate_name``)."""
+        """Позиции КП для шаблона и импорта: ключ спроса, qty сложен по origin."""
         cur.execute(
             """
-            SELECT id, plate_name, qty, length_m, width_m, load_class
+            SELECT id, origin_plate_id, plate_name, qty, length_m, width_m, load_class
             FROM kp_plates
             WHERE kp_id = ?
             ORDER BY id ASC
             """,
             (int(kp_id),),
         )
-        return [dict(row) for row in cur.fetchall()]
+        aggregated: dict[int, dict[str, Any]] = {}
+        order: list[int] = []
+        for row in cur.fetchall():
+            demand_id = DeliveryScheduleService._demand_plate_id(
+                row["id"], row["origin_plate_id"]
+            )
+            current = aggregated.get(demand_id)
+            if current is None:
+                aggregated[demand_id] = {
+                    "id": demand_id,
+                    "plate_name": row["plate_name"],
+                    "qty": int(row["qty"] or 0),
+                    "length_m": row["length_m"],
+                    "width_m": row["width_m"],
+                    "load_class": row["load_class"],
+                }
+                order.append(demand_id)
+                continue
+            current["qty"] = int(current["qty"]) + int(row["qty"] or 0)
+        return [aggregated[demand_id] for demand_id in order]
 
     @staticmethod
     def _validate_batches_against_plates(
         payload: DeliverySchedulePut,
         plate_qty: dict[int, dict[str, Any]],
+        save_ceiling: dict[int, int] | None = None,
     ) -> None:
         totals: dict[int, int] = {}
         for batch in payload.batches:
@@ -725,7 +1201,12 @@ class DeliveryScheduleService:
                 totals[plate_id] = totals.get(plate_id, 0) + int(item.qty)
 
         for plate_id, total in totals.items():
-            allowed = int(plate_qty[plate_id]["qty"])
+            live = int(plate_qty[plate_id]["qty"])
+            allowed = (
+                int(save_ceiling[plate_id])
+                if save_ceiling is not None and plate_id in save_ceiling
+                else live
+            )
             if total > allowed:
                 name = plate_qty[plate_id]["plate_name"] or f"#{plate_id}"
                 raise DeliveryScheduleValidationError(
@@ -773,17 +1254,102 @@ class DeliveryScheduleService:
         return int(cur.lastrowid)
 
     @staticmethod
-    def _replace_batches(
+    def _existing_batch_ids(cur: sqlite3.Cursor, schedule_id: int | None) -> set[int]:
+        if schedule_id is None:
+            return set()
+        cur.execute(
+            "SELECT id FROM delivery_batch WHERE schedule_id = ?",
+            (int(schedule_id),),
+        )
+        return {int(row["id"] if isinstance(row, sqlite3.Row) else row[0]) for row in cur.fetchall()}
+
+    @classmethod
+    def _validate_batch_ids(
+        cls,
+        cur: sqlite3.Cursor,
+        schedule_id: int | None,
+        payload: DeliverySchedulePut,
+    ) -> None:
+        existing = cls._existing_batch_ids(cur, schedule_id)
+        seen: set[int] = set()
+        for batch in payload.batches:
+            if batch.id is None:
+                continue
+            batch_id = int(batch.id)
+            if batch_id in seen:
+                raise DeliveryScheduleValidationError("повтор номера партии")
+            if batch_id not in existing:
+                raise DeliveryScheduleValidationError(
+                    "партия не принадлежит этому графику"
+                )
+            seen.add(batch_id)
+
+    @staticmethod
+    def _insert_batch_items(
+        cur: sqlite3.Cursor,
+        batch_id: int,
+        batch: Any,
+    ) -> None:
+        for item in batch.items:
+            cur.execute(
+                """
+                INSERT INTO delivery_batch_item (batch_id, plate_id, qty)
+                VALUES (?, ?, ?)
+                """,
+                (batch_id, int(item.plate_id), int(item.qty)),
+            )
+
+    @classmethod
+    def _upsert_batches(
+        cls,
         cur: sqlite3.Cursor,
         schedule_id: int,
         payload: DeliverySchedulePut,
     ) -> None:
-        cur.execute(
-            "DELETE FROM delivery_batch WHERE schedule_id = ?",
-            (int(schedule_id),),
-        )
+        kept_ids: list[int] = []
         for index, batch in enumerate(payload.batches):
             sort_order = int(batch.sort_order) if batch.sort_order is not None else index
+            if batch.id is not None:
+                batch_id = int(batch.id)
+                cur.execute(
+                    """
+                    UPDATE delivery_batch
+                    SET name = ?,
+                        deliver_from = ?,
+                        deliver_to = ?,
+                        produce_by = ?,
+                        sort_order = ?
+                    WHERE id = ? AND schedule_id = ?
+                    """,
+                    (
+                        batch.name,
+                        batch.deliver_from,
+                        batch.deliver_to,
+                        batch.produce_by,
+                        sort_order,
+                        batch_id,
+                        int(schedule_id),
+                    ),
+                )
+                if cur.rowcount != 1:
+                    raise DeliveryScheduleValidationError(
+                        "партия не принадлежит этому графику"
+                    )
+                cur.execute(
+                    """
+                    DELETE FROM delivery_batch_item
+                    WHERE batch_id = ?
+                      AND EXISTS (
+                          SELECT 1 FROM delivery_batch
+                          WHERE id = ? AND schedule_id = ?
+                      )
+                    """,
+                    (batch_id, batch_id, int(schedule_id)),
+                )
+                cls._insert_batch_items(cur, batch_id, batch)
+                kept_ids.append(batch_id)
+                continue
+
             cur.execute(
                 """
                 INSERT INTO delivery_batch (
@@ -801,14 +1367,23 @@ class DeliveryScheduleService:
                 ),
             )
             batch_id = int(cur.lastrowid)
-            for item in batch.items:
-                cur.execute(
-                    """
-                    INSERT INTO delivery_batch_item (batch_id, plate_id, qty)
-                    VALUES (?, ?, ?)
-                    """,
-                    (batch_id, int(item.plate_id), int(item.qty)),
-                )
+            cls._insert_batch_items(cur, batch_id, batch)
+            kept_ids.append(batch_id)
+
+        if kept_ids:
+            placeholders = ",".join("?" for _ in kept_ids)
+            cur.execute(
+                f"""
+                DELETE FROM delivery_batch
+                WHERE schedule_id = ? AND id NOT IN ({placeholders})
+                """,
+                (int(schedule_id), *kept_ids),
+            )
+        else:
+            cur.execute(
+                "DELETE FROM delivery_batch WHERE schedule_id = ?",
+                (int(schedule_id),),
+            )
 
     def _build_view(
         self,
@@ -834,7 +1409,23 @@ class DeliveryScheduleService:
                 SELECT
                     i.plate_id,
                     i.qty,
-                    p.plate_name
+                    COALESCE(
+                        p.plate_name,
+                        (
+                            SELECT p2.plate_name
+                            FROM kp_plates p2
+                            WHERE p2.origin_plate_id = i.plate_id
+                            LIMIT 1
+                        ),
+                        (
+                            SELECT l.plate_name
+                            FROM plate_status_log l
+                            WHERE l.plate_id = i.plate_id
+                               OR l.origin_plate_id = i.plate_id
+                            ORDER BY l.id DESC
+                            LIMIT 1
+                        )
+                    ) AS plate_name
                 FROM delivery_batch_item i
                 LEFT JOIN kp_plates p ON p.id = i.plate_id
                 WHERE i.batch_id = ?

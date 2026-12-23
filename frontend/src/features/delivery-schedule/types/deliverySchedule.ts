@@ -18,6 +18,7 @@ export type BatchItemOut = {
 };
 
 export type BatchIn = {
+  id?: number | null;
   name: string;
   deliver_from: string;
   deliver_to: string;

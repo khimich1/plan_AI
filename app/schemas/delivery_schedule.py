@@ -37,6 +37,7 @@ class BatchItemOut(BaseModel):
 
 
 class BatchIn(BaseModel):
+    id: int | None = Field(default=None, ge=1)
     name: str = Field(min_length=1)
     deliver_from: str
     deliver_to: str
@@ -84,7 +85,7 @@ class BatchOut(BaseModel):
 
 
 class DeliverySchedulePut(BaseModel):
-    """Полная замена партий (идемпотентный PUT)."""
+    """Полный набор партий: известный id обновляется, без id создаётся, отсутствующий id удаляется."""
 
     invoice_number: str | None = None
     contract_number: str | None = None

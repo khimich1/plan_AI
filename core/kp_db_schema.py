@@ -1278,18 +1278,23 @@ def _init_delivery_schedule_schema(cur: sqlite3.Cursor) -> None:
         )
     ''')
 
-    # Таблица 12: delivery_batch_item — позиция партии (плита КП + количество)
-    # Инвариант Σ qty ≤ kp_plates.qty проверяется в сервисе, не в БД
-    cur.execute('''
-        CREATE TABLE IF NOT EXISTS delivery_batch_item (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            batch_id INTEGER NOT NULL,
-            plate_id INTEGER NOT NULL,
-            qty INTEGER NOT NULL CHECK (qty >= 1),
-            FOREIGN KEY (batch_id) REFERENCES delivery_batch(id) ON DELETE CASCADE,
-            FOREIGN KEY (plate_id) REFERENCES kp_plates(id) ON DELETE CASCADE
-        )
-    ''')
+    # Таблица 12: delivery_batch_item — позиция партии (ключ спроса + количество)
+    # plate_id — ключ спроса на момент сохранения. Это не живой FK на kp_plates:
+    # purge строки после СГП не должен стирать состав партии.
+    # Инвариант Σ qty ≤ обещание потребности проверяется в сервисе, не в БД.
+    # Пустой CREATE нельзя выполнять, пока leftover durable хранит состав:
+    # иначе обрыв после DROP затрёт позиции партий.
+    _restore_delivery_batch_item_durable(cur)
+    if not _table_exists(cur, "delivery_batch_item"):
+        cur.execute('''
+            CREATE TABLE delivery_batch_item (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                batch_id INTEGER NOT NULL,
+                plate_id INTEGER NOT NULL,
+                qty INTEGER NOT NULL CHECK (qty >= 1),
+                FOREIGN KEY (batch_id) REFERENCES delivery_batch(id) ON DELETE CASCADE
+            )
+        ''')
 
     cur.execute(
         'CREATE INDEX IF NOT EXISTS idx_delivery_batch_schedule '
@@ -1303,6 +1308,555 @@ def _init_delivery_schedule_schema(cur: sqlite3.Cursor) -> None:
         'CREATE INDEX IF NOT EXISTS idx_delivery_batch_item_plate '
         'ON delivery_batch_item(plate_id)'
     )
+    _migrate_delivery_batch_item_drop_plate_fk(cur)
+    _ensure_origin_plate_id_columns(cur)
+    _backfill_journal_identity_dims(cur)
+    _backfill_origin_plate_id(cur)
+    _backfill_completed_plates_origin(cur)
+
+
+def _table_exists(cur: sqlite3.Cursor, name: str) -> bool:
+    cur.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+        (name,),
+    )
+    return cur.fetchone() is not None
+
+
+def _table_count(cur: sqlite3.Cursor, name: str) -> int:
+    cur.execute(f"SELECT COUNT(*) FROM {name}")
+    row = cur.fetchone()
+    return int(row[0] if row is not None else 0)
+
+
+def _batch_item_refs_plates(cur: sqlite3.Cursor) -> bool:
+    if not _table_exists(cur, "delivery_batch_item"):
+        return False
+    cur.execute("PRAGMA foreign_key_list(delivery_batch_item)")
+    return any(str(row[2]) == "kp_plates" for row in cur.fetchall())
+
+
+def _ensure_delivery_batch_item_indexes(cur: sqlite3.Cursor) -> None:
+    cur.execute(
+        "CREATE INDEX IF NOT EXISTS idx_delivery_batch_item_batch "
+        "ON delivery_batch_item(batch_id)"
+    )
+    cur.execute(
+        "CREATE INDEX IF NOT EXISTS idx_delivery_batch_item_plate "
+        "ON delivery_batch_item(plate_id)"
+    )
+
+
+def _restore_delivery_batch_item_durable(cur: sqlite3.Cursor) -> None:
+    """Восстанавливает состав партий после обрыва пересборки."""
+    if not _table_exists(cur, "delivery_batch_item_durable"):
+        return
+
+    print("[DB] Миграция: восстанавливаем delivery_batch_item из durable...")
+    cur.connection.commit()
+    cur.execute("PRAGMA foreign_keys = OFF")
+    try:
+        items_exist = _table_exists(cur, "delivery_batch_item")
+        durable_n = _table_count(cur, "delivery_batch_item_durable")
+        if not items_exist:
+            cur.execute(
+                "ALTER TABLE delivery_batch_item_durable RENAME TO delivery_batch_item"
+            )
+        else:
+            items_n = _table_count(cur, "delivery_batch_item")
+            cascade = _batch_item_refs_plates(cur)
+            use_durable = cascade and durable_n >= items_n and durable_n > 0
+            empty_items = (not cascade) and items_n == 0 and durable_n > 0
+            if use_durable or empty_items:
+                cur.execute("DROP TABLE delivery_batch_item")
+                cur.execute(
+                    "ALTER TABLE delivery_batch_item_durable "
+                    "RENAME TO delivery_batch_item"
+                )
+            else:
+                cur.execute("DROP TABLE delivery_batch_item_durable")
+        if _table_exists(cur, "delivery_batch_item"):
+            _ensure_delivery_batch_item_indexes(cur)
+        cur.connection.commit()
+    except Exception:
+        cur.connection.rollback()
+        raise
+    finally:
+        cur.execute("PRAGMA foreign_keys = ON")
+    print("[DB] ✅ Состав delivery_batch_item восстановлен после обрыва")
+
+
+def _ensure_origin_plate_id_columns(cur: sqlite3.Cursor) -> None:
+    """Ключ спроса после разреза плана и после purge строки КП."""
+    cur.execute("PRAGMA table_info(kp_plates)")
+    plate_cols = {row[1] for row in cur.fetchall()}
+    if "origin_plate_id" not in plate_cols:
+        print("[DB] Миграция: добавляем колонку origin_plate_id в kp_plates...")
+        cur.execute("ALTER TABLE kp_plates ADD COLUMN origin_plate_id INTEGER")
+        print("[DB] ✅ Колонка origin_plate_id добавлена в kp_plates")
+    cur.execute(
+        "CREATE INDEX IF NOT EXISTS idx_kp_plates_origin "
+        "ON kp_plates(origin_plate_id)"
+    )
+
+    cur.execute("PRAGMA table_info(plate_status_log)")
+    log_cols = {row[1] for row in cur.fetchall()}
+    if "origin_plate_id" not in log_cols:
+        print("[DB] Миграция: добавляем колонку origin_plate_id в plate_status_log...")
+        cur.execute("ALTER TABLE plate_status_log ADD COLUMN origin_plate_id INTEGER")
+        print("[DB] ✅ Колонка origin_plate_id добавлена в plate_status_log")
+        log_cols.add("origin_plate_id")
+    for col_name, col_type in (
+        ("length_m", "REAL"),
+        ("width_m", "REAL"),
+        ("load_class", "INTEGER"),
+    ):
+        if col_name not in log_cols:
+            print(f"[DB] Миграция: добавляем колонку {col_name} в plate_status_log...")
+            cur.execute(f"ALTER TABLE plate_status_log ADD COLUMN {col_name} {col_type}")
+            print(f"[DB] ✅ Колонка {col_name} добавлена в plate_status_log")
+
+    cur.execute("PRAGMA table_info(completed_plates)")
+    completed_cols = {row[1] for row in cur.fetchall()}
+    if completed_cols and "origin_plate_id" not in completed_cols:
+        print("[DB] Миграция: добавляем колонку origin_plate_id в completed_plates...")
+        cur.execute("ALTER TABLE completed_plates ADD COLUMN origin_plate_id INTEGER")
+        print("[DB] ✅ Колонка origin_plate_id добавлена в completed_plates")
+    if completed_cols:
+        cur.execute(
+            "CREATE INDEX IF NOT EXISTS idx_completed_origin "
+            "ON completed_plates(origin_plate_id)"
+        )
+
+
+def _mark_identity_key(
+    plate_name: object,
+    length_m: object,
+    width_m: object,
+    load_class: object,
+) -> tuple[object, ...]:
+    try:
+        length_key = round(float(length_m or 0), 3)
+    except (TypeError, ValueError):
+        length_key = 0.0
+    try:
+        width_key = round(float(width_m or 0), 3)
+    except (TypeError, ValueError):
+        width_key = 0.0
+    return (str(plate_name or ""), length_key, width_key, load_class)
+
+
+def _dims_known(length_m: object, width_m: object, load_class: object) -> bool:
+    return length_m is not None and width_m is not None and load_class is not None
+
+
+def _known_mark_identity_key(
+    plate_name: object,
+    length_m: object,
+    width_m: object,
+    load_class: object,
+) -> tuple[object, ...] | None:
+    """Identity только при известных размерах: NULL не считается совпадением."""
+    if not _dims_known(length_m, width_m, load_class):
+        return None
+    try:
+        return (
+            str(plate_name or ""),
+            round(float(length_m), 3),
+            round(float(width_m), 3),
+            int(load_class),
+        )
+    except (TypeError, ValueError):
+        return None
+
+
+def _plan_token(plan_id: object) -> str:
+    return str(plan_id or "").strip()
+
+
+def _backfill_journal_identity_dims(cur: sqlite3.Cursor) -> None:
+    """Заполняет пустые размеры журнала. Уже записанные значения не трогает."""
+    cur.execute("PRAGMA table_info(plate_status_log)")
+    log_cols = {row[1] for row in cur.fetchall()}
+    if not {"length_m", "width_m", "load_class"} <= log_cols:
+        return
+
+    cur.execute("PRAGMA table_info(kp_plates)")
+    plate_cols = {row[1] for row in cur.fetchall()}
+    if {"length_m", "width_m", "load_class"} <= plate_cols:
+        cur.execute(
+            """
+            UPDATE plate_status_log
+            SET
+                length_m = COALESCE(
+                    length_m,
+                    (SELECT p.length_m FROM kp_plates p WHERE p.id = plate_status_log.plate_id)
+                ),
+                width_m = COALESCE(
+                    width_m,
+                    (SELECT p.width_m FROM kp_plates p WHERE p.id = plate_status_log.plate_id)
+                ),
+                load_class = COALESCE(
+                    load_class,
+                    (SELECT p.load_class FROM kp_plates p WHERE p.id = plate_status_log.plate_id)
+                )
+            WHERE plate_id IS NOT NULL
+              AND (length_m IS NULL OR width_m IS NULL OR load_class IS NULL)
+              AND EXISTS (
+                  SELECT 1 FROM kp_plates p WHERE p.id = plate_status_log.plate_id
+              )
+            """
+        )
+
+    if not _table_exists(cur, "completed_plates"):
+        return
+    cur.execute("PRAGMA table_info(completed_plates)")
+    completed_cols = {row[1] for row in cur.fetchall()}
+    if not {"kp_id", "plate_name", "length_m", "width_m", "load_class"} <= completed_cols:
+        return
+    plan_expr = "plan_id" if "plan_id" in completed_cols else "NULL"
+    cur.execute(
+        f"""
+        SELECT kp_id, plate_name, length_m, width_m, load_class, {plan_expr}
+        FROM completed_plates
+        WHERE kp_id IS NOT NULL
+        """
+    )
+    warehouse_rows = cur.fetchall()
+    log_plan_expr = "plan_id" if "plan_id" in log_cols else "NULL"
+    cur.execute(
+        f"""
+        SELECT id, kp_id, plate_id, plate_name, {log_plan_expr},
+               length_m, width_m, load_class
+        FROM plate_status_log
+        WHERE plate_id IS NOT NULL
+          AND (length_m IS NULL OR width_m IS NULL OR load_class IS NULL)
+        """
+    )
+    for log_id, kp_id, plate_id, plate_name, plan_id, length_m, width_m, load_class in cur.fetchall():
+        cur.execute("SELECT 1 FROM kp_plates WHERE id = ?", (int(plate_id),))
+        if cur.fetchone() is not None:
+            continue
+        unique = _unique_warehouse_identity_for_legacy_send(
+            warehouse_rows,
+            kp_id=int(kp_id),
+            plate_name=plate_name,
+            plan_id=plan_id,
+        )
+        if unique is None:
+            continue
+        fill_length, fill_width, fill_load = unique
+        cur.execute(
+            """
+            UPDATE plate_status_log
+            SET
+                length_m = COALESCE(length_m, ?),
+                width_m = COALESCE(width_m, ?),
+                load_class = COALESCE(load_class, ?)
+            WHERE id = ?
+            """,
+            (fill_length, fill_width, fill_load, int(log_id)),
+        )
+
+
+def _unique_warehouse_identity_for_legacy_send(
+    warehouse_rows: list[tuple],
+    *,
+    kp_id: int,
+    plate_name: object,
+    plan_id: object,
+) -> tuple[object, object, object] | None:
+    identities: dict[tuple[object, ...], tuple[object, object, object]] = {}
+    plan = _plan_token(plan_id)
+    target_name = str(plate_name or "")
+    for row_kp, row_name, length_m, width_m, load_class, row_plan in warehouse_rows:
+        if int(row_kp) != int(kp_id):
+            continue
+        if str(row_name or "") != target_name:
+            continue
+        if plan and _plan_token(row_plan) != plan:
+            continue
+        key = _known_mark_identity_key(row_name, length_m, width_m, load_class)
+        if key is None:
+            continue
+        identities[key] = (length_m, width_m, load_class)
+    if len(identities) == 1:
+        return next(iter(identities.values()))
+    return None
+
+
+def _backfill_completed_plates_origin(cur: sqlite3.Cursor) -> None:
+    """Пишет origin склада из уникального sgp_send той же identity. Не склеивает длины."""
+    if not _table_exists(cur, "completed_plates"):
+        return
+    cur.execute("PRAGMA table_info(completed_plates)")
+    completed_cols = {row[1] for row in cur.fetchall()}
+    if "origin_plate_id" not in completed_cols:
+        return
+    cur.execute("PRAGMA table_info(plate_status_log)")
+    log_cols = {row[1] for row in cur.fetchall()}
+    if not {"origin_plate_id", "length_m", "width_m", "load_class"} <= log_cols:
+        return
+
+    log_plan_expr = "plan_id" if "plan_id" in log_cols else "NULL"
+    cur.execute(
+        f"""
+        SELECT kp_id, plate_id, origin_plate_id, plate_name, {log_plan_expr},
+               length_m, width_m, load_class
+        FROM plate_status_log
+        WHERE reason = 'sgp_send'
+          AND plate_id IS NOT NULL
+        """
+    )
+    demand_by_identity: dict[tuple[object, ...], set[int]] = {}
+    for (
+        kp_id,
+        plate_id,
+        origin_plate_id,
+        plate_name,
+        plan_id,
+        length_m,
+        width_m,
+        load_class,
+    ) in cur.fetchall():
+        identity = _known_mark_identity_key(plate_name, length_m, width_m, load_class)
+        if identity is None:
+            continue
+        demand = (
+            int(origin_plate_id)
+            if origin_plate_id is not None and str(origin_plate_id).strip() != ""
+            else int(plate_id)
+        )
+        key = (int(kp_id), _plan_token(plan_id), identity)
+        demand_by_identity.setdefault(key, set()).add(demand)
+
+    plan_expr = "plan_id" if "plan_id" in completed_cols else "NULL"
+    cur.execute(
+        f"""
+        SELECT id, kp_id, plate_name, length_m, width_m, load_class, {plan_expr}
+        FROM completed_plates
+        WHERE origin_plate_id IS NULL
+          AND kp_id IS NOT NULL
+        """
+    )
+    for row_id, kp_id, plate_name, length_m, width_m, load_class, plan_id in cur.fetchall():
+        identity = _known_mark_identity_key(plate_name, length_m, width_m, load_class)
+        if identity is None:
+            continue
+        plan = _plan_token(plan_id)
+        if plan:
+            keys = demand_by_identity.get((int(kp_id), plan, identity), set())
+        else:
+            keys = set()
+            for (row_kp, _row_plan, row_identity), demand_ids in demand_by_identity.items():
+                if row_kp == int(kp_id) and row_identity == identity:
+                    keys.update(demand_ids)
+        if len(keys) != 1:
+            continue
+        cur.execute(
+            """
+            UPDATE completed_plates
+            SET origin_plate_id = ?
+            WHERE id = ? AND origin_plate_id IS NULL
+            """,
+            (next(iter(keys)), int(row_id)),
+        )
+
+
+def _backfill_origin_plate_id(cur: sqlite3.Cursor) -> None:
+    """Заполняет origin у старых остатков разреза. NULL остаётся у ключа спроса."""
+    cur.execute("PRAGMA table_info(kp_plates)")
+    plate_cols = {row[1] for row in cur.fetchall()}
+    if "origin_plate_id" not in plate_cols:
+        return
+
+    position_expr = "position_number" if "position_number" in plate_cols else "NULL"
+    length_expr = "length_m" if "length_m" in plate_cols else "NULL"
+    width_expr = "width_m" if "width_m" in plate_cols else "NULL"
+    load_expr = "load_class" if "load_class" in plate_cols else "NULL"
+    cur.execute(
+        f"""
+        SELECT id, kp_id, {position_expr}, plate_name, {length_expr}, {width_expr},
+               {load_expr}, origin_plate_id
+        FROM kp_plates
+        ORDER BY id ASC
+        """
+    )
+    plates = cur.fetchall()
+    live_ids = {int(row[0]) for row in plates}
+    groups: dict[tuple[object, ...], list[tuple]] = {}
+    for row in plates:
+        key = (
+            int(row[1]),
+            row[2],
+            *_mark_identity_key(row[3], row[4], row[5], row[6]),
+        )
+        groups.setdefault(key, []).append(row)
+
+    missing_keys_by_kp_mark: dict[tuple[int, tuple[object, ...]], set[int]] = {}
+    if _table_exists(cur, "delivery_batch_item") and _table_exists(cur, "delivery_batch"):
+        cur.execute(
+            """
+            SELECT s.kp_id, i.plate_id
+            FROM delivery_batch_item i
+            JOIN delivery_batch b ON b.id = i.batch_id
+            JOIN delivery_schedule s ON s.id = b.schedule_id
+            """
+        )
+        item_keys = [(int(kp_id), int(plate_id)) for kp_id, plate_id in cur.fetchall()]
+    else:
+        item_keys = []
+
+    log_rows: list[tuple] = []
+    cur.execute("PRAGMA table_info(plate_status_log)")
+    log_cols = {row[1] for row in cur.fetchall()}
+    log_length_expr = "length_m" if "length_m" in log_cols else "NULL"
+    log_width_expr = "width_m" if "width_m" in log_cols else "NULL"
+    log_load_expr = "load_class" if "load_class" in log_cols else "NULL"
+    if "origin_plate_id" in log_cols:
+        cur.execute(
+            f"""
+            SELECT kp_id, plate_id, origin_plate_id, plate_name,
+                   {log_length_expr}, {log_width_expr}, {log_load_expr}
+            FROM plate_status_log
+            WHERE plate_id IS NOT NULL
+            """
+        )
+        log_rows = cur.fetchall()
+
+    plates_by_id = {int(row[0]): row for row in plates}
+    for kp_id, plate_id in item_keys:
+        if plate_id in live_ids:
+            continue
+        mark = None
+        for (
+            log_kp,
+            log_plate,
+            _log_origin,
+            log_name,
+            log_length,
+            log_width,
+            log_load,
+        ) in log_rows:
+            if int(log_kp) == kp_id and int(log_plate) == plate_id:
+                mark = _known_mark_identity_key(
+                    log_name, log_length, log_width, log_load
+                )
+                break
+        if mark is None:
+            continue
+        missing_keys_by_kp_mark.setdefault((kp_id, mark), set()).add(plate_id)
+
+    for group in groups.values():
+        ids = [int(row[0]) for row in group]
+        min_id = min(ids)
+        min_row = next(row for row in group if int(row[0]) == min_id)
+        if len(group) > 1:
+            for row in group:
+                plate_id = int(row[0])
+                origin = row[7]
+                if plate_id == min_id:
+                    continue
+                if origin is None:
+                    cur.execute(
+                        "UPDATE kp_plates SET origin_plate_id = ? WHERE id = ?",
+                        (min_id, plate_id),
+                    )
+            continue
+        only = group[0]
+        if only[7] is not None:
+            continue
+        kp_id = int(only[1])
+        mark = _known_mark_identity_key(only[3], only[4], only[5], only[6])
+        if mark is None:
+            continue
+        missing = missing_keys_by_kp_mark.get((kp_id, mark), set())
+        if len(missing) == 1:
+            origin_id = next(iter(missing))
+            if origin_id != int(only[0]):
+                cur.execute(
+                    "UPDATE kp_plates SET origin_plate_id = ? WHERE id = ?",
+                    (origin_id, int(only[0])),
+                )
+
+    if "origin_plate_id" not in log_cols:
+        return
+    cur.execute(
+        """
+        SELECT id, plate_id, origin_plate_id
+        FROM plate_status_log
+        WHERE plate_id IS NOT NULL AND origin_plate_id IS NULL
+        """
+    )
+    for log_id, plate_id, _origin in cur.fetchall():
+        live = plates_by_id.get(int(plate_id))
+        if live is not None:
+            demand = int(live[7]) if live[7] is not None else int(live[0])
+            # row tuple may be stale after remainder backfill; re-read origin
+            cur.execute(
+                "SELECT origin_plate_id FROM kp_plates WHERE id = ?",
+                (int(plate_id),),
+            )
+            refreshed = cur.fetchone()
+            if refreshed is not None:
+                demand = (
+                    int(refreshed[0]) if refreshed[0] is not None else int(plate_id)
+                )
+        else:
+            demand = int(plate_id)
+        cur.execute(
+            "UPDATE plate_status_log SET origin_plate_id = ? WHERE id = ?",
+            (demand, int(log_id)),
+        )
+
+
+def _migrate_delivery_batch_item_drop_plate_fk(cur: sqlite3.Cursor) -> None:
+    """Снимает ON DELETE CASCADE с delivery_batch_item.plate_id.
+
+    SQLite не меняет FK через ALTER. Если старая таблица ещё ссылается на
+    kp_plates, она пересобирается без этой связи. Состав партий копируется.
+    Незавершённый durable сначала восстанавливается вызывающим кодом.
+    """
+    if not _table_exists(cur, "delivery_batch_item"):
+        return
+    if not _batch_item_refs_plates(cur):
+        return
+
+    print("[DB] Миграция: delivery_batch_item переживает purge kp_plates...")
+    cur.connection.commit()
+    cur.execute("PRAGMA foreign_keys = OFF")
+    try:
+        if _table_exists(cur, "delivery_batch_item_durable"):
+            cur.execute("DROP TABLE delivery_batch_item_durable")
+        cur.execute(
+            """
+            CREATE TABLE delivery_batch_item_durable (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                batch_id INTEGER NOT NULL,
+                plate_id INTEGER NOT NULL,
+                qty INTEGER NOT NULL CHECK (qty >= 1),
+                FOREIGN KEY (batch_id) REFERENCES delivery_batch(id) ON DELETE CASCADE
+            )
+            """
+        )
+        cur.execute(
+            """
+            INSERT INTO delivery_batch_item_durable (id, batch_id, plate_id, qty)
+            SELECT id, batch_id, plate_id, qty FROM delivery_batch_item
+            """
+        )
+        cur.execute("DROP TABLE delivery_batch_item")
+        cur.execute(
+            "ALTER TABLE delivery_batch_item_durable RENAME TO delivery_batch_item"
+        )
+        _ensure_delivery_batch_item_indexes(cur)
+        cur.connection.commit()
+    except Exception:
+        cur.connection.rollback()
+        raise
+    finally:
+        cur.execute("PRAGMA foreign_keys = ON")
+    print("[DB] ✅ delivery_batch_item больше не удаляется вместе с kp_plates")
 
 
 def _init_shipment_logistics_schema(cur: sqlite3.Cursor) -> None:
