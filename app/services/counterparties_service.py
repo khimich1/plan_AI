@@ -5,6 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from app.domain.counterparty_legal_name import (
+    MSG_NAME_NOT_LEGAL,
+    directory_row_name_broken,
+    is_rejected_legal_name,
+)
 from app.repositories.counterparties_repository import CounterpartiesRepository
 
 
@@ -72,15 +77,31 @@ class CounterpartiesService:
         """Найти активного клиента по ``code_1c`` или завести ручную карточку.
 
         Не использует ``create()``: повтор кода активного клиента — это bind,
-        а не 409. Имя существующей карточки не перезаписываем.
+        а не 409. Нормальное имя существующей карточки не перезаписываем.
+        Сломанное имя (ИНН или код вместо юрлица) чиним, если запрос несёт
+        юридическое наименование.
         """
         code = (code_1c or "").strip()
         trimmed_name = (name or "").strip()
         if not code or not trimmed_name:
             raise ValueError("Наименование и код 1С обязательны")
+        if is_rejected_legal_name(trimmed_name, db_path=self.db_path):
+            raise ValueError(MSG_NAME_NOT_LEGAL)
         existing = self.repo.get_by_code_1c(code)
         if existing is not None:
-            return self.require_active_client(int(existing["id"]))
+            party = self.require_active_client(int(existing["id"]))
+            if directory_row_name_broken(
+                party, db_path=self.db_path
+            ) and not is_rejected_legal_name(
+                trimmed_name, db_path=self.db_path
+            ):
+                return self.repo.repair_broken_name(
+                    int(party["id"]),
+                    name=trimmed_name,
+                    inn=inn,
+                    kpp=kpp,
+                )
+            return party
 
         return self.repo.insert(
             code_1c=code,
@@ -104,6 +125,8 @@ class CounterpartiesService:
         trimmed_name = (name or "").strip()
         if not code or not trimmed_name:
             raise ValueError("Наименование и код 1С обязательны")
+        if is_rejected_legal_name(trimmed_name, db_path=self.db_path):
+            raise ValueError(MSG_NAME_NOT_LEGAL)
         existing = self.repo.get_by_code_1c(code)
         if existing is not None:
             raise DuplicateCodeError(existing)

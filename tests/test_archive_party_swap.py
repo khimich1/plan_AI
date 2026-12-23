@@ -8,8 +8,11 @@ from pathlib import Path
 
 import pytest
 
+from app.core.settings import get_settings
+from app.main import create_app
 from app.repositories.counterparties_repository import CounterpartiesRepository
 from app.repositories.kp_archive_repository import KpArchiveRepository
+from app.security.session import create_session_token
 from app.services.archive_service import (
     ArchiveNotFoundError,
     ArchiveService,
@@ -20,6 +23,8 @@ from core.kp.offers_write import unbind_kp_counterparty
 from core.kp_persistence_service import KpPersistenceService
 from core.supply_contract import CANCELLED_STATUS
 from tests.helpers import kp_db_fixtures as fx
+from tests.helpers.auth_fixtures import patch_auth_users
+from tests.helpers.csrf import CsrfAwareTestClient
 
 ADMIN = {"id": 1, "role": "admin"}
 MSG_NO_CONTRACT = "Нет действующего договора поставки"
@@ -1262,3 +1267,238 @@ def test_stale_archive_read_does_not_unbind_when_bind_already_null(
     assert "не найдено" not in str(caught.value).lower()
     assert _snapshot(db, kp_id) == ("СТАРОЕ ИМЯ", None, None, None)
     assert _exchange_files(tmp_path) == []
+
+
+def _directory_row(db: str, code_1c: str) -> dict:
+    row = CounterpartiesRepository(db_path=db).get_by_code_1c(code_1c)
+    assert row is not None
+    return row
+
+
+def test_archive_repair_broken_directory_name_without_contract(tmp_path: Path) -> None:
+    db = fx.make_iso_db(tmp_path)
+    seeded = _seed_clients(db)
+    gefest_id = int(seeded["client"]["id"])
+    broken = CounterpartiesRepository(db_path=db).insert(
+        code_1c="00-00003532",
+        name="2926011099",
+        inn="2926011099",
+        kpp=None,
+        is_client=True,
+        source="manual",
+    )
+    kp_id = _save_swap_kp(
+        db,
+        counterparty_id=int(broken["id"]),
+        customer_name="2926011099",
+        customer_inn="2926011099",
+        customer_kpp="",
+    )
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "UPDATE KP_offers SET customer_kpp = NULL WHERE kp_id = ?",
+            (kp_id,),
+        )
+        conn.commit()
+    service = _service(db, tmp_path)
+    sent_before = _sent_party(db, kp_id)
+
+    details = service.create_and_bind_counterparty(
+        kp_id,
+        name="ДОРОЖНЫЙ АРСЕНАЛ ООО",
+        code_1c="00-00003532",
+        inn="2926011099",
+        kpp="290101001",
+        user=ADMIN,
+    )
+
+    repaired = _directory_row(db, "00-00003532")
+    assert repaired["name"] == "ДОРОЖНЫЙ АРСЕНАЛ ООО"
+    assert repaired["name_normalized"] == "дорожный арсенал ооо"
+    assert repaired["inn"] == "2926011099"
+    assert repaired["kpp"] == "290101001"
+    assert details.counterparty_id == broken["id"]
+    assert details.customer_name == "ДОРОЖНЫЙ АРСЕНАЛ ООО"
+    assert details.customer_inn == "2926011099"
+    assert _snapshot(db, kp_id)[0] == "ДОРОЖНЫЙ АРСЕНАЛ ООО"
+    assert _sent_party(db, kp_id) == sent_before
+    assert _exchange_files(tmp_path) == []
+    assert gefest_id != broken["id"]
+
+
+def test_archive_repair_rewrites_snapshot_when_directory_name_already_legal(
+    tmp_path: Path,
+) -> None:
+    db = fx.make_iso_db(tmp_path)
+    _seed_clients(db)
+    party = CounterpartiesRepository(db_path=db).insert(
+        code_1c="00-00003532",
+        name="ДОРОЖНЫЙ АРСЕНАЛ ООО",
+        inn="2926011099",
+        kpp="290101001",
+        is_client=True,
+        source="manual",
+    )
+    kp_id = _save_swap_kp(
+        db,
+        counterparty_id=int(party["id"]),
+        customer_name="2926011099",
+        customer_inn="2926011099",
+        customer_kpp="290101001",
+    )
+    service = _service(db, tmp_path)
+
+    details = service.create_and_bind_counterparty(
+        kp_id,
+        name="ДОРОЖНЫЙ АРСЕНАЛ ООО",
+        code_1c="00-00003532",
+        user=ADMIN,
+    )
+
+    assert details.customer_name == "ДОРОЖНЫЙ АРСЕНАЛ ООО"
+    assert _snapshot(db, kp_id) == (
+        "ДОРОЖНЫЙ АРСЕНАЛ ООО",
+        party["id"],
+        "2926011099",
+        "290101001",
+    )
+    assert _directory_row(db, "00-00003532")["name"] == "ДОРОЖНЫЙ АРСЕНАЛ ООО"
+    assert _exchange_files(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    "name",
+    ("0Б-000001", "TU-000014", "UZ-000028", "УТ-00000001"),
+)
+def test_archive_rename_rejects_leaked_1c_code_as_name(
+    tmp_path: Path, name: str
+) -> None:
+    db = fx.make_iso_db(tmp_path)
+    seeded = _seed_clients(db)
+    kp_id = _save_swap_kp(db, counterparty_id=int(seeded["client"]["id"]))
+    service = _service(db, tmp_path)
+
+    with pytest.raises(ArchiveValidationError, match="юридическое наименование"):
+        service.create_and_bind_counterparty(
+            kp_id, name=name, code_1c="", user=ADMIN
+        )
+
+    assert _snapshot(db, kp_id)[0] == "СТАРОЕ ИМЯ"
+    assert _snapshot(db, kp_id)[1] == seeded["client"]["id"]
+
+
+def test_same_code_does_not_overwrite_normal_directory_name(tmp_path: Path) -> None:
+    db = fx.make_iso_db(tmp_path)
+    seeded = _seed_clients(db)
+    client_id = int(seeded["client"]["id"])
+    kp_id = _save_swap_kp(
+        db,
+        counterparty_id=client_id,
+        customer_name="РОМАШКА ООО",
+    )
+    service = _service(db, tmp_path)
+
+    details = service.create_and_bind_counterparty(
+        kp_id,
+        name="ДРУГОЕ ЮРЛИЦО ООО",
+        code_1c="00-client",
+        user=ADMIN,
+    )
+
+    assert _directory_row(db, "00-client")["name"] == "РОМАШКА ООО"
+    assert details.customer_name == "РОМАШКА ООО"
+    assert _snapshot(db, kp_id)[0] == "РОМАШКА ООО"
+
+
+def test_swap_patch_refuses_broken_directory_name(tmp_path: Path) -> None:
+    db = fx.make_iso_db(tmp_path)
+    seeded = _seed_clients(db)
+    broken = CounterpartiesRepository(db_path=db).insert(
+        code_1c="00-00003532",
+        name="2926011099",
+        inn="2926011099",
+        is_client=True,
+        source="manual",
+    )
+    kp_id = _save_swap_kp(db, counterparty_id=int(seeded["client"]["id"]))
+    service = _service(db, tmp_path)
+
+    with pytest.raises(ArchiveValidationError, match="юридическое наименование"):
+        service.bind_counterparty(kp_id, int(broken["id"]), user=ADMIN)
+
+    assert _snapshot(db, kp_id)[1] == seeded["client"]["id"]
+    assert _snapshot(db, kp_id)[0] == "СТАРОЕ ИМЯ"
+
+
+def _http_archive_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[CsrfAwareTestClient, str, dict[str, str]]:
+    db = fx.make_iso_db(tmp_path)
+    monkeypatch.setenv("APP_SECRET_KEY", "test-secret-key-for-pytest-must-be-32-chars-min")
+    monkeypatch.setenv("PLITA_DB_PATH", db)
+    get_settings.cache_clear()
+    patch_auth_users(
+        monkeypatch,
+        [
+            {
+                "id": 1,
+                "username": "admin",
+                "role": "admin",
+                "manager_id": None,
+                "is_active": 1,
+                "created_at": "2026-01-01 00:00:00",
+                "session_version": 0,
+            }
+        ],
+    )
+    cookie = {
+        "app_session": create_session_token(
+            {"id": 1, "username": "admin", "role": "admin"},
+            ttl_seconds=300,
+        )
+    }
+    return CsrfAwareTestClient(create_app()), db, cookie
+
+
+def test_post_inn_as_name_is_422_and_inserts_no_directory_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, db, cookie = _http_archive_client(tmp_path, monkeypatch)
+    seeded = _seed_clients(db)
+    kp_id = _save_swap_kp(db, counterparty_id=int(seeded["client"]["id"]))
+    before = _count_counterparties(db)
+
+    for name in ("2926011099", "  2926011099  "):
+        response = client.post(
+            f"/api/v1/commercial/archive/{kp_id}/counterparty",
+            json={"name": name, "code_1c": "00-NEW-INN-NAME"},
+            cookies=cookie,
+        )
+        assert response.status_code == 422
+
+    assert _count_counterparties(db) == before
+    assert CounterpartiesRepository(db_path=db).get_by_code_1c("00-NEW-INN-NAME") is None
+    assert _snapshot(db, kp_id)[1] == seeded["client"]["id"]
+
+
+def test_archive_post_inn_name_without_code_keeps_bind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, db, cookie = _http_archive_client(tmp_path, monkeypatch)
+    seeded = _seed_clients(db)
+    client_id = int(seeded["client"]["id"])
+    kp_id = _save_swap_kp(db, counterparty_id=client_id)
+
+    response = client.post(
+        f"/api/v1/commercial/archive/{kp_id}/counterparty",
+        json={"name": "2926011099", "code_1c": ""},
+        cookies=cookie,
+    )
+
+    assert response.status_code == 422
+    assert _snapshot(db, kp_id) == (
+        "СТАРОЕ ИМЯ",
+        client_id,
+        "7701000001",
+        "770101001",
+    )

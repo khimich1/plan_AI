@@ -39,6 +39,10 @@ import { DirectoryContractActions } from "@/features/commercial-archive/componen
 import { ContractCardDrawer } from "@/features/commercial-archive/components/ContractCardDrawer";
 import type { DirectoryClient } from "@/features/commercial-archive/types/supplyContract";
 import {
+  isBrokenDirectoryName,
+  isRejectedLegalName,
+} from "@/features/commercial-archive/lib/partyLegalName";
+import {
   holdBadgeLabel,
   holdCreatedByTitle,
   usePromiseHoldQuery,
@@ -344,6 +348,7 @@ function invoiceIdsReady(offer: ArchiveOfferDetails): boolean {
 function PartySwapForm({
   currentId,
   currentName,
+  currentInn,
   pending,
   errorText,
   inArchive,
@@ -352,6 +357,7 @@ function PartySwapForm({
 }: {
   currentId: number;
   currentName: string;
+  currentInn?: string | null;
   pending: boolean;
   errorText: string | null;
   inArchive: boolean;
@@ -365,6 +371,7 @@ function PartySwapForm({
 }) {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<DirectoryClient | null>(null);
+  const [legalName, setLegalName] = useState("");
   const [code, setCode] = useState("");
   const [inn, setInn] = useState("");
   const [kpp, setKpp] = useState("");
@@ -372,15 +379,42 @@ function PartySwapForm({
   const directory = useDirectoryQuery(needle);
   const items = needle.length >= 2 ? (directory.data?.items ?? []) : [];
   const contractNumber = selected?.contract?.number?.trim() ?? "";
+  const selectedBroken =
+    selected != null &&
+    isBrokenDirectoryName(selected.name, selected.inn, selected.code);
   const sameClient = selected != null && selected.id === currentId;
   const missingContract = selected != null && contractNumber.length === 0;
+  const repairName = legalName.trim() || (!isRejectedLegalName(needle) ? needle : "");
+  const repairCode = (code.trim() || selected?.code || "").trim();
+  const snapshotBroken =
+    isBrokenDirectoryName(currentName, currentInn, selected?.code) ||
+    isRejectedLegalName(currentName);
+  const canRepair =
+    selectedBroken &&
+    repairName.length > 0 &&
+    !isRejectedLegalName(repairName) &&
+    repairCode.length > 0 &&
+    (inArchive || sameClient || contractNumber.length > 0);
+  const canRepairSnapshot =
+    selected != null &&
+    !selectedBroken &&
+    sameClient &&
+    snapshotBroken &&
+    selected.name.trim().length > 0 &&
+    !isRejectedLegalName(selected.name) &&
+    (selected.code || "").trim().length > 0;
   const canPick =
-    selected != null && !sameClient && (inArchive || contractNumber.length > 0);
+    selected != null &&
+    !selectedBroken &&
+    !sameClient &&
+    (inArchive || contractNumber.length > 0);
   const codeValueReady = code.trim().length > 0;
   const sameTypedName = needle === currentName.trim();
+  const typedNameRejected = isRejectedLegalName(needle);
   const canCreate =
     selected == null &&
     needle.length > 0 &&
+    !typedNameRejected &&
     (codeValueReady || (inArchive && !sameTypedName));
 
   return (
@@ -404,7 +438,16 @@ function PartySwapForm({
             const number = item.contract?.number?.trim() ?? "";
             return (
               <li key={item.id}>
-                <button type="button" onClick={() => setSelected(item)}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelected(item);
+                    if (isBrokenDirectoryName(item.name, item.inn, item.code)) {
+                      setCode(item.code);
+                      setLegalName(isRejectedLegalName(needle) ? "" : needle);
+                    }
+                  }}
+                >
                   {item.name}
                   {number ? ` · ${number}` : ""}
                 </button>
@@ -426,8 +469,18 @@ function PartySwapForm({
         </div>
       )}
       {missingContract && <div>{MISSING_SUPPLY_CONTRACT}</div>}
-      {selected == null && (
+      {(selected == null || selectedBroken) && (
         <>
+          {selectedBroken && (
+            <FieldWrapper label="Юридическое наименование">
+              <Input
+                value={legalName}
+                onChange={(event) => setLegalName(event.target.value)}
+                placeholder="Наименование из карточки 1С"
+                data-testid="swap-party-legal-name"
+              />
+            </FieldWrapper>
+          )}
           <FieldWrapper label="Код 1С">
             <Input
               value={code}
@@ -457,9 +510,30 @@ function PartySwapForm({
       <Button
         type="button"
         variant="secondary"
-        disabled={pending || !(canPick || canCreate)}
+        disabled={pending || !(canPick || canCreate || canRepair || canRepairSnapshot)}
         onClick={() => {
           if (pending) {
+            return;
+          }
+          if (selectedBroken) {
+            if (!canRepair) {
+              return;
+            }
+            onCreate({
+              name: repairName,
+              code_1c: repairCode,
+              inn: inn.trim() || selected?.inn || null,
+              kpp: kpp.trim() || selected?.kpp || null,
+            });
+            return;
+          }
+          if (canRepairSnapshot && selected) {
+            onCreate({
+              name: selected.name.trim(),
+              code_1c: (selected.code || "").trim(),
+              inn: selected.inn,
+              kpp: selected.kpp,
+            });
             return;
           }
           if (selected) {
@@ -474,7 +548,7 @@ function PartySwapForm({
           }
           const name = needle;
           const codeValue = code.trim();
-          if (!name) {
+          if (!name || isRejectedLegalName(name)) {
             return;
           }
           if (!codeValue && !inArchive) {
@@ -552,6 +626,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
   const [resumeError, setResumeError] = useState<string | null>(null);
   const [bindSelected, setBindSelected] = useState<CounterpartyShort | null>(null);
   const [bindName, setBindName] = useState("");
+  const [bindLegalName, setBindLegalName] = useState("");
   const [bindCode1c, setBindCode1c] = useState("");
   const [bindInn, setBindInn] = useState("");
   const [bindKpp, setBindKpp] = useState("");
@@ -1084,9 +1159,23 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
     offer?.fbs_lm_delivery_ready !== false &&
     hasFbsLmItems;
   const fbsLmPendingMarks = offer?.fbs_lm_delivery_enabled ? (offer.fbs_lm_pending_marks ?? []) : [];
-  const canBindExisting = Boolean(bindSelected);
+  const bindSelectedBroken =
+    bindSelected != null &&
+    isBrokenDirectoryName(bindSelected.name, bindSelected.inn, bindSelected.code_1c);
+  const canBindExisting = Boolean(bindSelected) && !bindSelectedBroken;
+  const bindRepairName = bindLegalName.trim();
+  const bindRepairCode = (bindCode1c.trim() || bindSelected?.code_1c || "").trim();
+  const canRepairBind =
+    bindSelectedBroken &&
+    bindRepairName.length > 0 &&
+    !isRejectedLegalName(bindRepairName) &&
+    bindRepairCode.length > 0;
   const canCreate =
-    !bindSelected && bindName.trim().length > 0 && bindCode1c.trim().length > 0;
+    (!bindSelected &&
+      bindName.trim().length > 0 &&
+      !isRejectedLegalName(bindName) &&
+      bindCode1c.trim().length > 0) ||
+    canRepairBind;
   const bindPending = bindMutation.isPending || createBindMutation.isPending;
 
   return (
@@ -1255,7 +1344,16 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                       <CounterpartyAutocomplete
                         selected={bindSelected}
                         initialName={offer.customer_name ?? ""}
-                        onSelect={setBindSelected}
+                        onSelect={(item) => {
+                          setBindSelected(item);
+                          if (
+                            item &&
+                            isBrokenDirectoryName(item.name, item.inn, item.code_1c)
+                          ) {
+                            setBindCode1c(item.code_1c);
+                            setBindLegalName("");
+                          }
+                        }}
                         onTextChange={setBindName}
                         placeholder="Найдите клиента из 1С"
                       />
@@ -1264,8 +1362,19 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                       <div style={{ color: "#475467", fontSize: "0.9rem" }}>
                         {formatCounterpartyRequisites(bindSelected)}
                       </div>
-                    ) : (
+                    ) : null}
+                    {!bindSelected || bindSelectedBroken ? (
                       <>
+                        {bindSelectedBroken && (
+                          <FieldWrapper label="Юридическое наименование">
+                            <Input
+                              value={bindLegalName}
+                              onChange={(event) => setBindLegalName(event.target.value)}
+                              placeholder="Наименование из карточки 1С"
+                              data-testid="bind-counterparty-legal-name"
+                            />
+                          </FieldWrapper>
+                        )}
                         <FieldWrapper label="Код 1С">
                           <Input
                             value={bindCode1c}
@@ -1291,31 +1400,35 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                           />
                         </FieldWrapper>
                       </>
-                    )}
+                    ) : null}
                     <Button
                       type="button"
                       variant="secondary"
                       disabled={(!canBindExisting && !canCreate) || bindPending}
                       data-testid="bind-counterparty-submit"
                       onClick={() => {
-                        if (bindSelected) {
+                        if (bindSelected && !bindSelectedBroken) {
                           void bindMutation.mutateAsync({
                             kpId: offer.kp_id,
                             counterpartyId: bindSelected.id,
                           });
                           return;
                         }
-                        const name = bindName.trim();
-                        const code = bindCode1c.trim();
-                        if (!name || !code) {
+                        const name = bindSelectedBroken
+                          ? bindRepairName
+                          : bindName.trim();
+                        const code = bindSelectedBroken
+                          ? bindRepairCode
+                          : bindCode1c.trim();
+                        if (!name || !code || isRejectedLegalName(name)) {
                           return;
                         }
                         void createBindMutation.mutateAsync({
                           kpId: offer.kp_id,
                           name,
                           code_1c: code,
-                          inn: bindInn.trim() || null,
-                          kpp: bindKpp.trim() || null,
+                          inn: bindInn.trim() || bindSelected?.inn || null,
+                          kpp: bindKpp.trim() || bindSelected?.kpp || null,
                         });
                       }}
                     >
@@ -1353,6 +1466,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
                           key={`${offer.kp_id}-${offer.counterparty_id}`}
                           currentId={offer.counterparty_id}
                           currentName={offer.customer_name ?? ""}
+                          currentInn={offer.customer_inn}
                           inArchive={offer.status === "в архиве"}
                           pending={bindMutation.isPending || createBindMutation.isPending}
                           errorText={

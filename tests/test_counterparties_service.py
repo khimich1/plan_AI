@@ -144,3 +144,99 @@ def test_resolve_empty_name_or_code_raises_value_error(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="обязательны"):
         svc.resolve_active_client_for_bind(name="Клиент", code_1c="  ")
     assert _count(svc.db_path) == 0
+
+
+def test_resolve_repairs_broken_directory_name_and_fills_empty_inn(
+    tmp_path: Path,
+) -> None:
+    svc = _service(tmp_path)
+    broken = svc.repo.insert(
+        code_1c="00-00003532",
+        name="2926011099",
+        inn=None,
+        kpp=None,
+        is_client=True,
+        source="manual",
+    )
+
+    row = svc.resolve_active_client_for_bind(
+        name="ДОРОЖНЫЙ АРСЕНАЛ ООО",
+        code_1c="00-00003532",
+        inn="2926011099",
+        kpp="290101001",
+    )
+
+    assert row["id"] == broken["id"]
+    assert row["name"] == "ДОРОЖНЫЙ АРСЕНАЛ ООО"
+    assert row["name_normalized"] == "дорожный арсенал ооо"
+    assert row["inn"] == "2926011099"
+    assert row["kpp"] == "290101001"
+
+
+def test_resolve_does_not_overwrite_filled_inn_or_normal_name(tmp_path: Path) -> None:
+    svc = _service(tmp_path)
+    kept = svc.create(
+        name="РОМАШКА",
+        code_1c="00-00003431",
+        inn="7701000001",
+        kpp="770101001",
+    )
+
+    row = svc.resolve_active_client_for_bind(
+        name="ДРУГОЕ ИМЯ",
+        code_1c="00-00003431",
+        inn="9900000000",
+        kpp="990101001",
+    )
+
+    assert row["id"] == kept.item["id"]
+    assert row["name"] == "РОМАШКА"
+    assert row["inn"] == "7701000001"
+    assert row["kpp"] == "770101001"
+
+
+def test_create_and_resolve_reject_inn_as_name(tmp_path: Path) -> None:
+    svc = _service(tmp_path)
+    with pytest.raises(ValueError, match="юридическое наименование"):
+        svc.create(name="2926011099", code_1c="00-inn-name")
+    with pytest.raises(ValueError, match="юридическое наименование"):
+        svc.resolve_active_client_for_bind(name="00-00003532", code_1c="00-00003532")
+    assert svc.search("2926011099") == []
+    assert svc.get_by_code_1c("00-inn-name") is None
+    assert svc.get_by_code_1c("00-00003532") is None
+
+
+@pytest.mark.parametrize(
+    "name",
+    ("0Б-000001", "TU-000014", "UZ-000028", "УТ-00000001", "Б00000077"),
+)
+def test_create_rejects_leaked_1c_codes_as_name(tmp_path: Path, name: str) -> None:
+    svc = _service(tmp_path)
+    with pytest.raises(ValueError, match="юридическое наименование"):
+        svc.create(name=name, code_1c="00-new-code")
+    assert svc.get_by_code_1c("00-new-code") is None
+
+
+def test_create_rejects_existing_directory_code_as_name(tmp_path: Path) -> None:
+    svc = _service(tmp_path)
+    svc.create(name="РОМАШКА", code_1c="00-client", inn="7701000001")
+    with pytest.raises(ValueError, match="юридическое наименование"):
+        svc.create(name="00-CLIENT", code_1c="00-other")
+    assert svc.get_by_code_1c("00-other") is None
+
+
+def test_create_accepts_azk212_as_name(tmp_path: Path) -> None:
+    svc = _service(tmp_path)
+    created = svc.create(name="АЗК212", code_1c="БП0000193")
+    assert created.item["name"] == "АЗК212"
+
+
+def test_search_exact_code_finds_client_partial_code_does_not(tmp_path: Path) -> None:
+    svc = _service(tmp_path)
+    created = svc.create(name="УНИСТРОЙ", code_1c="00-00000077", inn="7701000001")
+    svc.create(name="РОМАШКА", code_1c="00-00000088", inn="7701000002")
+
+    exact = svc.search("00-00000077")
+    assert [row["id"] for row in exact] == [created.item["id"]]
+    assert svc.search("00-") == []
+    assert svc.search("00-000000") == []

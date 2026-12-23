@@ -64,6 +64,13 @@ from app.services.promise_service import (
 )
 from app.repositories.supply_contract_repository import SupplyContractRepository
 from app.services.supply_contract_service import convert_xlsx_to_pdf
+from app.domain.counterparty_legal_name import (
+    MSG_NAME_NOT_LEGAL,
+    MSG_PATCH_BROKEN_DIRECTORY_NAME,
+    directory_row_name_broken,
+    is_rejected_legal_name,
+    kp_snapshot_name_broken,
+)
 from app.services.counterparties_service import (
     CounterpartiesService,
     CounterpartyValidationError,
@@ -368,10 +375,13 @@ class ArchiveService:
     ) -> ArchiveOfferDetails:
         raw = self._offer_for_party_swap(kp_id, user)
         if self._is_first_bind(raw):
-            self._write_party_snapshot(kp_id, self._active_client(counterparty_id))
+            party = self._active_client(counterparty_id)
+            self._refuse_broken_directory_name(party)
+            self._write_party_snapshot(kp_id, party)
             return self.get_details(kp_id, user=user)
         self._require_party_swap_status(raw)
         party = self._active_client(counterparty_id)
+        self._refuse_broken_directory_name(party)
         if self._same_party(raw, party):
             return self.get_details(kp_id, user=user)
         if raw.get("status") != STATUS_ARCHIVE:
@@ -392,6 +402,10 @@ class ArchiveService:
         raw = self._offer_for_party_swap(kp_id, user)
         trimmed_name = (name or "").strip()
         trimmed_code = (code_1c or "").strip()
+        if trimmed_name and is_rejected_legal_name(
+            trimmed_name, db_path=self.repository.db_path
+        ):
+            raise ArchiveValidationError(MSG_NAME_NOT_LEGAL)
         if (
             raw.get("status") == STATUS_ARCHIVE
             and raw.get("counterparty_id") is not None
@@ -407,13 +421,17 @@ class ArchiveService:
             party = self._resolve_client_for_bind(
                 name=name, code_1c=code_1c, inn=inn, kpp=kpp
             )
+            self._refuse_broken_directory_name(party)
             self._write_party_snapshot(kp_id, party)
             return self.get_details(kp_id, user=user)
         self._require_party_swap_status(raw)
         party = self._resolve_client_for_bind(
             name=name, code_1c=code_1c, inn=inn, kpp=kpp
         )
+        self._refuse_broken_directory_name(party)
         if self._same_party(raw, party):
+            if self._should_rewrite_same_party_snapshot(raw, party, trimmed_code):
+                self._write_party_snapshot(kp_id, party)
             return self.get_details(kp_id, user=user)
         if raw.get("status") != STATUS_ARCHIVE:
             self._contract_ready_for_swap(int(party["id"]))
@@ -438,6 +456,21 @@ class ArchiveService:
             ).require_active_client(counterparty_id)
         except CounterpartyValidationError as exc:
             raise ArchiveValidationError(str(exc)) from exc
+
+    def _refuse_broken_directory_name(self, party: dict) -> None:
+        if directory_row_name_broken(party, db_path=self.repository.db_path):
+            raise ArchiveValidationError(MSG_PATCH_BROKEN_DIRECTORY_NAME)
+
+    def _should_rewrite_same_party_snapshot(
+        self, raw: dict, party: dict, code_1c: str
+    ) -> bool:
+        if not (code_1c or "").strip():
+            return False
+        if directory_row_name_broken(party, db_path=self.repository.db_path):
+            return False
+        return kp_snapshot_name_broken(
+            raw, party, db_path=self.repository.db_path
+        )
 
     def _resolve_client_for_bind(
         self,

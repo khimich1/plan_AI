@@ -6,6 +6,12 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from app.domain.counterparty_legal_name import (
+    MSG_NAME_NOT_LEGAL,
+    MSG_PATCH_BROKEN_DIRECTORY_NAME,
+    directory_row_name_broken,
+    is_rejected_legal_name,
+)
 from app.repositories.kp_repository import KpRepository
 from app.schemas.offers import CreateOfferRequest
 from app.security.offer_access import (
@@ -91,6 +97,10 @@ class OffersService:
 
         if payload.save_mode == "work" or payload.counterparty_id is not None:
             counterparty = self.counterparties.require_active_client(payload.counterparty_id)
+            if directory_row_name_broken(
+                counterparty, db_path=self.kp_repository.db_path
+            ):
+                raise CounterpartyValidationError(MSG_PATCH_BROKEN_DIRECTORY_NAME)
             customer_name = counterparty["name"]
             counterparty_id = int(counterparty["id"])
             customer_inn = counterparty.get("inn")
@@ -99,6 +109,10 @@ class OffersService:
             customer_name = payload.customer_name.strip()
             if not customer_name:
                 raise CounterpartyValidationError("Укажите имя клиента.")
+            if is_rejected_legal_name(
+                customer_name, db_path=self.kp_repository.db_path
+            ):
+                raise CounterpartyValidationError(MSG_NAME_NOT_LEGAL)
             counterparty_id = None
             customer_inn = None
             customer_kpp = None

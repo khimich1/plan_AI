@@ -396,3 +396,114 @@ def test_create_and_bind_without_code_on_unbound_card_still_refuses(
     assert _snapshot(db, kp_id)[0] == "ИП Петров"
     assert _snapshot(db, kp_id)[1] is None
     assert _count_counterparties(db) == 0
+
+
+def test_first_bind_repairs_broken_directory_name_before_snapshot(
+    tmp_path: Path,
+) -> None:
+    db = fx.make_iso_db(tmp_path)
+    kp_id = _save_archived(db, customer_name="Дорожный арсенал")
+    broken = CounterpartiesRepository(db_path=db).insert(
+        code_1c="00-00003532",
+        name="2926011099",
+        inn="2926011099",
+        kpp="290101001",
+        is_client=True,
+        source="manual",
+    )
+    service = _service(db, tmp_path)
+
+    details = service.create_and_bind_counterparty(
+        kp_id,
+        name="ДОРОЖНЫЙ АРСЕНАЛ ООО",
+        code_1c="00-00003532",
+        inn="2926011099",
+        kpp="290101001",
+        user=ADMIN,
+    )
+
+    directory = CounterpartiesRepository(db_path=db).get_by_id(int(broken["id"]))
+    assert directory is not None
+    assert directory["name"] == "ДОРОЖНЫЙ АРСЕНАЛ ООО"
+    assert directory["name_normalized"] == "дорожный арсенал ооо"
+    assert details.counterparty_id == broken["id"]
+    assert details.customer_name == "ДОРОЖНЫЙ АРСЕНАЛ ООО"
+    assert _snapshot(db, kp_id)[0] == "ДОРОЖНЫЙ АРСЕНАЛ ООО"
+
+
+def test_patch_refuses_directory_name_that_is_another_1c_code(tmp_path: Path) -> None:
+    db = fx.make_iso_db(tmp_path)
+    kp_id = _save_archived(db, customer_name="Дорожный арсенал")
+    repo = CounterpartiesRepository(db_path=db)
+    repo.insert(
+        code_1c="0Б-000001",
+        name="АВАНГАРД ООО",
+        inn="4401180220",
+        is_client=True,
+        source="import",
+    )
+    poisoned = repo.insert(
+        code_1c="00-00009999",
+        name="0Б-000001",
+        is_client=True,
+        source="import",
+    )
+    service = _service(db, tmp_path)
+
+    with pytest.raises(ArchiveValidationError, match="юридическое наименование"):
+        service.bind_counterparty(kp_id, int(poisoned["id"]), user=ADMIN)
+
+    assert _snapshot(db, kp_id)[1] is None
+
+
+def test_first_bind_repairs_directory_name_that_is_another_1c_code(
+    tmp_path: Path,
+) -> None:
+    db = fx.make_iso_db(tmp_path)
+    kp_id = _save_archived(db, customer_name="Дорожный арсенал")
+    repo = CounterpartiesRepository(db_path=db)
+    repo.insert(
+        code_1c="0Б-000001",
+        name="АВАНГАРД ООО",
+        inn="4401180220",
+        is_client=True,
+        source="import",
+    )
+    poisoned = repo.insert(
+        code_1c="00-00009999",
+        name="0Б-000001",
+        is_client=True,
+        source="manual",
+    )
+    service = _service(db, tmp_path)
+
+    details = service.create_and_bind_counterparty(
+        kp_id,
+        name="РОМАШКА ООО",
+        code_1c="00-00009999",
+        user=ADMIN,
+    )
+
+    directory = repo.get_by_id(int(poisoned["id"]))
+    assert directory is not None
+    assert directory["name"] == "РОМАШКА ООО"
+    assert details.customer_name == "РОМАШКА ООО"
+
+
+def test_patch_refuses_broken_directory_name(tmp_path: Path) -> None:
+    db = fx.make_iso_db(tmp_path)
+    kp_id = _save_archived(db, customer_name="Дорожный арсенал")
+    broken = CounterpartiesRepository(db_path=db).insert(
+        code_1c="00-00003532",
+        name="2926011099",
+        inn="2926011099",
+        is_client=True,
+        source="manual",
+    )
+    service = _service(db, tmp_path)
+
+    with pytest.raises(ArchiveValidationError, match="юридическое наименование"):
+        service.bind_counterparty(kp_id, int(broken["id"]), user=ADMIN)
+
+    assert _snapshot(db, kp_id)[1] is None
+    assert _snapshot(db, kp_id)[0] == "Дорожный арсенал"

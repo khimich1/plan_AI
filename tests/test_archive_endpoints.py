@@ -400,6 +400,42 @@ def test_create_and_bind_counterparty_empty_fields_are_422(
     fake_service.create_and_bind_counterparty.assert_not_called()
 
 
+def test_create_and_bind_counterparty_rejects_inn_or_code_as_name(
+    client: TestClient,
+    auth_cookie: dict[str, str],
+    fake_service: MagicMock,
+) -> None:
+    for name in (
+        "2926011099",
+        "  2926011099  ",
+        "00-00003532",
+        "Б00000077",
+        "0Б-000001",
+        "TU-000014",
+        "UZ-000028",
+        "УТ-00000001",
+    ):
+        fake_service.create_and_bind_counterparty.reset_mock()
+        response = client.post(
+            "/api/v1/commercial/archive/42/counterparty",
+            json={"name": name, "code_1c": "00-NEW-INN"},
+            cookies=auth_cookie,
+        )
+        assert response.status_code == 422
+        fake_service.create_and_bind_counterparty.assert_not_called()
+
+    fake_service.create_and_bind_counterparty.return_value = _fake_details(
+        counterparty_id=11,
+    )
+    accepted = client.post(
+        "/api/v1/commercial/archive/42/counterparty",
+        json={"name": "21 ВЕК ООО", "code_1c": "00-NEW-INN"},
+        cookies=auth_cookie,
+    )
+    assert accepted.status_code == 200
+    fake_service.create_and_bind_counterparty.assert_called_once()
+
+
 def test_create_and_bind_counterparty_accepts_name_without_code(
     client: TestClient,
     auth_cookie: dict[str, str],

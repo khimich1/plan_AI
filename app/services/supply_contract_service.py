@@ -548,9 +548,10 @@ class SupplyContractService:
         return _present(updated)
 
     def search_directory(self, query: str, *, user: dict) -> list[dict[str, Any]]:
-        """Активные клиенты по имени и ИНН. Пустой запрос и один символ — пусто.
+        """Активные клиенты по имени, ИНН и точному коду 1С.
 
-        Код 1С в условие не входит. У менеджера только ``is_client``. Не больше 10 строк.
+        Пустой запрос и один символ — пусто. Код 1С ищется точным равенством,
+        не подстрокой. У менеджера только ``is_client``. Не больше 10 строк.
         """
         self._assert_writer(user)
         needle = _nonblank(query)

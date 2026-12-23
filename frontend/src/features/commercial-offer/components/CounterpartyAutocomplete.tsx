@@ -15,6 +15,7 @@ type Props = {
   selected: CounterpartyShort | null;
   onSelect: (item: CounterpartyShort | null) => void;
   onTextChange?: (value: string) => void;
+  onDirectoryItems?: (items: CounterpartyShort[]) => void;
   onContractCardSelect?: (card: ContractCardHit) => void;
   initialName?: string;
   placeholder?: string;
@@ -90,6 +91,7 @@ export const CounterpartyAutocomplete = ({
   selected,
   onSelect,
   onTextChange,
+  onDirectoryItems,
   onContractCardSelect,
   initialName = "",
   placeholder = "Начните вводить название или ИНН",
@@ -119,6 +121,10 @@ export const CounterpartyAutocomplete = ({
   const items = cardsMode ? EMPTY_ITEMS : (directoryQuery.data?.items ?? EMPTY_ITEMS);
   const cards = cardsMode ? (cardQuery.data?.items ?? EMPTY_CARDS) : EMPTY_CARDS;
   const isFetching = cardsMode ? cardQuery.isFetching : directoryQuery.isFetching;
+
+  useEffect(() => {
+    onDirectoryItems?.(items);
+  }, [items, onDirectoryItems]);
 
   const applyCard = (card: ContractCardHit) => {
     const linked = pickFromCard(card);

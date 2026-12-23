@@ -9,6 +9,11 @@ import {
   CounterpartyAutocomplete,
   formatCounterpartyRequisites,
 } from "@/features/commercial-offer/components/CounterpartyAutocomplete";
+import {
+  isBrokenDirectoryName,
+  isRejectedLegalName,
+  typedTextEqualsFoundCode,
+} from "@/features/commercial-archive/lib/partyLegalName";
 import { useAuth } from "@/features/auth/model/AuthProvider";
 import { Alert } from "@/shared/ui/Alert";
 import { Button } from "@/shared/ui/Button";
@@ -82,6 +87,7 @@ export const ClientConditionsStep = ({
   const hasDefaultManager = profileManagerInList;
   const [showManagerOverride, setShowManagerOverride] = useState(!hasDefaultManager);
   const [selected, setSelected] = useState<CounterpartyShort | null>(() => selectedFromDefaults(defaultValues));
+  const [directoryItems, setDirectoryItems] = useState<CounterpartyShort[]>([]);
   const [cardInn, setCardInn] = useState<string | null>(() =>
     defaultValues.counterpartyId == null ? defaultValues.counterpartyInn?.trim() || null : null,
   );
@@ -114,7 +120,18 @@ export const ClientConditionsStep = ({
   const clientName = form.watch("clientName");
   const effectiveManagerId = selectedManagerId ?? (hasDefaultManager ? profileManagerId : null);
   const selectedManager = managers.find((manager) => manager.id === effectiveManagerId) ?? null;
-  const canSubmit = Boolean(effectiveManagerId) && clientName.trim().length > 0 && !isPending;
+  const selectedBroken =
+    selected != null && isBrokenDirectoryName(selected.name, selected.inn, selected.code_1c);
+  const typedEqualsFoundCode =
+    selected == null && typedTextEqualsFoundCode(clientName, directoryItems);
+  const typedNameRejected =
+    selected == null && (isRejectedLegalName(clientName) || typedEqualsFoundCode);
+  const canSubmit =
+    Boolean(effectiveManagerId) &&
+    clientName.trim().length > 0 &&
+    !typedNameRejected &&
+    !selectedBroken &&
+    !isPending;
 
   const handleSelect = (item: CounterpartyShort | null) => {
     setSelected(item);
@@ -126,7 +143,14 @@ export const ClientConditionsStep = ({
   };
 
   const handleSubmit = form.handleSubmit((payload) => {
-    if (!effectiveManagerId || !payload.clientName.trim()) {
+    if (
+      !effectiveManagerId ||
+      !payload.clientName.trim() ||
+      selectedBroken ||
+      (selected == null &&
+        (isRejectedLegalName(payload.clientName) ||
+          typedTextEqualsFoundCode(payload.clientName, directoryItems)))
+    ) {
       return;
     }
     onSubmit({
@@ -219,13 +243,21 @@ export const ClientConditionsStep = ({
           <FieldWrapper
             label="Клиент"
             hint="Без карточки 1С можно сохранить в архив; в производство — только после привязки контрагента."
-            error={form.formState.errors.clientName?.message}
+            error={
+              form.formState.errors.clientName?.message ??
+              (selectedBroken
+                ? "В справочнике вместо юридического наименования записан ИНН или код 1С. Введите юридическое наименование и код 1С."
+                : typedNameRejected && clientName.trim()
+                  ? "Укажите юридическое наименование, а не ИНН или код 1С"
+                  : undefined)
+            }
           >
             <CounterpartyAutocomplete
               key={`${defaultValues.counterpartyId ?? "none"}:${defaultValues.clientName}`}
               selected={selected}
               initialName={defaultValues.clientName}
               onSelect={handleSelect}
+              onDirectoryItems={setDirectoryItems}
               onTextChange={(value) => {
                 form.setValue("clientName", value, { shouldValidate: true, shouldDirty: true });
                 setCardInn(null);

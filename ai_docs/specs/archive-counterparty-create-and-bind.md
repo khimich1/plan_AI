@@ -64,7 +64,7 @@
 |------------|----------|
 | Поиск | Выбрали из списка → тот же PATCH, что сейчас; кнопка активна |
 | Занесение | Имя + код 1С, без id → POST 200, строка в `counterparties` (`source=manual`, `is_client=1`), у КП заполнены `counterparty_id` и снапшот |
-| Дубль кода | POST с чужим существующим кодом активного клиента → 200, **без** новой строки, КП привязан к найденному id |
+| Дубль кода | POST с чужим существующим кодом активного клиента → 200, **без** новой строки, КП привязан к найденному id. Нормальное имя справочника не перезаписывается. Сломанное имя (ИНН или код вместо юрлица) чинится до снимка: [`kp-ispravlenie-yuridicheskogo-imeni.md`](kp-ispravlenie-yuridicheskogo-imeni.md) |
 | Не клиент / неактивен | POST с таким кодом → 400, КП без изменений |
 | Не архив | POST/PATCH не «в архиве» → 400 |
 | Без кода | POST без `code_1c` / без имени → 422, справочник и КП не трогаем |
@@ -134,7 +134,7 @@ def create_and_bind_counterparty(self, kp_id: int, payload, *, user: dict) -> Ar
     return self.get_details(kp_id, user=user)
 ```
 
-`resolve_active_client_for_bind`: есть `code_1c` → `require_active_client(existing.id)`; нет → `insert(..., source="manual", is_client=True)` и вернуть строку. Не писать свободное имя КП в справочник, если выбран id из поиска (тот путь — старый PATCH).
+`resolve_active_client_for_bind`: есть `code_1c` → `require_active_client(existing.id)`; нет → `insert(..., source="manual", is_client=True)` и вернуть строку. Не писать свободное имя КП в справочник, если выбран id из поиска (тот путь — старый PATCH). Если у найденного кода имя сломано, а запрос несёт юридическое имя, строка чинится до снимка КП: [`kp-ispravlenie-yuridicheskogo-imeni.md`](kp-ispravlenie-yuridicheskogo-imeni.md). PATCH сломанной строки отказывается.
 
 Сообщения по-русски, в том же тоне: «Контрагент не найден в справочнике», «Контрагент не отмечен как клиент в 1С», «Привязать контрагента можно только у КП в статусе «в архиве»».
 

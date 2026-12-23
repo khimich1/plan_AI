@@ -4,8 +4,12 @@ from datetime import date, datetime
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.domain.counterparty_legal_name import (
+    MSG_NAME_NOT_LEGAL,
+    is_rejected_legal_name,
+)
 from app.schemas.counterparties import (
     COUNTERPARTY_CODE_1C_MAX_LENGTH,
     COUNTERPARTY_INN_MAX_LENGTH,
@@ -305,6 +309,16 @@ class CreateAndBindCounterpartyRequest(BaseModel):
     code_1c: str | None = Field(default=None, max_length=COUNTERPARTY_CODE_1C_MAX_LENGTH)
     inn: str | None = Field(default=None, max_length=COUNTERPARTY_INN_MAX_LENGTH)
     kpp: str | None = Field(default=None, max_length=COUNTERPARTY_KPP_MAX_LENGTH)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _legal_party_name(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        stripped = value.strip()
+        if is_rejected_legal_name(stripped):
+            raise ValueError(MSG_NAME_NOT_LEGAL)
+        return stripped
 
 
 class UpdateDiscountRequest(BaseModel):

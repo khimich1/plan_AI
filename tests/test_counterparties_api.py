@@ -166,6 +166,42 @@ def test_search_empty_items(client) -> None:
     assert response.json() == {"items": [], "count": 0}
 
 
+def test_create_inn_as_name_is_422(client) -> None:
+    response = client.post(
+        API,
+        json={"name": "2926011099", "code_1c": "00-inn-as-name"},
+        cookies=_manager(),
+    )
+    assert response.status_code == 422
+    found = client.get(
+        f"{API}/search", params={"q": "2926011099"}, cookies=_manager()
+    )
+    assert found.status_code == 200
+    assert found.json()["items"] == []
+
+
+@pytest.mark.parametrize(
+    "name",
+    ("0Б-000001", "TU-000014", "UZ-000028", "УТ-00000001", "Б00000077", "00-00003532"),
+)
+def test_create_leaked_1c_code_as_name_is_422(client, name: str) -> None:
+    response = client.post(
+        API,
+        json={"name": name, "code_1c": "00-leaked-as-name"},
+        cookies=_manager(),
+    )
+    assert response.status_code == 422
+
+
+def test_create_existing_directory_code_as_name_is_422(client) -> None:
+    response = client.post(
+        API,
+        json={"name": "00-PREF", "code_1c": "00-copied-code"},
+        cookies=_manager(),
+    )
+    assert response.status_code == 422
+
+
 def test_create_201_and_immediately_searchable(client) -> None:
     response = client.post(
         API,

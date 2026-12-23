@@ -3,8 +3,12 @@ from __future__ import annotations
 from enum import Enum
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
+from app.domain.counterparty_legal_name import (
+    MSG_NAME_NOT_LEGAL,
+    is_rejected_legal_name,
+)
 from core.concrete_spec import GOST_FROST_RESISTANCE, GOST_WATERPROOFNESS
 
 CommercialFileKind = Literal["pdf", "xlsx", "breakdown", "schema"]
@@ -350,6 +354,16 @@ class CommercialDraftMetaUpdateRequest(BaseModel):
     delivery_sum_rub: float | None = Field(default=None, ge=0)
     counterparty_id: int | None = None
     client_inn: str | None = Field(default=None, max_length=32)
+
+    @field_validator("client_name", mode="before")
+    @classmethod
+    def _legal_client_name(cls, value: object) -> object:
+        if value is None or not isinstance(value, str):
+            return value
+        stripped = value.strip()
+        if stripped and is_rejected_legal_name(stripped):
+            raise ValueError(MSG_NAME_NOT_LEGAL)
+        return stripped
 
 
 class CommercialDraftLinePatchRequest(BaseModel):

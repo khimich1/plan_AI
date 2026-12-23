@@ -143,8 +143,17 @@ vi.mock("@/features/commercial-archive/hooks/useArchiveQueries", () => ({
   }),
 }));
 
-const { renderedAutocompleteProps } = vi.hoisted(() => ({
+const { renderedAutocompleteProps, mockPickedCounterparty } = vi.hoisted(() => ({
   renderedAutocompleteProps: [] as Array<{ searchSource?: string }>,
+  mockPickedCounterparty: {
+    current: {
+      id: 7,
+      name: "ООО Ромашка",
+      code_1c: "00-00000007",
+      inn: "7701234567",
+      kpp: "770101001",
+    },
+  },
 }));
 
 vi.mock("@/features/commercial-offer/components/CounterpartyAutocomplete", () => ({
@@ -168,15 +177,7 @@ vi.mock("@/features/commercial-offer/components/CounterpartyAutocomplete", () =>
     <button
       type="button"
       data-testid="pick-counterparty"
-      onClick={() =>
-        onSelect({
-          id: 7,
-          name: "ООО Ромашка",
-          code_1c: "00-00000007",
-          inn: "7701234567",
-          kpp: "770101001",
-        })
-      }
+      onClick={() => onSelect(mockPickedCounterparty.current)}
     >
       выбрать из теста
     </button>
@@ -935,6 +936,13 @@ describe("OfferDetailsDrawer counterparty requisites", () => {
     cleanup();
     vi.clearAllMocks();
     renderedAutocompleteProps.length = 0;
+    mockPickedCounterparty.current = {
+      id: 7,
+      name: "ООО Ромашка",
+      code_1c: "00-00000007",
+      inn: "7701234567",
+      kpp: "770101001",
+    };
   });
 
   it("does not switch Занести контрагента to contract-card search", () => {
@@ -1624,6 +1632,184 @@ describe("OfferDetailsDrawer counterparty requisites", () => {
 
     expect(screen.queryByRole("button", { name: "Сменить юрлицо" })).not.toBeInTheDocument();
     expect(screen.queryByText("Занести контрагента")).not.toBeInTheDocument();
+  });
+
+  it("selects an exact INN hit and posts a legal name instead of PATCH when the row name is broken", async () => {
+    mockCreateMutateAsync.mockResolvedValue(
+      makeOffer("в архиве", null, {
+        counterparty_id: 35,
+        customer_name: "ДОРОЖНЫЙ АРСЕНАЛ ООО",
+      }),
+    );
+    mockUseDirectoryQuery.mockReturnValue({
+      data: {
+        items: [
+          {
+            id: 35,
+            name: "2926011099",
+            inn: "2926011099",
+            kpp: null,
+            code: "00-00003532",
+            contract: null,
+            linkable: null,
+            candidates: [],
+          },
+        ],
+        count: 1,
+      },
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве", null, {
+        counterparty_id: 35,
+        customer_name: "2926011099",
+        customer_inn: "2926011099",
+      }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Сменить юрлицо" }));
+    fireEvent.change(screen.getByLabelText("Найти юрлицо"), {
+      target: { value: "2926011099" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "2926011099" }));
+    fireEvent.change(screen.getByTestId("swap-party-legal-name"), {
+      target: { value: "ДОРОЖНЫЙ АРСЕНАЛ ООО" },
+    });
+    const confirm = screen.getByRole("button", { name: "Подтвердить смену" });
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+
+    await waitFor(() => {
+      expect(mockCreateMutateAsync).toHaveBeenCalledWith({
+        kpId: 42,
+        name: "ДОРОЖНЫЙ АРСЕНАЛ ООО",
+        code_1c: "00-00003532",
+        inn: "2926011099",
+        kpp: null,
+      });
+    });
+    expect(mockBindMutateAsync).not.toHaveBeenCalled();
+    mockUseDirectoryQuery.mockReturnValue({
+      data: { items: [], count: 0 },
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+  });
+
+  it("does not bind a broken-named directory row by PATCH from Занести контрагента", async () => {
+    mockPickedCounterparty.current = {
+      id: 35,
+      name: "2926011099",
+      code_1c: "00-00003532",
+      inn: "2926011099",
+      kpp: "290101001",
+    };
+    mockCreateMutateAsync.mockResolvedValue(
+      makeOffer("в архиве", null, {
+        counterparty_id: 35,
+        customer_name: "ДОРОЖНЫЙ АРСЕНАЛ ООО",
+      }),
+    );
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве", null, { counterparty_id: null }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("pick-counterparty"));
+    fireEvent.change(screen.getByTestId("bind-counterparty-legal-name"), {
+      target: { value: "ДОРОЖНЫЙ АРСЕНАЛ ООО" },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("bind-counterparty-submit")).toBeEnabled();
+    });
+    fireEvent.click(screen.getByTestId("bind-counterparty-submit"));
+
+    await waitFor(() => {
+      expect(mockCreateMutateAsync).toHaveBeenCalledWith({
+        kpId: 42,
+        name: "ДОРОЖНЫЙ АРСЕНАЛ ООО",
+        code_1c: "00-00003532",
+        inn: "2926011099",
+        kpp: "290101001",
+      });
+    });
+    expect(mockBindMutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("keeps confirm enabled and posts the legal name when the current client is selected and the snapshot is still INN", async () => {
+    mockCreateMutateAsync.mockResolvedValue(
+      makeOffer("в архиве", null, {
+        counterparty_id: 35,
+        customer_name: "ДОРОЖНЫЙ АРСЕНАЛ ООО",
+      }),
+    );
+    mockUseDirectoryQuery.mockReturnValue({
+      data: {
+        items: [
+          {
+            id: 35,
+            name: "ДОРОЖНЫЙ АРСЕНАЛ ООО",
+            inn: "2926011099",
+            kpp: "290101001",
+            code: "00-00003532",
+            contract: null,
+            linkable: null,
+            candidates: [],
+          },
+        ],
+        count: 1,
+      },
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в архиве", null, {
+        counterparty_id: 35,
+        customer_name: "2926011099",
+        customer_inn: "2926011099",
+      }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Сменить юрлицо" }));
+    fireEvent.change(screen.getByLabelText("Найти юрлицо"), {
+      target: { value: "2926011099" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "ДОРОЖНЫЙ АРСЕНАЛ ООО" }));
+    const confirm = screen.getByRole("button", { name: "Подтвердить смену" });
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+
+    await waitFor(() => {
+      expect(mockCreateMutateAsync).toHaveBeenCalledWith({
+        kpId: 42,
+        name: "ДОРОЖНЫЙ АРСЕНАЛ ООО",
+        code_1c: "00-00003532",
+        inn: "2926011099",
+        kpp: "290101001",
+      });
+    });
+    expect(mockBindMutateAsync).not.toHaveBeenCalled();
+    mockUseDirectoryQuery.mockReturnValue({
+      data: { items: [], count: 0 },
+      isPending: false,
+      isError: false,
+      error: null,
+    });
   });
 });
 

@@ -225,4 +225,156 @@ describe("ClientConditionsStep", () => {
     expect(screen.getByText(/ИНН 7701234567 · КПП 770101001 · код 1С 00-00000007/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Рассчитать КП/i })).toBeEnabled();
   });
+
+  it("does not submit an INN typed as the client name", async () => {
+    mockUseAuth.mockReturnValue({
+      user: { id: 1, username: "manager", role: "manager", manager_id: 10, is_active: true },
+    });
+    searchCounterparties.mockResolvedValue({ items: [], count: 0 });
+    const onSubmit = vi.fn();
+
+    wrap(<ClientConditionsStep {...defaultProps} selectedManagerId={10} onSubmit={onSubmit} />);
+
+    fireEvent.change(screen.getByRole("combobox", { name: /клиент/i }), {
+      target: { value: "2926011099" },
+    });
+
+    expect(screen.getByRole("button", { name: /Рассчитать КП/i })).toBeDisabled();
+    expect(screen.getByText("Укажите юридическое наименование, а не ИНН или код 1С")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Рассчитать КП/i }));
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("does not submit a leaked 1C code typed as the client name", async () => {
+    mockUseAuth.mockReturnValue({
+      user: { id: 1, username: "manager", role: "manager", manager_id: 10, is_active: true },
+    });
+    searchCounterparties.mockResolvedValue({
+      items: [
+        {
+          id: 88,
+          code_1c: "0Б-000001",
+          name: "АВАНГАРД ООО",
+          inn: "7701000099",
+          kpp: null,
+        },
+      ],
+      count: 1,
+    });
+    const onSubmit = vi.fn();
+
+    wrap(<ClientConditionsStep {...defaultProps} selectedManagerId={10} onSubmit={onSubmit} />);
+
+    fireEvent.change(screen.getByRole("combobox", { name: /клиент/i }), {
+      target: { value: "0Б-000001" },
+    });
+
+    expect(await screen.findByRole("option", { name: /АВАНГАРД ООО/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Рассчитать КП/i })).toBeDisabled();
+    expect(screen.getByText("Укажите юридическое наименование, а не ИНН или код 1С")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Рассчитать КП/i }));
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("treats typed text that equals a found row code as a code when the row is not selected", async () => {
+    mockUseAuth.mockReturnValue({
+      user: { id: 1, username: "manager", role: "manager", manager_id: 10, is_active: true },
+    });
+    searchCounterparties.mockResolvedValue({
+      items: [
+        {
+          id: 7,
+          code_1c: "00-client",
+          name: "ООО Ромашка",
+          inn: "7701234567",
+          kpp: "770101001",
+        },
+      ],
+      count: 1,
+    });
+    const onSubmit = vi.fn();
+
+    wrap(<ClientConditionsStep {...defaultProps} selectedManagerId={10} onSubmit={onSubmit} />);
+
+    fireEvent.change(screen.getByRole("combobox", { name: /клиент/i }), {
+      target: { value: "00-client" },
+    });
+
+    expect(await screen.findByRole("option", { name: /ООО Ромашка/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Рассчитать КП/i })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /Рассчитать КП/i }));
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("refuses submit when the selected directory row has a broken name", async () => {
+    mockUseAuth.mockReturnValue({
+      user: { id: 1, username: "manager", role: "manager", manager_id: 10, is_active: true },
+    });
+    searchCounterparties.mockResolvedValue({
+      items: [
+        {
+          id: 35,
+          code_1c: "00-client",
+          name: "00-client",
+          inn: "2926011099",
+          kpp: null,
+        },
+      ],
+      count: 1,
+    });
+    const onSubmit = vi.fn();
+
+    wrap(<ClientConditionsStep {...defaultProps} selectedManagerId={10} onSubmit={onSubmit} />);
+
+    fireEvent.change(screen.getByRole("combobox", { name: /клиент/i }), {
+      target: { value: "ромаш" },
+    });
+    fireEvent.click(await screen.findByRole("option", { name: /00-client/ }));
+
+    expect(screen.getByRole("button", { name: /Рассчитать КП/i })).toBeDisabled();
+    expect(
+      screen.getByText(/ИНН или код 1С|юридическое наименование/i),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Рассчитать КП/i }));
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("allows submit after selecting АЗК212", async () => {
+    mockUseAuth.mockReturnValue({
+      user: { id: 1, username: "manager", role: "manager", manager_id: 10, is_active: true },
+    });
+    searchCounterparties.mockResolvedValue({
+      items: [
+        {
+          id: 102,
+          code_1c: "БП0000193",
+          name: "АЗК212",
+          inn: null,
+          kpp: null,
+        },
+      ],
+      count: 1,
+    });
+    const onSubmit = vi.fn();
+
+    wrap(<ClientConditionsStep {...defaultProps} selectedManagerId={10} onSubmit={onSubmit} />);
+
+    fireEvent.change(screen.getByRole("combobox", { name: /клиент/i }), {
+      target: { value: "АЗК212" },
+    });
+    fireEvent.click(await screen.findByRole("option", { name: /АЗК212/ }));
+
+    const submit = screen.getByRole("button", { name: /Рассчитать КП/i });
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          clientName: "АЗК212",
+          counterpartyId: 102,
+          counterpartyCode1c: "БП0000193",
+        }),
+      );
+    });
+  });
 });

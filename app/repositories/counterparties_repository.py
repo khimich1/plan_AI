@@ -103,6 +103,27 @@ class CounterpartiesRepository:
             rows = conn.execute("SELECT code_1c FROM counterparties").fetchall()
         return {str(row["code_1c"]) for row in rows}
 
+    def matches_inn_or_code_1c(self, value: str) -> bool:
+        needle = (value or "").strip().casefold()
+        if not needle:
+            return False
+        with self._connect() as conn:
+            conn.create_function(
+                "py_casefold",
+                1,
+                lambda item: str(item or "").casefold(),
+            )
+            row = conn.execute(
+                """
+                SELECT 1 FROM counterparties
+                WHERE py_casefold(IFNULL(inn, '')) = ?
+                   OR py_casefold(IFNULL(code_1c, '')) = ?
+                LIMIT 1
+                """,
+                (needle, needle),
+            ).fetchone()
+        return row is not None
+
     def search(
         self,
         q: str,
@@ -122,6 +143,7 @@ class CounterpartiesRepository:
                 id, code_1c, guid_1c, name, name_normalized, inn, kpp,
                 is_client, is_active, source, created_at, updated_at,
                 CASE
+                    WHEN py_casefold(code_1c) = ? THEN 0
                     WHEN name_normalized LIKE ? THEN 1
                     WHEN name_normalized LIKE ? THEN 2
                     WHEN ? IS NOT NULL AND inn LIKE ? THEN 3
@@ -133,11 +155,13 @@ class CounterpartiesRepository:
               AND (
                     name_normalized LIKE ?
                     OR (? IS NOT NULL AND inn LIKE ?)
+                    OR py_casefold(code_1c) = ?
               )
             ORDER BY rank, name_normalized
             LIMIT ?
         """
         params = (
+            needle,
             name_prefix,
             name_substr,
             digits,
@@ -146,9 +170,15 @@ class CounterpartiesRepository:
             name_substr,
             digits,
             inn_like,
+            needle,
             int(limit),
         )
         with self._connect() as conn:
+            conn.create_function(
+                "py_casefold",
+                1,
+                lambda value: str(value or "").casefold(),
+            )
             rows = conn.execute(sql, params).fetchall()
         return [item for item in (_row_to_dict(row) for row in rows) if item is not None]
 
@@ -200,6 +230,49 @@ class CounterpartiesRepository:
             new_id = int(cur.lastrowid)
             conn.commit()
         row = self.get_by_id(new_id)
+        assert row is not None
+        return row
+
+    def repair_broken_name(
+        self,
+        counterparty_id: int,
+        *,
+        name: str,
+        inn: str | None = None,
+        kpp: str | None = None,
+    ) -> dict[str, Any]:
+        """Заменить сломанное имя. ИНН и КПП заполнить только если в строке пусто."""
+        trimmed = (name or "").strip()
+        incoming_inn = _blank_to_none(inn)
+        incoming_kpp = _blank_to_none(kpp)
+        with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT * FROM counterparties WHERE id = ?",
+                (int(counterparty_id),),
+            ).fetchone()
+            if existing is None:
+                raise ValueError("Контрагент не найден в справочнике")
+            stored_inn = _blank_to_none(existing["inn"])
+            stored_kpp = _blank_to_none(existing["kpp"])
+            next_inn = stored_inn if stored_inn is not None else incoming_inn
+            next_kpp = stored_kpp if stored_kpp is not None else incoming_kpp
+            conn.execute(
+                """
+                UPDATE counterparties
+                SET name = ?, name_normalized = ?, inn = ?, kpp = ?,
+                    updated_at = datetime('now')
+                WHERE id = ?
+                """,
+                (
+                    trimmed,
+                    trimmed.casefold(),
+                    next_inn,
+                    next_kpp,
+                    int(counterparty_id),
+                ),
+            )
+            conn.commit()
+        row = self.get_by_id(int(counterparty_id))
         assert row is not None
         return row
 

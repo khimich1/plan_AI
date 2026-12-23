@@ -327,7 +327,7 @@ def test_draft_save_create_with_id_snapshots_directory(
     result = workflow.save_offer("draft-cp", status="в архиве", save_mode="archive")
     assert result["saved_offer"]["kp_id"] == 10
     created = captured["create"][0]
-    assert created["customer_name"] == "Имя из формы"
+    assert created["customer_name"] == "РОМАШКА ООО"
     assert created["counterparty_id"] == seeded["client"]["id"]
     assert created["customer_inn"] == "7701000001"
     assert created["customer_kpp"] == "770101001"
@@ -448,7 +448,7 @@ def test_draft_save_work_without_id_rejects_even_when_card_inn_present(
     assert _count_counterparties(db) == before
 
 
-def test_draft_save_keeps_card_name_nikolsky_not_directory_name(
+def test_draft_save_writes_directory_name_not_card_override(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db = fx.make_iso_db(tmp_path)
@@ -470,8 +470,7 @@ def test_draft_save_keeps_card_name_nikolsky_not_directory_name(
     workflow.save_offer("draft-cp", status="в архиве", save_mode="archive")
 
     created = captured["create"][0]
-    assert created["customer_name"] == "ООО Никольский"
-    assert created["customer_name"] != "РОМАШКА ООО"
+    assert created["customer_name"] == "РОМАШКА ООО"
     assert created["counterparty_id"] == seeded["client"]["id"]
     assert created["customer_inn"] == "5905123456"
     assert created["customer_kpp"] == "770101001"
@@ -541,7 +540,7 @@ def test_update_draft_meta_free_name_clears_card_inn(
     assert draft["metadata"]["client_inn"] is None
 
 
-def test_update_draft_meta_with_id_keeps_card_name_and_inn(
+def test_update_draft_meta_with_id_copies_directory_name_and_keeps_card_inn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db = fx.make_iso_db(tmp_path)
@@ -559,7 +558,7 @@ def test_update_draft_meta_with_id_keeps_card_name_and_inn(
         counterparty_id=int(seeded["client"]["id"]),
     )
 
-    assert draft["metadata"]["client_name"] == "ООО Никольский"
+    assert draft["metadata"]["client_name"] == "РОМАШКА ООО"
     assert draft["metadata"]["counterparty_id"] == seeded["client"]["id"]
     assert draft["metadata"]["client_inn"] == "5905123456"
     assert _count_counterparties(db) == before
@@ -595,3 +594,302 @@ def test_update_draft_meta_validates_when_id_passed(
     workflow.update_draft_meta("draft-cp", client_name="пока без привязки")
     assert updates["client_name"] == "пока без привязки"
     assert updates["counterparty_id"] is None
+
+
+def test_create_offer_archive_rejects_inn_as_customer_name(tmp_path: Path) -> None:
+    db = fx.make_iso_db(tmp_path)
+    service = OffersService(kp_repository=KpRepository(db_path=db))
+    with pytest.raises(CounterpartyValidationError, match="юридическое наименование"):
+        service.create_offer(_payload(customer_name="2926011099"), user=_USER)
+    with sqlite3.connect(db) as conn:
+        count = conn.execute("SELECT COUNT(*) FROM KP_offers").fetchone()
+    assert count is not None
+    assert int(count[0]) == 0
+
+
+def test_create_offer_rejects_broken_directory_name(tmp_path: Path) -> None:
+    db = fx.make_iso_db(tmp_path)
+    broken = CounterpartiesRepository(db_path=db).insert(
+        code_1c="00-00003532",
+        name="2926011099",
+        inn="2926011099",
+        is_client=True,
+        source="import",
+    )
+    service = OffersService(kp_repository=KpRepository(db_path=db))
+    with pytest.raises(CounterpartyValidationError, match="ИНН или код 1С"):
+        service.create_offer(
+            _payload(counterparty_id=int(broken["id"])),
+            user=_USER,
+        )
+
+
+def test_draft_meta_and_save_reject_inn_as_client_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.schemas.commercial import CommercialDraftMetaUpdateRequest
+
+    db = fx.make_iso_db(tmp_path)
+    workflow = CommercialWorkflowService()
+    workflow.kp_repository = KpRepository(db_path=db)
+    captured = _patch_save(workflow, monkeypatch, tmp_path)
+    draft = _draft({"client_name": "", "manager_name": "Иванов"})
+    _patch_meta_updates(workflow, monkeypatch, draft)
+
+    with pytest.raises(ValueError, match="юридическое наименование"):
+        CommercialDraftMetaUpdateRequest.model_validate({"client_name": "2926011099"})
+    with pytest.raises(ValueError, match="юридическое наименование"):
+        workflow.update_draft_meta("draft-cp", client_name="  2926011099  ")
+
+    draft["metadata"]["client_name"] = "2926011099"
+    monkeypatch.setattr(workflow, "_load_draft_or_raise", lambda _id: draft)
+    with pytest.raises(ValueError, match="юридическое наименование"):
+        workflow.save_offer("draft-cp", status="в архиве", save_mode="archive")
+    assert captured["create"] == []
+
+
+def test_draft_save_create_rejects_broken_directory_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = fx.make_iso_db(tmp_path)
+    broken = CounterpartiesRepository(db_path=db).insert(
+        code_1c="00-00003532",
+        name="2926011099",
+        inn="2926011099",
+        is_client=True,
+        source="import",
+    )
+    workflow = CommercialWorkflowService()
+    workflow.kp_repository = KpRepository(db_path=db)
+    captured = _patch_save(workflow, monkeypatch, tmp_path)
+    draft = _draft(
+        {
+            "client_name": "2926011099",
+            "manager_name": "Иванов",
+            "counterparty_id": int(broken["id"]),
+        }
+    )
+    monkeypatch.setattr(workflow, "_load_draft_or_raise", lambda _id: draft)
+    with pytest.raises(ValueError, match="юридическое наименование"):
+        workflow.save_offer("draft-cp", status="в архиве", save_mode="archive")
+    assert captured["create"] == []
+
+
+def test_constructor_update_rejects_rewriting_legal_name_to_inn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = fx.make_iso_db(tmp_path)
+    workflow = CommercialWorkflowService()
+    workflow.kp_repository = KpRepository(db_path=db)
+    captured = _patch_save(workflow, monkeypatch, tmp_path)
+    draft = _draft(
+        {
+            "client_name": "2926011099",
+            "manager_name": "Иванов",
+            "resume_kp_id": 55,
+            "saved_offer": {"kp_id": 55, "status": "в архиве"},
+        }
+    )
+    monkeypatch.setattr(workflow, "_load_draft_or_raise", lambda _id: draft)
+    monkeypatch.setattr(
+        workflow.kp_repository,
+        "get_offer",
+        lambda _kp_id: {"customer_name": "РОМАШКА ООО"},
+    )
+    with pytest.raises(ValueError, match="юридическое наименование"):
+        workflow.save_offer("draft-cp", status="в архиве", save_mode="archive")
+    assert captured["update"] == []
+
+
+def test_constructor_update_keeps_already_broken_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = fx.make_iso_db(tmp_path)
+    workflow = CommercialWorkflowService()
+    workflow.kp_repository = KpRepository(db_path=db)
+    captured = _patch_save(workflow, monkeypatch, tmp_path)
+    draft = _draft(
+        {
+            "client_name": "2926011099",
+            "manager_name": "Иванов",
+            "resume_kp_id": 376,
+            "saved_offer": {"kp_id": 376, "status": "в архиве"},
+        }
+    )
+    monkeypatch.setattr(workflow, "_load_draft_or_raise", lambda _id: draft)
+    monkeypatch.setattr(
+        workflow.kp_repository,
+        "get_offer",
+        lambda _kp_id: {"customer_name": "2926011099"},
+    )
+    workflow.save_offer("draft-cp", status="в архиве", save_mode="archive")
+    assert captured["update"][0]["customer_name"] == "2926011099"
+
+
+_LEAKED_DIRECTORY_CODES = (
+    "0Б-000001",
+    "TU-000014",
+    "UZ-000028",
+    "УТ-00000001",
+)
+
+
+@pytest.mark.parametrize("code", _LEAKED_DIRECTORY_CODES)
+def test_wizard_save_and_create_offer_reject_leaked_1c_codes_as_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: str
+) -> None:
+    db = fx.make_iso_db(tmp_path)
+    CounterpartiesRepository(db_path=db).insert(
+        code_1c=code,
+        name="АВАНГАРД ООО",
+        inn="7701000099",
+        is_client=True,
+        source="import",
+    )
+    workflow = CommercialWorkflowService()
+    workflow.kp_repository = KpRepository(db_path=db)
+    captured = _patch_save(workflow, monkeypatch, tmp_path)
+    draft = _draft({"client_name": code, "manager_name": "Иванов"})
+    monkeypatch.setattr(workflow, "_load_draft_or_raise", lambda _id: draft)
+    with pytest.raises(ValueError, match="юридическое наименование"):
+        workflow.save_offer("draft-cp", status="в архиве", save_mode="archive")
+    assert captured["create"] == []
+
+    service = OffersService(kp_repository=KpRepository(db_path=db))
+    with pytest.raises(CounterpartyValidationError, match="юридическое наименование"):
+        service.create_offer(_payload(customer_name=code), user=_USER)
+
+
+def test_wizard_saves_azk212_from_directory_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = fx.make_iso_db(tmp_path)
+    azk = CounterpartiesRepository(db_path=db).insert(
+        code_1c="БП0000193",
+        name="АЗК212",
+        inn=None,
+        is_client=True,
+        source="import",
+    )
+    workflow = CommercialWorkflowService()
+    workflow.kp_repository = KpRepository(db_path=db)
+    captured = _patch_save(workflow, monkeypatch, tmp_path)
+    draft = _draft({"client_name": "", "manager_name": "Иванов"})
+    _patch_meta_updates(workflow, monkeypatch, draft)
+
+    workflow.update_draft_meta(
+        "draft-cp",
+        client_name="АЗК212",
+        counterparty_id=int(azk["id"]),
+    )
+    assert draft["metadata"]["client_name"] == "АЗК212"
+    assert draft["metadata"]["counterparty_id"] == azk["id"]
+
+    monkeypatch.setattr(workflow, "_load_draft_or_raise", lambda _id: draft)
+    workflow.save_offer("draft-cp", status="в архиве", save_mode="archive")
+    assert captured["create"][0]["customer_name"] == "АЗК212"
+    assert captured["create"][0]["counterparty_id"] == azk["id"]
+
+
+def test_update_draft_meta_refuses_broken_directory_when_name_and_id_sent_together(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = fx.make_iso_db(tmp_path)
+    broken = CounterpartiesRepository(db_path=db).insert(
+        code_1c="00-00003532",
+        name="2926011099",
+        inn="2926011099",
+        is_client=True,
+        source="import",
+    )
+    workflow = CommercialWorkflowService()
+    workflow.kp_repository = KpRepository(db_path=db)
+    draft = _draft({"client_name": "", "manager_name": "Иванов"})
+    _patch_meta_updates(workflow, monkeypatch, draft)
+
+    with pytest.raises(ValueError, match="юридическое наименование"):
+        workflow.update_draft_meta(
+            "draft-cp",
+            client_name="ДОРОЖНЫЙ АРСЕНАЛ ООО",
+            counterparty_id=int(broken["id"]),
+        )
+    assert draft["metadata"].get("counterparty_id") in (None, "")
+
+
+def test_save_offer_writes_directory_name_not_free_text_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = fx.make_iso_db(tmp_path)
+    azk = CounterpartiesRepository(db_path=db).insert(
+        code_1c="БП0000193",
+        name="АЗК212",
+        is_client=True,
+        source="import",
+    )
+    workflow = CommercialWorkflowService()
+    workflow.kp_repository = KpRepository(db_path=db)
+    captured = _patch_save(workflow, monkeypatch, tmp_path)
+    draft = _draft(
+        {
+            "client_name": "ПОДМЕНА ИМЕНИ",
+            "manager_name": "Иванов",
+            "counterparty_id": int(azk["id"]),
+        }
+    )
+    monkeypatch.setattr(workflow, "_load_draft_or_raise", lambda _id: draft)
+    workflow.save_offer("draft-cp", status="в архиве", save_mode="archive")
+    assert captured["create"][0]["customer_name"] == "АЗК212"
+
+
+def test_save_offer_refuses_directory_name_that_is_another_1c_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = fx.make_iso_db(tmp_path)
+    repo = CounterpartiesRepository(db_path=db)
+    repo.insert(
+        code_1c="0Б-000001",
+        name="АВАНГАРД ООО",
+        inn="4401180220",
+        is_client=True,
+        source="import",
+    )
+    poisoned = repo.insert(
+        code_1c="00-00009999",
+        name="0Б-000001",
+        is_client=True,
+        source="import",
+    )
+    workflow = CommercialWorkflowService()
+    workflow.kp_repository = KpRepository(db_path=db)
+    captured = _patch_save(workflow, monkeypatch, tmp_path)
+    draft = _draft(
+        {
+            "client_name": "0Б-000001",
+            "manager_name": "Иванов",
+            "counterparty_id": int(poisoned["id"]),
+        }
+    )
+    monkeypatch.setattr(workflow, "_load_draft_or_raise", lambda _id: draft)
+    with pytest.raises(ValueError, match="ИНН или код 1С"):
+        workflow.save_offer("draft-cp", status="в архиве", save_mode="archive")
+    assert captured["create"] == []
+
+
+def test_draft_meta_rejects_existing_directory_code_as_free_text_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = fx.make_iso_db(tmp_path)
+    CounterpartiesRepository(db_path=db).insert(
+        code_1c="00-client",
+        name="РОМАШКА ООО",
+        inn="7701000001",
+        is_client=True,
+        source="import",
+    )
+    workflow = CommercialWorkflowService()
+    workflow.kp_repository = KpRepository(db_path=db)
+    draft = _draft({"client_name": "", "manager_name": "Иванов"})
+    _patch_meta_updates(workflow, monkeypatch, draft)
+
+    with pytest.raises(ValueError, match="юридическое наименование"):
+        workflow.update_draft_meta("draft-cp", client_name="00-CLIENT")

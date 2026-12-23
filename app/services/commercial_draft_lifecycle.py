@@ -16,6 +16,13 @@ from app.domain.models.optimization_context import OptimizationContext
 from app.domain.models.plate_order import PlateOrder
 from app.schemas.commercial import WizardStepId
 from app.services.commercial_order_identity import APPEND_PRODUCT_TYPES
+from app.domain.counterparty_legal_name import (
+    MSG_NAME_NOT_LEGAL,
+    MSG_PATCH_BROKEN_DIRECTORY_NAME,
+    directory_row_name_broken,
+    is_rejected_legal_name,
+    stripped_name,
+)
 from app.services.counterparties_service import CounterpartiesService
 from app.services.guid_queue_sync import sync_guid_queue_with_kp
 from app.services.product_draft_config import SPECS
@@ -866,8 +873,16 @@ class CommercialDraftLifecycle:
                 manager_phone=manager.get("contact_number", ""),
                 manager_email=manager.get("email", ""),
             )
+        db_path = str(self._wf.kp_repository.db_path)
         if client_name is not None:
-            updates["client_name"] = client_name.strip()
+            trimmed_client = client_name.strip()
+            if (
+                counterparty_id is None
+                and trimmed_client
+                and is_rejected_legal_name(trimmed_client, db_path=db_path)
+            ):
+                raise ValueError(MSG_NAME_NOT_LEGAL)
+            updates["client_name"] = trimmed_client
             updates["counterparty_id"] = None
             updates["client_inn"] = _optional_client_inn(client_inn)
         if discount_percent is not None:
@@ -909,9 +924,10 @@ class CommercialDraftLifecycle:
             row = CounterpartiesService(
                 db_path=self._wf.kp_repository.db_path
             ).require_active_client(counterparty_id)
+            if directory_row_name_broken(row, db_path=db_path):
+                raise ValueError(MSG_PATCH_BROKEN_DIRECTORY_NAME)
             updates["counterparty_id"] = int(row["id"])
-            if client_name is None:
-                updates["client_name"] = str(row["name"])
+            updates["client_name"] = str(row["name"])
         if updates:
             self._wf.draft_store.update_metadata(draft_id, **updates)
 
@@ -1314,6 +1330,14 @@ class CommercialDraftLifecycle:
         )
         _reject_stale_catalog_lines(missing_price)
         if existing_kp_id is not None:
+            incoming_name = stripped_name(customer_name)
+            if incoming_name and is_rejected_legal_name(
+                incoming_name, db_path=str(self._wf.kp_repository.db_path)
+            ):
+                existing_offer = self._wf.kp_repository.get_offer(int(existing_kp_id)) or {}
+                stored_name = stripped_name(existing_offer.get("customer_name"))
+                if incoming_name != stored_name:
+                    raise ValueError(MSG_NAME_NOT_LEGAL)
             kp_id = self._wf.kp_repository.update_offer_from_order_data(
                 int(existing_kp_id),
                 order_data=order_data,
@@ -1346,9 +1370,12 @@ class CommercialDraftLifecycle:
             card_name = str(metadata.get("client_name", "") or "").strip()
             has_card_inn = "client_inn" in metadata
             card_inn = _optional_client_inn(metadata.get("client_inn"))
+            db_path = str(self._wf.kp_repository.db_path)
             if counterparty_id is not None:
                 counterparty = counterparties.require_active_client(counterparty_id)
-                snap_name = card_name or str(counterparty["name"])
+                if directory_row_name_broken(counterparty, db_path=db_path):
+                    raise ValueError(MSG_PATCH_BROKEN_DIRECTORY_NAME)
+                snap_name = str(counterparty["name"])
                 snap_id = int(counterparty["id"])
                 snap_inn = card_inn if has_card_inn else counterparty.get("inn")
                 snap_kpp = counterparty.get("kpp")
@@ -1358,6 +1385,8 @@ class CommercialDraftLifecycle:
                 snap_name = card_name
                 if not snap_name:
                     raise ValueError(_MSG_EMPTY_CLIENT_NAME)
+                if is_rejected_legal_name(snap_name, db_path=db_path):
+                    raise ValueError(MSG_NAME_NOT_LEGAL)
                 snap_id = None
                 snap_inn = card_inn
                 snap_kpp = None

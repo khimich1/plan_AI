@@ -195,6 +195,7 @@ def test_blank_and_one_character_return_no_rows(
 def test_name_and_inn_find_a_client_and_the_1c_code_does_not(
     directory: tuple[CsrfAwareTestClient, str],
 ) -> None:
+    """Имя и ИНН ищутся как раньше; точный код 1С тоже находит клиента."""
     client, db_path = directory
     client_id = _client(
         db_path,
@@ -228,7 +229,19 @@ def test_name_and_inn_find_a_client_and_the_1c_code_does_not(
 
     by_code = _search(client, "ZZ-NOT-A-NAME")
     assert by_code.status_code == 200
-    assert by_code.json() == {"items": [], "count": 0}
+    assert [item["id"] for item in by_code.json()["items"]] == [client_id]
+
+    by_code_case = _search(client, "zz-not-a-name")
+    assert by_code_case.status_code == 200
+    assert [item["id"] for item in by_code_case.json()["items"]] == [client_id]
+
+    by_partial_code = _search(client, "ZZ-")
+    assert by_partial_code.status_code == 200
+    assert by_partial_code.json() == {"items": [], "count": 0}
+
+    by_short_prefix = _search(client, "00-")
+    assert by_short_prefix.status_code == 200
+    assert by_short_prefix.json() == {"items": [], "count": 0}
 
 
 def test_search_stops_at_ten_active_clients(
