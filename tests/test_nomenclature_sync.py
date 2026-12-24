@@ -340,3 +340,227 @@ def test_unmatched_1c_not_inserted(db: sqlite3.Connection) -> None:
 def test_unknown_product_kind_raises(db: sqlite3.Connection) -> None:
     with pytest.raises(ValueError, match="Unknown product_kind"):
         sync_pricelist(db, [_row(PLAIN_GUID, "X")], product_kind="widget")
+
+
+# --- GB-008: допуск импорта мостовой — одна цель на прайсовую марку ----------
+
+
+def _seed_bridge_price(db: sqlite3.Connection, mark: str, *, b25: float = 1000) -> None:
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS bridge_pile_prices (
+            mark TEXT NOT NULL,
+            concrete_grade TEXT NOT NULL,
+            price REAL NOT NULL,
+            PRIMARY KEY (mark, concrete_grade)
+        )
+        """
+    )
+    db.execute(
+        "INSERT INTO bridge_pile_prices (mark, concrete_grade, price) VALUES (?, 'B25', ?)",
+        (mark, b25),
+    )
+
+
+def _seed_open_demand(db: sqlite3.Connection, mark: str) -> None:
+    from core.guid_demand import ensure_schema as ensure_demand_schema
+
+    ensure_demand_schema(db)
+    db.execute(
+        """
+        INSERT INTO guid_demand (
+            product_kind, mark, field, reason, hint, state,
+            kp_ids_json, opened_at, resolved_at
+        ) VALUES (
+            'bridge_pile', ?, 'guid_1c', 'нет GUID 1С',
+            'заведите карточку в 1С и загрузите отчёт', 'open',
+            '[186]', '2026-12-24T00:00:00Z', NULL
+        )
+        """,
+        (mark,),
+    )
+
+
+def test_bridge_price_and_other_demand_spelling_write_price_mark(
+    db: sqlite3.Connection,
+) -> None:
+    _seed_bridge_price(db, "С9-35T7")
+    _seed_open_demand(db, "C9-35T7")
+    before = db.execute("SELECT COUNT(*) FROM bridge_pile_prices").fetchone()[0]
+
+    report = sync_pricelist(
+        db,
+        [
+            _row(
+                PLAIN_GUID,
+                "Сваи мостовые С 9.35-Т7",
+                source="Прайс сваи мостовые.xls",
+            )
+        ],
+        product_kind="bridge_pile",
+    )
+
+    stored = get_by_mark(db, "bridge_pile", "С9-35T7")
+    assert stored is not None
+    assert stored.guid_1c == PLAIN_GUID
+    assert stored.match_status == "auto"
+    assert get_by_mark(db, "bridge_pile", "C9-35T7") is None
+    assert get_by_mark(db, "bridge_pile", "с9-35Т7") is None
+    assert db.execute("SELECT COUNT(*) FROM bridge_pile_prices").fetchone()[0] == before
+    assert len(report.new_guids) == 1
+    assert report.new_guids[0].mark == "С9-35T7"
+
+
+def test_bridge_two_guids_same_name_still_no_auto_write(db: sqlite3.Connection) -> None:
+    _seed_bridge_price(db, "С9-35T7")
+    upsert(db, "bridge_pile", "С9-35T7", match_status="missing")
+
+    report = sync_pricelist(
+        db,
+        [
+            _row(PLAIN_GUID, "Сваи мостовые С 9.35-Т7", source="bridge.xls", idx=3),
+            _row(OTHER_GUID, "Сваи мостовые С 9.35-Т7", source="bridge.xls", idx=4),
+        ],
+        product_kind="bridge_pile",
+    )
+
+    stored = get_by_mark(db, "bridge_pile", "С9-35T7")
+    assert stored is not None
+    assert stored.guid_1c is None
+    assert stored.match_status == "ambiguous"
+    assert report.new_guids == ()
+
+
+def test_bridge_neighbor_b25_name_does_not_fill_t7(db: sqlite3.Connection) -> None:
+    upsert(db, "bridge_pile", "C8-35T7", match_status="missing")
+
+    sync_pricelist(
+        db,
+        [
+            _row(
+                PLAIN_GUID,
+                "Сваи мостовые С 8.35-Т7 В25",
+                source="Прайс сваи мостовые.xls",
+            )
+        ],
+        product_kind="bridge_pile",
+    )
+
+    stored = get_by_mark(db, "bridge_pile", "C8-35T7")
+    assert stored is not None
+    assert stored.guid_1c is None
+
+
+def test_c13_b6_different_prices_do_not_write_guid(db: sqlite3.Connection) -> None:
+    _seed_bridge_price(db, "C13-40B6", b25=89284)
+    _seed_bridge_price(db, "С13-40B6", b25=107142)
+
+    sync_pricelist(
+        db,
+        [
+            _row(
+                PLAIN_GUID,
+                "Сваи мостовые С 13.40-В6",
+                source="Прайс сваи мостовые.xls",
+            )
+        ],
+        product_kind="bridge_pile",
+    )
+
+    left = get_by_mark(db, "bridge_pile", "C13-40B6")
+    right = get_by_mark(db, "bridge_pile", "С13-40B6")
+    for stored in (left, right):
+        if stored is None:
+            continue
+        assert stored.guid_1c is None
+    assert not (
+        left is not None
+        and right is not None
+        and left.guid_1c
+        and left.guid_1c == right.guid_1c
+    )
+
+
+def test_c13_t6_different_prices_do_not_write_guid(db: sqlite3.Connection) -> None:
+    _seed_bridge_price(db, "C13-40T6", b25=89284)
+    _seed_bridge_price(db, "С13-40T6", b25=107142)
+
+    sync_pricelist(
+        db,
+        [
+            _row(
+                PLAIN_GUID,
+                "Сваи мостовые С 13.40-Т6",
+                source="Прайс сваи мостовые.xls",
+            )
+        ],
+        product_kind="bridge_pile",
+    )
+
+    left = get_by_mark(db, "bridge_pile", "C13-40T6")
+    right = get_by_mark(db, "bridge_pile", "С13-40T6")
+    assert (left.guid_1c if left else None) in (None, "")
+    assert (right.guid_1c if right else None) in (None, "")
+    if left is not None and right is not None:
+        assert not (left.guid_1c and left.guid_1c == right.guid_1c)
+
+
+def test_two_price_spellings_same_price_write_one_mark_without_copy(
+    db: sqlite3.Connection,
+) -> None:
+    _seed_bridge_price(db, "C13-40B6", b25=89284)
+    _seed_bridge_price(db, "С13-40B6", b25=89284)
+    upsert(db, "bridge_pile", "C13-40B6", match_status="missing")
+
+    sync_pricelist(
+        db,
+        [
+            _row(
+                PLAIN_GUID,
+                "Сваи мостовые С 13.40-В6",
+                source="Прайс сваи мостовые.xls",
+            )
+        ],
+        product_kind="bridge_pile",
+    )
+
+    written = [
+        row
+        for row in (
+            get_by_mark(db, "bridge_pile", "C13-40B6"),
+            get_by_mark(db, "bridge_pile", "С13-40B6"),
+        )
+        if row is not None and row.guid_1c
+    ]
+    assert len(written) == 1
+    assert written[0].guid_1c == PLAIN_GUID
+    other_mark = "С13-40B6" if written[0].mark == "C13-40B6" else "C13-40B6"
+    other = get_by_mark(db, "bridge_pile", other_mark)
+    assert other is None or other.guid_1c in (None, "")
+
+
+def test_bridge_manual_not_overwritten_without_flag(db: sqlite3.Connection) -> None:
+    upsert(
+        db,
+        "bridge_pile",
+        "С9-35T7",
+        guid_1c=PLAIN_GUID,
+        match_status="manual",
+    )
+
+    sync_pricelist(
+        db,
+        [
+            _row(
+                OTHER_GUID,
+                "Сваи мостовые С 9.35-Т7",
+                source="Прайс сваи мостовые.xls",
+            )
+        ],
+        product_kind="bridge_pile",
+    )
+
+    stored = get_by_mark(db, "bridge_pile", "С9-35T7")
+    assert stored is not None
+    assert stored.guid_1c == PLAIN_GUID
+    assert stored.match_status == "manual"

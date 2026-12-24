@@ -13,6 +13,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Sequence
 
+from core.bridge_guid_fold import fold_has_ambiguous, ready_guids_for_fold
 from core.kp_db_nomenclature import (
     PLATE_DUP,
     PLATE_FOUND,
@@ -155,6 +156,26 @@ def _resolve_plate(line: OrderLine, conn: sqlite3.Connection) -> ReadyItem | Mis
     return MissingItem(line=line, reason=REASON_MISSING, action_hint=HINT_CREATE)
 
 
+def _missing_create(line: OrderLine) -> MissingItem:
+    return MissingItem(line=line, reason=REASON_MISSING, action_hint=HINT_CREATE)
+
+
+def _missing_ambiguous(line: OrderLine) -> MissingItem:
+    return MissingItem(line=line, reason=REASON_AMBIGUOUS, action_hint=HINT_CHOOSE)
+
+
+def _resolve_bridge_fold(line: OrderLine, conn: sqlite3.Connection) -> ReadyItem | MissingItem:
+    """После точного промаха: один GUID изделия — взять, два или дубль — стоп."""
+    if fold_has_ambiguous(conn, line.mark):
+        return _missing_ambiguous(line)
+    found = ready_guids_for_fold(conn, line.mark)
+    if len(found) == 1:
+        return ReadyItem(line=line, guid=next(iter(found)))
+    if len(found) > 1:
+        return _missing_ambiguous(line)
+    return _missing_create(line)
+
+
 def _resolve_non_plate(line: OrderLine, conn: sqlite3.Connection) -> ReadyItem | MissingItem:
     kind = _normalize_kind(line.product_kind)
     lookup_mark = line.mark
@@ -165,19 +186,24 @@ def _resolve_non_plate(line: OrderLine, conn: sqlite3.Connection) -> ReadyItem |
             lookup_mark = strip_trailing_u_suffix(line.mark) or line.mark
 
     row = get_by_mark(conn, kind, lookup_mark)
-    if row is None:
-        return MissingItem(line=line, reason=REASON_MISSING, action_hint=HINT_CREATE)
-    if row.match_status == "ambiguous":
-        return MissingItem(line=line, reason=REASON_AMBIGUOUS, action_hint=HINT_CHOOSE)
-    if row.match_status not in INVOICE_STATUSES:
-        return MissingItem(line=line, reason=REASON_MISSING, action_hint=HINT_CREATE)
+    if row is not None and row.match_status == "ambiguous":
+        return _missing_ambiguous(line)
 
-    guid = get_guid_for_invoice(conn, kind, lookup_mark, reinforced=reinforced)
-    if not guid:
-        if reinforced:
-            return MissingItem(line=line, reason=REASON_MISSING_U, action_hint=HINT_CREATE_U)
-        return MissingItem(line=line, reason=REASON_MISSING, action_hint=HINT_CREATE)
-    return ReadyItem(line=line, guid=guid)
+    if row is not None and row.match_status in INVOICE_STATUSES:
+        guid = get_guid_for_invoice(conn, kind, lookup_mark, reinforced=reinforced)
+        if guid:
+            return ReadyItem(line=line, guid=guid)
+
+    if kind == "bridge_pile":
+        return _resolve_bridge_fold(line, conn)
+
+    if row is None:
+        return _missing_create(line)
+    if row.match_status not in INVOICE_STATUSES:
+        return _missing_create(line)
+    if reinforced:
+        return MissingItem(line=line, reason=REASON_MISSING_U, action_hint=HINT_CREATE_U)
+    return _missing_create(line)
 
 
 def check_invoice_guids(

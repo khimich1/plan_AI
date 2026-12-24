@@ -10,6 +10,12 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional, Sequence
 
+from core.bridge_guid_fold import (
+    catalog_mark_for_bridge,
+    fold_key,
+    is_same_bridge_product,
+    same_bridge_product,
+)
 from core.guid_gate import (
     MissingItem,
     OrderLine,
@@ -238,6 +244,34 @@ def set_resolved(conn: sqlite3.Connection, row: GuidDemandRow) -> None:
     _set_resolved(conn, row)
 
 
+def _bridge_demand_mark(conn: sqlite3.Connection, mark: str) -> str:
+    return catalog_mark_for_bridge(conn, mark)
+
+
+def _open_bridge_row_for_product(
+    conn: sqlite3.Connection,
+    mark: str,
+    field: str,
+) -> Optional[GuidDemandRow]:
+    for row in list_open(conn):
+        if row.product_kind != "bridge_pile" or row.field != field:
+            continue
+        if same_bridge_product(conn, row.mark, mark):
+            return row
+    return None
+
+
+def _demand_identity(
+    conn: sqlite3.Connection,
+    kind: str,
+    mark: str,
+    field: str,
+) -> tuple[str, str, str]:
+    if kind == "bridge_pile" and is_same_bridge_product(conn, mark):
+        return (kind, fold_key(mark) or mark, field)
+    return (kind, mark, field)
+
+
 def record_guid_demand(
     conn: sqlite3.Connection,
     kp_id: int,
@@ -253,10 +287,20 @@ def record_guid_demand(
         kind = _normalize_text(item.line.product_kind, field="product_kind").lower()
         mark = _normalize_text(item.line.mark, field="mark")
         field = field_for_reason(item.reason)
-        key = (kind, mark, field)
+        if kind == "bridge_pile":
+            mark = _bridge_demand_mark(conn, mark)
+        key = _demand_identity(conn, kind, mark, field)
         if key in seen:
             continue
         seen.add(key)
+        extra_ids = list(extra)
+        if kind == "bridge_pile":
+            existing = _open_bridge_row_for_product(conn, mark, field)
+            if existing is not None and existing.mark != mark:
+                extra_ids = _merge_kp_ids(existing.kp_ids, extra_ids)
+                _set_resolved(conn, existing)
+            elif existing is not None:
+                extra_ids = _merge_kp_ids(existing.kp_ids, extra_ids)
         _upsert_open(
             conn,
             product_kind=kind,
@@ -264,7 +308,7 @@ def record_guid_demand(
             field=field,
             reason=str(item.reason or "").strip() or "нет GUID 1С",
             hint=str(item.action_hint or "").strip(),
-            extra_kp_ids=extra,
+            extra_kp_ids=extra_ids,
         )
 
 

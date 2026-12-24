@@ -851,3 +851,69 @@ def test_explicit_pile_kind_does_not_write_prays_plity(tmp_path: Path) -> None:
         conn.close()
     assert stored is not None
     assert stored.guid_1c == GUID_XLSX
+
+
+def test_bridge_import_writes_price_mark_when_demand_has_other_spelling(
+    tmp_path: Path,
+) -> None:
+    from core.guid_demand import ensure_schema as ensure_demand_schema
+
+    db = tmp_path / "pb.db"
+    conn = sqlite3.connect(db)
+    try:
+        ensure_schema(conn)
+        ensure_demand_schema(conn)
+        conn.execute(
+            """
+            CREATE TABLE bridge_pile_prices (
+                mark TEXT NOT NULL,
+                concrete_grade TEXT NOT NULL,
+                price REAL NOT NULL,
+                PRIMARY KEY (mark, concrete_grade)
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO bridge_pile_prices (mark, concrete_grade, price) "
+            "VALUES ('С9-35T7', 'B25', 1000)"
+        )
+        conn.execute(
+            """
+            INSERT INTO guid_demand (
+                product_kind, mark, field, reason, hint, state,
+                kp_ids_json, opened_at, resolved_at
+            ) VALUES (
+                'bridge_pile', 'с9-35Т7', 'guid_1c', 'нет GUID 1С',
+                'заведите карточку в 1С и загрузите отчёт', 'open',
+                '[376]', '2026-12-24T00:00:00Z', NULL
+            )
+            """
+        )
+        before = conn.execute("SELECT COUNT(*) FROM bridge_pile_prices").fetchone()[0]
+        conn.commit()
+        sync_pricelist(
+            conn,
+            [
+                PricelistRow(
+                    guid=GUID_A,
+                    name="Сваи мостовые С 9.35-Т7",
+                    price=None,
+                    unit="шт",
+                    source_file="Прайс сваи мостовые.xls",
+                    row_index=3,
+                )
+            ],
+            product_kind="bridge_pile",
+        )
+        stored = get_by_mark(conn, "bridge_pile", "С9-35T7")
+        other = get_by_mark(conn, "bridge_pile", "с9-35Т7")
+        after = conn.execute("SELECT COUNT(*) FROM bridge_pile_prices").fetchone()[0]
+        conn.commit()
+    finally:
+        conn.close()
+
+    assert stored is not None
+    assert stored.guid_1c == GUID_A
+    assert stored.match_status == "auto"
+    assert other is None
+    assert after == before

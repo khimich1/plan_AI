@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Optional, Sequence
 
+from core.bridge_guid_fold import collapse_bridge_import_marks
 from core.nomenclature_guid import (
     MATCH_STATUSES,
     PRODUCT_KINDS,
@@ -244,6 +245,8 @@ def sync_pricelist(
     for norm_name, group in grouped.items():
         guids = tuple(sorted({item.guid.strip().lower() for item in group}))
         targets = index.get(norm_name) or admission.get(norm_name, [])
+        if kind == "bridge_pile" and targets:
+            targets = _collapse_bridge_targets(conn, targets)
         sample = group[0]
         if len(guids) > 1:
             _record_ambiguous(
@@ -563,6 +566,19 @@ def _step_candidates(mark: str) -> list[tuple[str, str]]:
         num, rest = matched.groups()
         names.append(f"Лестничные ступени ЛС-{num}{rest.strip()}")
     return [(normalize_name(name), FIELD_PLAIN) for name in names]
+
+
+def _collapse_bridge_targets(
+    conn: sqlite3.Connection,
+    targets: Sequence[tuple[str, str]],
+) -> list[tuple[str, str]]:
+    """Склеить написания одного изделия в прайсовую марку, если D-price выполнен."""
+    marks = [mark for mark, _field in targets]
+    collapsed = collapse_bridge_import_marks(conn, marks)
+    if len(collapsed) != 1:
+        return list(targets)
+    field_name = targets[0][1] if targets else FIELD_PLAIN
+    return [(collapsed[0], field_name)]
 
 
 def _select_target(

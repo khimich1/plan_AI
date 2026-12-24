@@ -14,6 +14,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Optional
 
+from core.bridge_guid_fold import catalog_mark_for_bridge, same_bridge_product
 from core.domain.enums import KpStatus
 from core.guid_demand import (
     GuidDemandRow,
@@ -23,7 +24,7 @@ from core.guid_demand import (
     set_kp_ids,
     set_resolved,
 )
-from core.guid_gate import OrderLine, check_invoice_guids
+from core.guid_gate import MissingItem, OrderLine, check_invoice_guids
 
 ACTION_CLOSED = "closed"
 ACTION_NARROWED = "narrowed"
@@ -95,6 +96,64 @@ def _collect_kp_index(
     return index, {kp_id: list(lines.values()) for kp_id, lines in lines_by_kp.items()}
 
 
+def _actual_kp_ids(
+    pb_conn: sqlite3.Connection,
+    index: dict[_Key, list[int]],
+    row: GuidDemandRow,
+) -> list[int]:
+    """Список КП строки: для мостовой — все КП того же свёрнутого изделия."""
+    if row.product_kind != "bridge_pile":
+        return list(index.get((row.product_kind, row.mark), []))
+    found: set[int] = set()
+    for (kind, mark), ids in index.items():
+        if kind != "bridge_pile":
+            continue
+        if same_bridge_product(pb_conn, row.mark, mark):
+            found.update(ids)
+    return sorted(found)
+
+
+def _rewrite_bridge_mark(
+    pb_conn: sqlite3.Connection,
+    row: GuidDemandRow,
+    catalog_mark: str,
+    actual: list[int],
+) -> list[ReconcileChange]:
+    """Сменить написание задачи: закрыть старый PK, открыть прайсовую марку."""
+    set_kp_ids(pb_conn, row, [])
+    set_resolved(pb_conn, row)
+    changes = [
+        ReconcileChange(
+            product_kind=row.product_kind,
+            mark=row.mark,
+            field=row.field,
+            action=ACTION_CLOSED,
+            kp_ids_before=row.kp_ids,
+            kp_ids_after=(),
+        )
+    ]
+    if not actual:
+        return changes
+    item = MissingItem(
+        line=OrderLine(row.product_kind, catalog_mark),
+        reason=row.reason,
+        action_hint=row.hint,
+    )
+    for kp_id in actual:
+        record_guid_demand(pb_conn, kp_id, [item])
+    changes.append(
+        ReconcileChange(
+            product_kind=row.product_kind,
+            mark=catalog_mark,
+            field=row.field,
+            action=ACTION_OPENED,
+            kp_ids_before=(),
+            kp_ids_after=tuple(actual),
+        )
+    )
+    return changes
+
+
 def _classify(before: tuple[int, ...], after: tuple[int, ...]) -> Optional[str]:
     if set(before) == set(after):
         return None
@@ -153,7 +212,7 @@ def _opened_changes(
         key = (row.product_kind, row.mark, row.field)
         if key in open_before:
             continue
-        actual = index.get((row.product_kind, row.mark), [])
+        actual = _actual_kp_ids(pb_conn, index, row)
         if tuple(actual) != row.kp_ids:
             set_kp_ids(pb_conn, row, actual)
         changes.append(
@@ -182,7 +241,13 @@ def reconcile_guid_demand(
     changes: list[ReconcileChange] = []
     dropped: set[int] = set()
     for row in rows:
-        actual = index.get((row.product_kind, row.mark), [])
+        actual = _actual_kp_ids(pb_conn, index, row)
+        if row.product_kind == "bridge_pile":
+            catalog_mark = catalog_mark_for_bridge(pb_conn, row.mark)
+            if catalog_mark != row.mark:
+                changes.extend(_rewrite_bridge_mark(pb_conn, row, catalog_mark, actual))
+                dropped.update(set(row.kp_ids) - set(actual))
+                continue
         change = _sync_row(pb_conn, row, actual)
         if change is None:
             continue

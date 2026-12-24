@@ -268,7 +268,7 @@ def test_u_mark_is_matched_exactly_with_suffix(plita, pb) -> None:
     assert [c.action for c in report.changes] == [ACTION_CLOSED]
 
 
-def test_latin_and_cyrillic_letters_are_different_marks(plita, pb) -> None:
+def test_latin_and_cyrillic_letters_are_same_bridge_product(plita, pb) -> None:
     _kp(plita, 47)
     _line(plita, 47, "bridge_pile", "С14-40T4")  # кириллическая С
     _demand(pb, "bridge_pile", "C14-40T4", [47])  # латинская C
@@ -276,9 +276,102 @@ def test_latin_and_cyrillic_letters_are_different_marks(plita, pb) -> None:
     report = _reconcile(pb, plita)
 
     rows = _rows(pb)
-    assert rows[("bridge_pile", "C14-40T4", FIELD_GUID)][0] == STATE_RESOLVED
-    assert rows[("bridge_pile", "С14-40T4", FIELD_GUID)] == (STATE_OPEN, [47])
-    assert [c.action for c in report.changes] == [ACTION_CLOSED, ACTION_OPENED]
+    assert rows[("bridge_pile", "C14-40T4", FIELD_GUID)] == (STATE_OPEN, [47])
+    assert ("bridge_pile", "С14-40T4", FIELD_GUID) not in rows
+    assert report.changes == ()
+    assert report.unchanged == 1
+
+
+def _seed_bridge_price(pb: sqlite3.Connection, mark: str, *, b25: float = 1000) -> None:
+    pb.execute(
+        """
+        CREATE TABLE IF NOT EXISTS bridge_pile_prices (
+            mark TEXT NOT NULL,
+            concrete_grade TEXT NOT NULL,
+            price REAL NOT NULL,
+            PRIMARY KEY (mark, concrete_grade)
+        )
+        """
+    )
+    pb.execute(
+        "INSERT INTO bridge_pile_prices (mark, concrete_grade, price) VALUES (?, 'B25', ?)",
+        (mark, b25),
+    )
+    pb.commit()
+
+
+def test_reconcile_rewrites_open_bridge_task_to_price_mark(plita, pb) -> None:
+    _seed_bridge_price(pb, "С9-35T7")
+    _kp(plita, 186)
+    _kp(plita, 376)
+    _line(plita, 186, "bridge_pile", "С9-35T7")
+    _line(plita, 376, "bridge_pile", "с9-35Т7")
+    _demand(pb, "bridge_pile", "C9-35T7", [186])
+
+    _reconcile(pb, plita)
+
+    rows = _rows(pb)
+    open_bridge = [
+        (mark, state, ids)
+        for (kind, mark, field), (state, ids) in rows.items()
+        if kind == "bridge_pile" and field == FIELD_GUID and state == STATE_OPEN
+    ]
+    assert open_bridge == [("С9-35T7", STATE_OPEN, [186, 376])]
+
+
+def test_second_bridge_reconcile_is_empty(plita, pb) -> None:
+    _kp(plita, 47)
+    _line(plita, 47, "bridge_pile", "С14-40T4")
+    _demand(pb, "bridge_pile", "C14-40T4", [47])
+    first = _reconcile(pb, plita)
+    snapshot = _rows(pb)
+
+    second = _reconcile(pb, plita)
+
+    assert not first.has_changes
+    assert not second.has_changes
+    assert _rows(pb) == snapshot
+
+
+def test_reconcile_keeps_exact_c13_mark_when_price_collision(plita, pb) -> None:
+    _seed_bridge_price(pb, "C13-40B6", b25=89284)
+    _seed_bridge_price(pb, "С13-40B6", b25=107142)
+    _kp(plita, 13)
+    _line(plita, 13, "bridge_pile", "C13-40B6")
+    _demand(pb, "bridge_pile", "C13-40B6", [13])
+
+    first = _reconcile(pb, plita)
+    snapshot = _rows(pb)
+    second = _reconcile(pb, plita)
+
+    assert snapshot[("bridge_pile", "C13-40B6", FIELD_GUID)] == (STATE_OPEN, [13])
+    assert not first.has_changes
+    assert not second.has_changes
+    assert second.changes == ()
+    assert _rows(pb) == snapshot
+    closed_c13 = [
+        change
+        for change in (*first.changes, *second.changes)
+        if change.mark == "C13-40B6" and change.action == ACTION_CLOSED
+    ]
+    assert closed_c13 == []
+
+
+def test_rewrite_bridge_mark_rechecks_dropped_kp_for_other_missing_guid(
+    plita, pb
+) -> None:
+    _seed_bridge_price(pb, "С9-35T7")
+    _kp(plita, 10)
+    _kp(plita, 11)
+    _line(plita, 10, "bridge_pile", "С9-35T7")
+    _line(plita, 11, "pile", "С30.30-3")
+    _demand(pb, "bridge_pile", "C9-35T7", [10, 11])
+
+    _reconcile(pb, plita)
+
+    rows = _rows(pb)
+    assert rows[("bridge_pile", "С9-35T7", FIELD_GUID)] == (STATE_OPEN, [10])
+    assert rows[("pile", "С30.30-3", FIELD_GUID)] == (STATE_OPEN, [11])
 
 
 def test_reopens_resolved_row_when_dropped_kp_needs_it_again(plita, pb) -> None:

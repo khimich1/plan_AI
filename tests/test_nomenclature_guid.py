@@ -182,3 +182,14 @@ def test_primary_key_uniqueness(db: sqlite3.Connection) -> None:
             """,
             ("pile", "С80.35-8", PLAIN_GUID, None, "auto", None, "2026-09-15T00:00:00Z"),
         )
+
+
+def test_get_by_mark_does_not_find_latin_bridge_by_cyrillic_spelling(
+    db: sqlite3.Connection,
+) -> None:
+    upsert(db, "bridge_pile", "C8-35T7", guid_1c=PLAIN_GUID, match_status="auto")
+
+    assert get_by_mark(db, "bridge_pile", "С8-35Т7") is None
+    assert get_by_mark(db, "bridge_pile", "C8-35T7") is not None
+    assert get_guid_for_invoice(db, "bridge_pile", "С8-35Т7") is None
+    assert get_guid_for_invoice(db, "bridge_pile", "C8-35T7") == PLAIN_GUID

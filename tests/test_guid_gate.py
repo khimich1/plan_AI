@@ -436,3 +436,224 @@ def test_field_for_reason_variants_goes_to_guid_field() -> None:
     from core.guid_gate import REASON_VARIANTS
 
     assert field_for_reason(REASON_VARIANTS) == FIELD_GUID
+
+
+# --- GB-002: свёртка GUID мостовой после точного промаха -----------------------
+
+BRIDGE_GUID = "46850a10-a7e5-11eb-8f80-04d9f5387845"
+
+
+def _seed_bridge_price(
+    conn: sqlite3.Connection,
+    mark: str,
+    *,
+    b25: float,
+) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS bridge_pile_prices (
+            mark TEXT NOT NULL,
+            concrete_grade TEXT NOT NULL,
+            price REAL NOT NULL,
+            PRIMARY KEY (mark, concrete_grade)
+        )
+        """
+    )
+    conn.execute(
+        "INSERT INTO bridge_pile_prices (mark, concrete_grade, price) VALUES (?, 'B25', ?)",
+        (mark, b25),
+    )
+
+
+def test_bridge_cyrillic_mark_takes_latin_guid_and_keeps_line_mark(
+    conn: sqlite3.Connection,
+) -> None:
+    upsert(conn, "bridge_pile", "C8-35T7", guid_1c=BRIDGE_GUID, match_status="auto")
+
+    report = check_invoice_guids([OrderLine("bridge_pile", "С8-35Т7")], conn)
+
+    assert report.missing == ()
+    assert len(report.ready) == 1
+    assert report.ready[0].guid == BRIDGE_GUID
+    assert report.ready[0].line.mark == "С8-35Т7"
+
+
+def test_bridge_exact_latin_mark_ready_without_fold(conn: sqlite3.Connection) -> None:
+    upsert(conn, "bridge_pile", "C8-35T7", guid_1c=BRIDGE_GUID, match_status="auto")
+
+    report = check_invoice_guids([OrderLine("bridge_pile", "C8-35T7")], conn)
+
+    assert report.missing == ()
+    assert report.ready[0].guid == BRIDGE_GUID
+    assert report.ready[0].line.mark == "C8-35T7"
+
+
+def test_bridge_gost_spelling_finds_factory_guid(conn: sqlite3.Connection) -> None:
+    upsert(conn, "bridge_pile", "C8-35T7", guid_1c=BRIDGE_GUID, match_status="auto")
+
+    report = check_invoice_guids([OrderLine("bridge_pile", "C 8.35-T7")], conn)
+
+    assert report.missing == ()
+    assert report.ready[0].guid == BRIDGE_GUID
+    assert report.ready[0].line.mark == "C 8.35-T7"
+
+
+def test_bridge_missing_row_on_kp_mark_does_not_block_fold(
+    conn: sqlite3.Connection,
+) -> None:
+    upsert(conn, "bridge_pile", "С8-35Т7", match_status="missing")
+    upsert(conn, "bridge_pile", "C8-35T7", guid_1c=BRIDGE_GUID, match_status="auto")
+
+    report = check_invoice_guids([OrderLine("bridge_pile", "С8-35Т7")], conn)
+
+    assert report.missing == ()
+    assert report.ready[0].guid == BRIDGE_GUID
+    assert report.ready[0].line.mark == "С8-35Т7"
+
+
+def test_bridge_empty_guid_on_kp_mark_does_not_block_fold(
+    conn: sqlite3.Connection,
+) -> None:
+    upsert(conn, "bridge_pile", "С8-35Т7", guid_1c="", match_status="auto")
+    upsert(conn, "bridge_pile", "C8-35T7", guid_1c=BRIDGE_GUID, match_status="auto")
+
+    report = check_invoice_guids([OrderLine("bridge_pile", "С8-35Т7")], conn)
+
+    assert report.missing == ()
+    assert report.ready[0].guid == BRIDGE_GUID
+
+
+def test_bridge_exact_ambiguous_does_not_fold_to_other_spelling(
+    conn: sqlite3.Connection,
+) -> None:
+    from core.guid_gate import REASON_AMBIGUOUS
+
+    upsert(conn, "bridge_pile", "С8-35Т7", match_status="ambiguous")
+    upsert(conn, "bridge_pile", "C8-35T7", guid_1c=BRIDGE_GUID, match_status="auto")
+
+    report = check_invoice_guids([OrderLine("bridge_pile", "С8-35Т7")], conn)
+
+    assert report.ready == ()
+    assert report.missing[0].reason == REASON_AMBIGUOUS
+    assert report.missing[0].line.mark == "С8-35Т7"
+
+
+def test_bridge_two_guids_on_fold_key_are_duplicate_stop(
+    conn: sqlite3.Connection,
+) -> None:
+    from core.guid_gate import REASON_AMBIGUOUS
+
+    upsert(conn, "bridge_pile", "C8-35T7", guid_1c=BRIDGE_GUID, match_status="auto")
+    upsert(conn, "bridge_pile", "С8-35Т7", guid_1c=OTHER_GUID, match_status="manual")
+
+    report = check_invoice_guids([OrderLine("bridge_pile", "C8-35T7")], conn)
+
+    # точный GUID на марке КП есть — свёртка не нужна, берём точный
+    assert report.missing == ()
+    assert report.ready[0].guid == BRIDGE_GUID
+
+    report_other = check_invoice_guids([OrderLine("bridge_pile", "C 8.35-T7")], conn)
+    assert report_other.ready == ()
+    assert report_other.missing[0].reason == REASON_AMBIGUOUS
+
+
+def test_bridge_t1_does_not_take_t7_guid(conn: sqlite3.Connection) -> None:
+    upsert(conn, "bridge_pile", "C8-35T7", guid_1c=BRIDGE_GUID, match_status="auto")
+
+    report = check_invoice_guids([OrderLine("bridge_pile", "С8-35Т1")], conn)
+
+    assert report.ready == ()
+    assert report.missing[0].line.mark == "С8-35Т1"
+
+
+def test_bridge_neighbor_t6_guid_is_not_substituted(conn: sqlite3.Connection) -> None:
+    upsert(conn, "bridge_pile", "C9-35T6", guid_1c=BRIDGE_GUID, match_status="auto")
+
+    report = check_invoice_guids([OrderLine("bridge_pile", "C9-35T7")], conn)
+
+    assert report.ready == ()
+    assert report.missing[0].line.mark == "C9-35T7"
+
+
+def test_bridge_c13_different_prices_do_not_share_guid(conn: sqlite3.Connection) -> None:
+    _seed_bridge_price(conn, "C13-40B6", b25=89284)
+    _seed_bridge_price(conn, "С13-40B6", b25=107142)
+    upsert(conn, "bridge_pile", "C13-40B6", guid_1c=BRIDGE_GUID, match_status="auto")
+
+    report = check_invoice_guids([OrderLine("bridge_pile", "С13-40B6")], conn)
+
+    assert report.ready == ()
+    assert report.missing[0].line.mark == "С13-40B6"
+
+
+@pytest.mark.parametrize(
+    ("kp_mark", "catalog_mark"),
+    [
+        ("С11-35Т3", "C11-35T3"),
+        ("С8-35Т7", "C8-35T7"),
+        ("С10-35Т7", "C10-35T7"),
+        ("С11-35Т7", "C11-35T7"),
+        ("С12-35Т5", "C12-35T5"),
+    ],
+)
+def test_bridge_snapshot_spellings_find_latin_guid(
+    conn: sqlite3.Connection, kp_mark: str, catalog_mark: str
+) -> None:
+    upsert(conn, "bridge_pile", catalog_mark, guid_1c=BRIDGE_GUID, match_status="auto")
+
+    report = check_invoice_guids([OrderLine("bridge_pile", kp_mark)], conn)
+
+    assert report.missing == ()
+    assert report.ready[0].guid == BRIDGE_GUID
+    assert report.ready[0].line.mark == kp_mark
+
+
+def test_plain_pile_does_not_use_bridge_fold_key(conn: sqlite3.Connection) -> None:
+    upsert(conn, "pile", "C70.35-9", guid_1c=PLAIN_GUID, match_status="auto")
+
+    report = check_invoice_guids([OrderLine("pile", "С70.35-9")], conn)
+
+    assert report.ready == ()
+    assert report.missing[0].line.mark == "С70.35-9"
+
+
+@pytest.mark.parametrize(
+    ("kind", "catalog_mark", "kp_mark"),
+    [
+        ("fbs", "FBS 9.3.6-T", "ФБС 9.3.6-Т"),
+        ("stair_step", "LC11", "ЛС11"),
+        ("stair_flight", "1LM 30-11-15-4", "1ЛМ 30-11-15-4"),
+        ("composite_pile", "C13-40T7", "С13-40T7"),
+    ],
+)
+def test_non_bridge_kinds_keep_exact_guid_lookup(
+    conn: sqlite3.Connection, kind: str, catalog_mark: str, kp_mark: str
+) -> None:
+    upsert(conn, kind, catalog_mark, guid_1c=PLAIN_GUID, match_status="auto")
+
+    report = check_invoice_guids([OrderLine(kind, kp_mark)], conn)
+
+    assert report.ready == ()
+    assert report.missing[0].line.mark == kp_mark
+
+
+def test_bridge_t1_and_nine_t7_stay_missing_without_catalog_guid(
+    conn: sqlite3.Connection,
+) -> None:
+    report = check_invoice_guids(
+        [
+            OrderLine("bridge_pile", "С8-35Т1"),
+            OrderLine("bridge_pile", "C8-35T1"),
+            OrderLine("bridge_pile", "С9-35T7"),
+            OrderLine("bridge_pile", "с9-35Т7"),
+        ],
+        conn,
+    )
+
+    assert report.ready == ()
+    assert [item.line.mark for item in report.missing] == [
+        "С8-35Т1",
+        "C8-35T1",
+        "С9-35T7",
+        "с9-35Т7",
+    ]

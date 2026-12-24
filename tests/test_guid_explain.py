@@ -443,3 +443,53 @@ def test_search_returns_both_cards_of_a_duplicate_plate_name(conn) -> None:
         ("Плиты ПБ 22,8-10,2-8п", G1),
         ("Плиты ПБ 22,8-10,2-8п", G2),
     ]
+
+
+# --- GB-010: шаг 3 без замены марки ------------------------------------------
+
+
+def test_folded_bridge_guid_is_not_missing_and_explain_is_ready(conn) -> None:
+    from core.guid_gate import check_invoice_guids
+
+    upsert(conn, "bridge_pile", "C8-35T7", guid_1c=G1, match_status="auto")
+
+    report = check_invoice_guids([OrderLine("bridge_pile", "С8-35Т7")], conn)
+    result = _explain(conn, "bridge_pile", "С8-35Т7")
+
+    assert report.missing == ()
+    assert report.ready[0].line.mark == "С8-35Т7"
+    assert result.reason == ""
+    assert result.mark == "С8-35Т7"
+
+
+def test_bridge_without_number_still_shows_same_card_not_selectable(conn) -> None:
+    _price_mark(conn, "bridge_pile", "С9-35T7")
+    upsert(conn, "bridge_pile", "С9-35T7", match_status="missing")
+
+    result = _explain(conn, "bridge_pile", "C9-35T7")
+
+    assert result.reason == REASON_MISSING
+    assert result.same_card is not None
+    assert result.same_card.mark == "С9-35T7"
+    assert result.same_card.guid_count == 0
+    assert result.same_card.selectable_for("manager") is False
+    assert result.mark == "C9-35T7"
+
+
+def test_bridge_neighbor_t6_stays_in_slice_not_same_card(conn) -> None:
+    _price_mark(conn, "bridge_pile", "С9-35T7")
+    upsert(conn, "bridge_pile", "С9-35T6", guid_1c=G1, match_status="auto")
+
+    result = _explain(conn, "bridge_pile", "C9-35T7")
+
+    marks = {item.mark: item for item in result.slice}
+    assert "С9-35T6" in marks
+    assert result.same_card is None or result.same_card.mark != "С9-35T6"
+
+
+def test_guid_explain_does_not_rewrite_typed_mark(conn) -> None:
+    upsert(conn, "bridge_pile", "C8-35T7", guid_1c=G1, match_status="auto")
+
+    result = _explain(conn, "bridge_pile", "С8-35Т7")
+
+    assert result.mark == "С8-35Т7"

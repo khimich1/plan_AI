@@ -280,3 +280,150 @@ def test_sweep_leaves_row_untouched_when_text_is_the_same(conn: sqlite3.Connecti
     sweep_guid_demand(conn)
 
     assert conn.execute("SELECT * FROM guid_demand").fetchall() == before
+
+
+# --- GB-005: очередь мостовых клеит изделие и пишет прайсовую марку ----------
+
+
+def _seed_bridge_price(conn: sqlite3.Connection, mark: str, *, b25: float = 1000) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS bridge_pile_prices (
+            mark TEXT NOT NULL,
+            concrete_grade TEXT NOT NULL,
+            price REAL NOT NULL,
+            PRIMARY KEY (mark, concrete_grade)
+        )
+        """
+    )
+    conn.execute(
+        "INSERT INTO bridge_pile_prices (mark, concrete_grade, price) VALUES (?, 'B25', ?)",
+        (mark, b25),
+    )
+
+
+def test_ready_cyrillic_bridge_does_not_open_demand(conn: sqlite3.Connection) -> None:
+    from core.guid_gate import check_invoice_guids
+
+    upsert(conn, "bridge_pile", "C8-35T7", guid_1c=PLAIN_GUID, match_status="auto")
+    report = check_invoice_guids([OrderLine("bridge_pile", "С8-35Т7")], conn)
+    record_guid_demand(conn, 363, report.missing)
+
+    assert report.missing == ()
+    assert list_open(conn) == []
+
+
+def test_two_nine_t7_spellings_open_one_price_mark_task(conn: sqlite3.Connection) -> None:
+    _seed_bridge_price(conn, "С9-35T7")
+    record_guid_demand(conn, 186, [_missing("bridge_pile", "С9-35T7")])
+    record_guid_demand(conn, 376, [_missing("bridge_pile", "с9-35Т7")])
+
+    rows = list_open(conn)
+    assert len(rows) == 1
+    assert rows[0].product_kind == "bridge_pile"
+    assert rows[0].mark == "С9-35T7"
+    assert list(rows[0].kp_ids) == [186, 376]
+
+
+def test_two_t1_holes_open_one_price_mark_task(conn: sqlite3.Connection) -> None:
+    _seed_bridge_price(conn, "C8-35T1")
+    record_guid_demand(conn, 363, [_missing("bridge_pile", "С8-35Т1")])
+    record_guid_demand(conn, 384, [_missing("bridge_pile", "C8-35T1")])
+
+    rows = list_open(conn)
+    assert len(rows) == 1
+    assert rows[0].mark == "C8-35T1"
+    assert list(rows[0].kp_ids) == [363, 384]
+
+
+def test_repeat_bridge_kp_does_not_duplicate_kp_id(conn: sqlite3.Connection) -> None:
+    _seed_bridge_price(conn, "С9-35T7")
+    item = _missing("bridge_pile", "с9-35Т7")
+    record_guid_demand(conn, 376, [item])
+    record_guid_demand(conn, 376, [item])
+
+    rows = list_open(conn)
+    assert len(rows) == 1
+    assert rows[0].mark == "С9-35T7"
+    assert list(rows[0].kp_ids) == [376]
+
+
+def test_plate_and_pile_still_store_exact_kp_mark(conn: sqlite3.Connection) -> None:
+    record_guid_demand(conn, 1, [_missing("pile", "С70.35-9")])
+    record_guid_demand(conn, 2, [_missing("plate", "Плиты ПБ 51-12-8")])
+
+    marks = {(row.product_kind, row.mark) for row in list_open(conn)}
+    assert marks == {("pile", "С70.35-9"), ("plate", "Плиты ПБ 51-12-8")}
+
+
+def test_c13_different_prices_do_not_glue_queue_tasks(conn: sqlite3.Connection) -> None:
+    _seed_bridge_price(conn, "C13-40B6", b25=89284)
+    _seed_bridge_price(conn, "С13-40B6", b25=107142)
+    record_guid_demand(conn, 1, [_missing("bridge_pile", "C13-40B6")])
+    record_guid_demand(conn, 2, [_missing("bridge_pile", "С13-40B6")])
+
+    rows = {(row.mark, tuple(row.kp_ids)) for row in list_open(conn)}
+    assert rows == {("C13-40B6", (1,)), ("С13-40B6", (2,))}
+
+
+# --- GB-006: sweep закрывает задачу, когда номер есть на любом написании ------
+
+
+def test_sweep_leaves_t1_open_while_guid_missing(conn: sqlite3.Connection) -> None:
+    _seed_bridge_price(conn, "C8-35T1")
+    record_guid_demand(conn, 363, [_missing("bridge_pile", "C8-35T1")])
+
+    sweep_guid_demand(conn)
+
+    rows = list_open(conn)
+    assert len(rows) == 1
+    assert rows[0].mark == "C8-35T1"
+    assert rows[0].state == STATE_OPEN
+
+
+def test_sweep_closes_cyrillic_or_latin_t7_when_latin_guid_exists(
+    conn: sqlite3.Connection,
+) -> None:
+    record_guid_demand(conn, 363, [_missing("bridge_pile", "С8-35Т7")])
+    record_guid_demand(conn, 10, [_missing("bridge_pile", "C8-35T7")])
+    upsert(conn, "bridge_pile", "C8-35T7", guid_1c=PLAIN_GUID, match_status="auto")
+
+    sweep_guid_demand(conn)
+
+    assert list_open(conn) == []
+
+
+def test_sweep_closes_price_mark_nine_t7_when_any_spelling_gets_guid(
+    conn: sqlite3.Connection,
+) -> None:
+    _seed_bridge_price(conn, "С9-35T7")
+    record_guid_demand(conn, 186, [_missing("bridge_pile", "С9-35T7")])
+    upsert(conn, "bridge_pile", "C9-35T7", guid_1c=PLAIN_GUID, match_status="auto")
+
+    sweep_guid_demand(conn)
+
+    assert list_open(conn) == []
+
+
+def test_sweep_does_not_close_t1_when_t7_gets_guid(conn: sqlite3.Connection) -> None:
+    _seed_bridge_price(conn, "C8-35T1")
+    record_guid_demand(conn, 363, [_missing("bridge_pile", "C8-35T1")])
+    record_guid_demand(conn, 363, [_missing("bridge_pile", "С8-35Т7")])
+    upsert(conn, "bridge_pile", "C8-35T7", guid_1c=PLAIN_GUID, match_status="auto")
+
+    sweep_guid_demand(conn)
+
+    rows = list_open(conn)
+    assert len(rows) == 1
+    assert rows[0].mark == "C8-35T1"
+
+
+def test_second_bridge_sweep_changes_nothing(conn: sqlite3.Connection) -> None:
+    _seed_bridge_price(conn, "C8-35T1")
+    record_guid_demand(conn, 363, [_missing("bridge_pile", "C8-35T1")])
+    sweep_guid_demand(conn)
+    before = conn.execute("SELECT * FROM guid_demand").fetchall()
+
+    sweep_guid_demand(conn)
+
+    assert conn.execute("SELECT * FROM guid_demand").fetchall() == before

@@ -1232,3 +1232,140 @@ def test_null_sent_counterparty_same_composition_is_not_pending(
         service.export_invoice_correction(22, user={"id": 1, "role": "admin"})
     assert _sent_counterparty(db_path) is None
     assert list(export_dir.glob("*.json")) == []
+
+
+# --- GB-004: JSON счёта держит марку КП, GUID со свёртки ----------------------
+
+BRIDGE_LATIN_GUID = "46850a10-a7e5-11eb-8f80-04d9f5387845"
+
+
+def _seed_bridge_guid_db(pb_path: Path, *, t7: bool = True, t1: bool = False) -> None:
+    from core.nomenclature_guid import ensure_schema, upsert
+    from core.plate_guid_choice import ensure_schema as ensure_choice_schema
+
+    conn = sqlite3.connect(pb_path)
+    try:
+        ensure_schema(conn)
+        ensure_choice_schema(conn)
+        if t7:
+            upsert(
+                conn,
+                "bridge_pile",
+                "C8-35T7",
+                guid_1c=BRIDGE_LATIN_GUID,
+                match_status="auto",
+            )
+        if t1:
+            upsert(conn, "bridge_pile", "C8-35T1", match_status="missing")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _bridge_offer(mark: str) -> dict:
+    return {
+        "kp_id": 363,
+        "lines": [
+            {
+                "name": mark,
+                "qty": 20,
+                "price": 1000.0,
+                "product_kind": "bridge_pile",
+            }
+        ],
+    }
+
+
+def test_goods_line_keeps_kp_bridge_mark_and_folded_guid() -> None:
+    from core.invoice_export import _goods_line
+
+    offer = _bridge_offer("С8-35Т7")
+    line = dict(offer["lines"][0])
+    line["guid"] = BRIDGE_LATIN_GUID
+    money = {
+        "discount": Decimal("0"),
+        "net": Decimal("20000"),
+        "vat": Decimal("0"),
+        "payable": Decimal("20000"),
+        "delivery": Decimal("0"),
+    }
+
+    payload = _goods_line(offer, line, money, price=Decimal("1000"))
+
+    assert payload["Номенклатура"] == "С8-35Т7"
+    assert payload["GUID"] == BRIDGE_LATIN_GUID
+
+
+def test_attach_invoice_guids_keeps_cyrillic_mark_and_latin_guid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.core.settings import get_settings
+
+    db_path = _seed_kp(tmp_path)
+    pb_path = tmp_path / "pb.db"
+    _seed_bridge_guid_db(pb_path)
+    monkeypatch.setenv("PB_DB_PATH", str(pb_path))
+    get_settings.cache_clear()
+    service = _service(db_path, tmp_path / "exchange")
+    offer = _bridge_offer("С8-35Т7")
+
+    service._attach_invoice_guids(offer)
+
+    assert offer["lines"][0]["name"] == "С8-35Т7"
+    assert offer["lines"][0]["guid"] == BRIDGE_LATIN_GUID
+    get_settings.cache_clear()
+
+
+def test_invoice_export_block_releases_folded_bridge_letter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.core.settings import get_settings
+
+    db_path = _seed_kp(tmp_path)
+    pb_path = tmp_path / "pb.db"
+    _seed_bridge_guid_db(pb_path)
+    monkeypatch.setenv("PB_DB_PATH", str(pb_path))
+    get_settings.cache_clear()
+    monkeypatch.setattr(
+        "app.services.archive_service.SupplyContractRepository.get_active_by_counterparty",
+        _active_contract_row,
+    )
+    service = _service(db_path, tmp_path / "exchange")
+    raw = {
+        "status": "в архиве",
+        "counterparty_id": 1,
+        "kp_id": 363,
+        "bridge_piles": [{"mark": "С8-35Т7", "qty": 20, "unit_price": 1000}],
+    }
+
+    assert service._invoice_export_block(raw) is None
+    get_settings.cache_clear()
+
+
+def test_invoice_export_block_still_holds_t1_without_guid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.core.settings import get_settings
+
+    db_path = _seed_kp(tmp_path)
+    pb_path = tmp_path / "pb.db"
+    _seed_bridge_guid_db(pb_path, t7=True, t1=False)
+    monkeypatch.setenv("PB_DB_PATH", str(pb_path))
+    get_settings.cache_clear()
+    monkeypatch.setattr(
+        "app.services.archive_service.SupplyContractRepository.get_active_by_counterparty",
+        _active_contract_row,
+    )
+    service = _service(db_path, tmp_path / "exchange")
+    raw = {
+        "status": "в архиве",
+        "counterparty_id": 1,
+        "kp_id": 363,
+        "bridge_piles": [{"mark": "С8-35Т1", "qty": 34, "unit_price": 1000}],
+    }
+
+    block = service._invoice_export_block(raw)
+
+    assert block is not None
+    assert "С8-35Т1" in block
+    get_settings.cache_clear()
