@@ -8,6 +8,7 @@ import os
 import sqlite3
 import threading
 
+from core.balcony_card_schema import init_balcony_card_schema
 from core.kp_db_common import DEFAULT_DB, _connect
 
 _schema_ready: set[str] = set()
@@ -571,6 +572,7 @@ def _init_schema_impl(db_path: str = DEFAULT_DB) -> None:
         _init_counterparties_schema(cur)
 
         _init_supply_contract_schema(cur)
+        init_balcony_card_schema(cur)
         _remember_kp31_order_ids(conn)
 
         conn.commit()

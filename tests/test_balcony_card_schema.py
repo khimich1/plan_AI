@@ -22,6 +22,34 @@ def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
     return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
 
 
+def test_balcony_schema_init_is_separable_from_schedule_migrations(tmp_path: Path) -> None:
+    """Balcony tables can be created without running delivery-schedule migrations."""
+    from core.balcony_card_schema import init_balcony_card_schema
+    from core.kp_db_common import _connect as connect
+
+    db_path = str(tmp_path / "balcony-only.db")
+    with connect(db_path) as conn:
+        init_balcony_card_schema(conn.cursor())
+        conn.commit()
+        tables = {
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+    assert {
+        "balcony_card",
+        "balcony_card_item",
+        "balcony_card_qty",
+        "balcony_card_embed",
+        "balcony_card_crop",
+        "balcony_card_ocr_run",
+        "balcony_card_ocr_draft",
+    } <= tables
+    assert "delivery_batch_item" not in tables
+    assert "origin_plate_id" not in tables
+
+
 def test_ensure_schema_creates_balcony_tables(tmp_path: Path) -> None:
     db_path = _fresh_db(tmp_path)
     with _connect(db_path) as conn:
@@ -59,6 +87,32 @@ def test_ensure_schema_creates_balcony_tables(tmp_path: Path) -> None:
             "template_row",
             "name",
             "unit_price",
+        }
+        assert _columns(conn, "balcony_card_crop") == {
+            "id",
+            "card_id",
+            "kind",
+            "mark_hint",
+            "filename",
+            "path",
+            "content_type",
+            "created_by",
+            "created_at",
+        }
+        assert _columns(conn, "balcony_card_ocr_run") == {
+            "id",
+            "crop_id",
+            "status",
+            "engine",
+            "grid_json",
+            "error_text",
+            "created_at",
+        }
+        assert _columns(conn, "balcony_card_ocr_draft") == {
+            "card_id",
+            "payload_json",
+            "updated_at",
+            "updated_by",
         }
 
 
