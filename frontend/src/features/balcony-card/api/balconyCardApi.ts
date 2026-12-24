@@ -5,6 +5,10 @@ import type {
   BalconyCardDetail,
   BalconyCardListItem,
   BalconyCardStatus,
+  BalconyCrop,
+  BalconyCropKind,
+  BalconyOcrApply,
+  BalconyOcrDraft,
 } from "@/features/balcony-card/types/balconyCard";
 
 const API = "/api/v1/balcony-cards";
@@ -51,4 +55,34 @@ export const balconyCardApi = {
 
   downloadXlsx: (id: number, fallbackName: string) =>
     httpClient.download(`${API}/${id}/xlsx`, fallbackName),
+
+  listCrops: (id: number) => httpClient.get<BalconyCrop[]>(`${API}/${id}/crops`),
+
+  uploadCrop: (id: number, file: File, kind: BalconyCropKind, markHint?: string) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("kind", kind);
+    if (markHint?.trim()) {
+      formData.append("mark_hint", markHint.trim());
+    }
+    return httpClient.post<BalconyCrop>(`${API}/${id}/crops`, formData);
+  },
+
+  downloadCrop: (id: number, cropId: number, fallbackName: string) =>
+    httpClient.download(`${API}/${id}/crops/${cropId}`, fallbackName),
+
+  deleteCrop: (id: number, cropId: number) =>
+    httpClient.delete<void>(`${API}/${id}/crops/${cropId}`),
+
+  recognizeStoredCrops: (id: number, cropIds?: number[]) =>
+    httpClient.post<BalconyOcrDraft>(
+      `${API}/${id}/ocr-stored`,
+      JSON.stringify(cropIds ? { crop_ids: cropIds } : {}),
+      JSON_HEADERS,
+    ),
+
+  getOcrDraft: (id: number) => httpClient.get<BalconyOcrDraft>(`${API}/${id}/ocr-draft`),
+
+  applyOcrDraft: (id: number) =>
+    httpClient.post<BalconyOcrApply>(`${API}/${id}/ocr-draft/apply`, JSON.stringify({}), JSON_HEADERS),
 };

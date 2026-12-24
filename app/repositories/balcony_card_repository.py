@@ -253,3 +253,181 @@ class BalconyCardRepository:
             now=now,
             status=status,
         )
+
+    def insert_crop(
+        self,
+        *,
+        card_id: int,
+        kind: str,
+        mark_hint: str | None,
+        filename: str,
+        path: str,
+        content_type: str,
+        created_by: int,
+        now: str,
+    ) -> int:
+        with _connect(self.db_path) as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO balcony_card_crop (
+                    card_id, kind, mark_hint, filename, path, content_type,
+                    created_by, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    card_id,
+                    kind,
+                    mark_hint,
+                    filename,
+                    path,
+                    content_type,
+                    created_by,
+                    now,
+                ),
+            )
+            conn.commit()
+            return int(cur.lastrowid)
+
+    def set_crop_path(self, crop_id: int, path: str) -> None:
+        with _connect(self.db_path) as conn:
+            conn.execute(
+                "UPDATE balcony_card_crop SET path = ? WHERE id = ?",
+                (path, crop_id),
+            )
+            conn.commit()
+
+    def list_crops(self, card_id: int) -> list[dict[str, Any]]:
+        with _connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                """
+                SELECT id, card_id, kind, mark_hint, filename, path, content_type,
+                       created_by, created_at
+                FROM balcony_card_crop
+                WHERE card_id = ?
+                ORDER BY id
+                """,
+                (card_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_crop(self, card_id: int, crop_id: int) -> dict[str, Any] | None:
+        with _connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(
+                """
+                SELECT id, card_id, kind, mark_hint, filename, path, content_type,
+                       created_by, created_at
+                FROM balcony_card_crop
+                WHERE card_id = ? AND id = ?
+                """,
+                (card_id, crop_id),
+            ).fetchone()
+        return None if row is None else dict(row)
+
+    def insert_ocr_run(
+        self,
+        *,
+        crop_id: int,
+        status: str,
+        engine: str,
+        grid_json: str | None,
+        error_text: str | None,
+        now: str,
+    ) -> int:
+        with _connect(self.db_path) as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO balcony_card_ocr_run (
+                    crop_id, status, engine, grid_json, error_text, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (crop_id, status, engine, grid_json, error_text, now),
+            )
+            conn.commit()
+            return int(cur.lastrowid)
+
+    def delete_crop(self, card_id: int, crop_id: int) -> bool:
+        with _connect(self.db_path) as conn:
+            cur = conn.cursor()
+            cur.execute(
+                "DELETE FROM balcony_card_crop WHERE card_id = ? AND id = ?",
+                (card_id, crop_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def list_latest_ok_grids(self, card_id: int) -> list[dict[str, Any]]:
+        with _connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                """
+                SELECT r.id, r.crop_id, r.grid_json, c.kind, c.mark_hint
+                FROM balcony_card_ocr_run r
+                JOIN balcony_card_crop c ON c.id = r.crop_id
+                JOIN (
+                    SELECT crop_id, MAX(id) AS max_id
+                    FROM balcony_card_ocr_run
+                    WHERE status = 'ok'
+                    GROUP BY crop_id
+                ) latest ON latest.max_id = r.id
+                WHERE c.card_id = ? AND r.status = 'ok'
+                ORDER BY c.id
+                """,
+                (card_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def latest_ok_grid(self, card_id: int, kind: str) -> dict[str, Any] | None:
+        with _connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(
+                """
+                SELECT r.id, r.crop_id, r.grid_json, c.kind, c.mark_hint
+                FROM balcony_card_ocr_run r
+                JOIN balcony_card_crop c ON c.id = r.crop_id
+                WHERE c.card_id = ? AND c.kind = ? AND r.status = 'ok'
+                ORDER BY r.id DESC
+                LIMIT 1
+                """,
+                (card_id, kind),
+            ).fetchone()
+        return None if row is None else dict(row)
+
+    def save_ocr_draft(
+        self,
+        card_id: int,
+        *,
+        payload_json: str,
+        updated_by: int | None,
+        now: str,
+    ) -> None:
+        with _connect(self.db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO balcony_card_ocr_draft (
+                    card_id, payload_json, updated_at, updated_by
+                ) VALUES (?, ?, ?, ?)
+                ON CONFLICT(card_id) DO UPDATE SET
+                    payload_json = excluded.payload_json,
+                    updated_at = excluded.updated_at,
+                    updated_by = excluded.updated_by
+                """,
+                (card_id, payload_json, now, updated_by),
+            )
+            conn.commit()
+
+    def get_ocr_draft(self, card_id: int) -> dict[str, Any] | None:
+        with _connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(
+                """
+                SELECT card_id, payload_json, updated_at, updated_by
+                FROM balcony_card_ocr_draft
+                WHERE card_id = ?
+                """,
+                (card_id,),
+            ).fetchone()
+        return None if row is None else dict(row)

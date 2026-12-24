@@ -8,6 +8,7 @@ import { Spinner } from "@/shared/ui/Spinner";
 import { useAuth } from "@/features/auth/model/AuthProvider";
 import { balconyCardApi } from "@/features/balcony-card/api/balconyCardApi";
 import { BalconyCardCompositionForm } from "@/features/balcony-card/components/BalconyCardCompositionForm";
+import { BalconyCardOcrPanel } from "@/features/balcony-card/components/BalconyCardOcrPanel";
 import {
   useBalconyCardQuery,
   useChangeBalconyStatusMutation,
@@ -15,7 +16,7 @@ import {
   usePatchBalconyCardMutation,
   useUploadDrawingMutation,
 } from "@/features/balcony-card/hooks/useBalconyCardQueries";
-import { BALCONY_STATUS_LABEL } from "@/features/balcony-card/types/balconyCard";
+import { BALCONY_STATUS_LABEL, type BalconyOcrApplyItem } from "@/features/balcony-card/types/balconyCard";
 import { getErrorMessage } from "@/shared/lib/apiError";
 import { saveBlobAs } from "@/shared/lib/downloadFile";
 
@@ -45,6 +46,15 @@ export const BalconyCardPage = () => {
   const [comment, setComment] = useState("");
   const [headerDirty, setHeaderDirty] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [appliedDraft, setAppliedDraft] = useState<{ nonce: number; items: BalconyOcrApplyItem[] } | null>(
+    null,
+  );
+  const [acceptedSuggestion, setAcceptedSuggestion] = useState<{
+    nonce: number;
+    markName: string;
+    templateRow: number;
+    qty: number;
+  } | null>(null);
 
   const card = query.data;
   const amoValue = amoDealId ?? card?.amo_deal_id ?? "";
@@ -302,12 +312,25 @@ export const BalconyCardPage = () => {
           </div>
         </Card>
 
+        <Card title="Кропы и черновик OCR">
+          <BalconyCardOcrPanel
+            cardId={card.id}
+            isAdmin={isAdmin}
+            onApply={(items) => setAppliedDraft({ nonce: Date.now(), items })}
+            onAcceptSuggestion={(suggestion) =>
+              setAcceptedSuggestion({ nonce: Date.now(), ...suggestion })
+            }
+          />
+        </Card>
+
         <Card title="Состав">
           <BalconyCardCompositionForm
             key={card.id}
             card={card}
             readOnly={!isAdmin}
             saving={patchAdmin.isPending}
+            appliedDraft={appliedDraft}
+            acceptedSuggestion={acceptedSuggestion}
             onSave={async (payload) => patchAdmin.mutateAsync(payload)}
           />
         </Card>

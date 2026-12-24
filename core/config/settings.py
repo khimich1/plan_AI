@@ -77,6 +77,8 @@ class Settings(BaseSettings):
     bot_telegram_allowlist_raw: str = Field(default="", alias="BOT_TELEGRAM_ALLOWLIST")
     bot_auth_fail_closed: bool | None = Field(default=None, alias="BOT_AUTH_FAIL_CLOSED")
     openai_api_key: str | None = Field(default=None, alias="OPENAI_API_KEY")
+    yandex_api_key: str | None = Field(default=None, alias="YANDEX_API_KEY")
+    yandex_folder_id: str | None = Field(default=None, alias="YANDEX_FOLDER_ID")
     # External OCR / vision recognition (off by default; enable explicitly for staging).
     ocr_external_enabled: bool = Field(default=False, alias="OCR_EXTERNAL_ENABLED")
     ocr_recognition_mode: str = Field(default="full_gpt", alias="OCR_RECOGNITION_MODE")
@@ -225,6 +227,14 @@ class Settings(BaseSettings):
         if value is None:
             return ""
         return str(value).strip()
+
+    @field_validator("yandex_api_key", "yandex_folder_id", mode="before")
+    @classmethod
+    def empty_yandex_secret_to_none(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip()
+        return text or None
 
     @staticmethod
     def _parse_bot_telegram_allowlist(raw: str) -> dict[int, str]:

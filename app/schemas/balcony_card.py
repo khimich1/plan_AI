@@ -171,6 +171,57 @@ class BalconyCardEmbedOut(BaseModel):
     unit_price: float | None = None
 
 
+class BalconyOcrFlagOut(BaseModel):
+    code: str
+    message: str
+    suggested_value: object | None = None
+    details: dict = Field(default_factory=dict)
+
+
+class BalconyOcrItemOut(BaseModel):
+    mark_name: str
+    concrete_m3: float | None = None
+    qty_by_row: dict[int, float] = Field(default_factory=dict)
+    suggested_qty_by_row: dict[int, float] = Field(default_factory=dict)
+    mass_kg_ocr: float | None = None
+
+
+class BalconyOcrDraftOut(BaseModel):
+    items: list[BalconyOcrItemOut]
+    flags: list[BalconyOcrFlagOut]
+    steel_grid: list[list[str]] | None = None
+    spec_grid: list[list[str]] | None = None
+    composition_unchanged: bool = True
+    crop_ids: list[int] = Field(default_factory=list)
+
+
+class BalconyCropOut(BaseModel):
+    id: int
+    kind: Literal["spec", "steel"]
+    mark_hint: str | None = None
+    filename: str
+    content_type: str
+    created_at: str
+
+
+class BalconyOcrStoredIn(BaseModel):
+    crop_ids: list[int] | None = None
+
+
+class BalconyOcrApplyItemOut(BaseModel):
+    mark_name: str
+    qty: int = 0
+    concrete_m3: float | None = None
+    qty_by_row: dict[int, float] = Field(default_factory=dict)
+
+
+class BalconyOcrApplyOut(BaseModel):
+    items: list[BalconyOcrApplyItemOut]
+    flags: list[BalconyOcrFlagOut]
+    composition_unchanged: bool = True
+    status_unchanged: bool = True
+
+
 class BalconyCardDetail(BaseModel):
     id: int
     title: str

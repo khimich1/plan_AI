@@ -268,6 +268,20 @@ class BalconyCardService:
         filename = card["drawing_filename"] or "drawing.pdf"
         return path, filename
 
+    def reopen_draft_if_locked(self, card_id: int, user: dict[str, Any]) -> None:
+        """Crop upload or OCR on review/confirmed returns the card to draft, like a composition edit."""
+        card = self._require_card(card_id)
+        if user.get("role") == "admin" and card["status"] in {"on_review", "confirmed"}:
+            self.repo.set_status(
+                card_id,
+                status="draft",
+                updated_by=int(user["id"]),
+                now=_now(),
+            )
+
+    def crop_file_path(self, card_id: int, crop_id: int, image_format: str) -> Path:
+        return _safe_crop_file(self.storage_dir, card_id, crop_id, image_format)
+
     def change_status(
         self,
         card_id: int,
@@ -424,6 +438,18 @@ def _safe_drawing_file(storage_dir: Path, card_id: int) -> Path:
     return target
 
 
+def _safe_crop_file(storage_dir: Path, card_id: int, crop_id: int, image_format: str) -> Path:
+    ext = ".png" if image_format == "png" else ".jpg"
+    crops_dir = (storage_dir / str(int(card_id)) / "crops").resolve()
+    storage_root = storage_dir.resolve()
+    if not _is_relative_to(crops_dir, storage_root):
+        raise BalconyCardValidationError("Некорректный путь хранения кропа.")
+    target = (crops_dir / f"{int(crop_id)}{ext}").resolve()
+    if not _is_relative_to(target, crops_dir):
+        raise BalconyCardValidationError("Некорректный путь хранения кропа.")
+    return target
+
+
 def _admin_header_fields(payload: BalconyCardAdminPatch) -> dict[str, Any]:
     fields: dict[str, Any] = {}
     for key in (
@@ -477,6 +503,16 @@ def _safe_original_filename(original: str | None) -> str:
     if not base.lower().endswith(".pdf"):
         base = f"{Path(base).stem or 'drawing'}.pdf"
     return base
+
+
+def safe_crop_filename(original: str | None, image_format: str) -> str:
+    ext = ".png" if image_format == "png" else ".jpg"
+    raw = (original or "").strip()
+    base = Path(raw).name if raw else f"crop{ext}"
+    if ".." in base or "/" in base or "\\" in base:
+        base = f"crop{ext}"
+    stem = Path(base).stem or "crop"
+    return f"{stem}{ext}"
 
 
 def _is_relative_to(path: Path, root: Path) -> bool:

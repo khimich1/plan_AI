@@ -3,6 +3,7 @@ import { Alert } from "@/shared/ui/Alert";
 import { Button } from "@/shared/ui/Button";
 import { FieldWrapper, Input } from "@/shared/ui/Field";
 import { getErrorMessage } from "@/shared/lib/apiError";
+import { mergeOcrDraftIntoItems } from "@/features/balcony-card/lib/applyOcrDraft";
 import { steelSumKg } from "@/features/balcony-card/lib/steelSum";
 import {
   CONSUMABLE_ROWS,
@@ -16,12 +17,15 @@ import {
   type BalconyCardDetail,
   type BalconyCardEmbed,
   type BalconyCardItem,
+  type BalconyOcrApplyItem,
 } from "@/features/balcony-card/types/balconyCard";
 
 type Props = {
   card: BalconyCardDetail;
   readOnly: boolean;
   saving: boolean;
+  appliedDraft?: { nonce: number; items: BalconyOcrApplyItem[] } | null;
+  acceptedSuggestion?: { nonce: number; markName: string; templateRow: number; qty: number } | null;
   onSave: (payload: {
     concrete_class: string | null;
     concrete_label: string | null;
@@ -48,7 +52,14 @@ const qtyValue = (item: BalconyCardItem, row: number): string => {
   return value == null ? "" : String(value);
 };
 
-export const BalconyCardCompositionForm = ({ card, readOnly, saving, onSave }: Props) => {
+export const BalconyCardCompositionForm = ({
+  card,
+  readOnly,
+  saving,
+  appliedDraft,
+  acceptedSuggestion,
+  onSave,
+}: Props) => {
   const [concreteClass, setConcreteClass] = useState(card.concrete_class ?? "");
   const [concreteLabel, setConcreteLabel] = useState(card.concrete_label ?? "");
   const [items, setItems] = useState<BalconyCardItem[]>(
@@ -69,6 +80,33 @@ export const BalconyCardCompositionForm = ({ card, readOnly, saving, onSave }: P
       applyCard(card);
     }
   }, [card, readOnly]);
+
+  useEffect(() => {
+    if (!appliedDraft || readOnly) {
+      return;
+    }
+    setItems((current) => mergeOcrDraftIntoItems(current, appliedDraft.items));
+  }, [appliedDraft, readOnly]);
+
+  useEffect(() => {
+    if (!acceptedSuggestion || readOnly) {
+      return;
+    }
+    setItems((current) =>
+      current.map((item) => {
+        if (acceptedSuggestion.markName && item.mark_name.trim() !== acceptedSuggestion.markName.trim()) {
+          return item;
+        }
+        return {
+          ...item,
+          qty_by_row: {
+            ...item.qty_by_row,
+            [String(acceptedSuggestion.templateRow)]: acceptedSuggestion.qty,
+          },
+        };
+      }),
+    );
+  }, [acceptedSuggestion, readOnly]);
 
   const markLimitReached = items.length >= MAX_MARKS;
 
