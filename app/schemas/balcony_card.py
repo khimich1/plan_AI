@@ -204,6 +204,32 @@ class BalconyCropOut(BaseModel):
     created_at: str
 
 
+class BalconyPdfBoxOut(BaseModel):
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+
+
+class BalconyPdfPageCropOut(BaseModel):
+    kind: Literal["spec", "steel"]
+    box: BalconyPdfBoxOut
+
+
+class BalconyPdfPageOut(BaseModel):
+    page_number: int
+    role: Literal["spec", "steel", "both", "no_steel", "skip"]
+    stamp_excluded: bool = True
+    stamp_box: BalconyPdfBoxOut | None = None
+    crops: list[BalconyPdfPageCropOut] = Field(default_factory=list)
+
+
+class BalconyPdfLayoutOut(BaseModel):
+    pages: list[BalconyPdfPageOut]
+    crops: list[BalconyCropOut] = Field(default_factory=list)
+    composition_unchanged: bool = True
+
+
 class BalconyOcrStoredIn(BaseModel):
     crop_ids: list[int] | None = None
 

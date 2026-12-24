@@ -84,6 +84,29 @@ export type BalconyCrop = {
   created_at: string;
 };
 
+export type BalconyPdfPageRole = "spec" | "steel" | "both" | "no_steel" | "skip";
+
+export type BalconyPdfPage = {
+  page_number: number;
+  role: BalconyPdfPageRole;
+  stamp_excluded: boolean;
+  crops: { kind: BalconyCropKind }[];
+};
+
+export type BalconyPdfLayout = {
+  pages: BalconyPdfPage[];
+  crops: BalconyCrop[];
+  composition_unchanged: boolean;
+};
+
+export const PDF_PAGE_ROLE_LABEL: Record<BalconyPdfPageRole, string> = {
+  spec: "Спецификация",
+  steel: "Ведомость стали",
+  both: "Обе таблицы на листе",
+  no_steel: "Лист без ведомости",
+  skip: "Пропуск",
+};
+
 export type BalconyOcrFlag = {
   code: string;
   message: string;

@@ -39,6 +39,7 @@ from app.schemas.balcony_card import (
     BalconyOcrApplyOut,
     BalconyOcrDraftOut,
     BalconyOcrStoredIn,
+    BalconyPdfLayoutOut,
 )
 from app.services.balcony_card_ocr_service import (
     BalconyCardOcrService,
@@ -46,6 +47,11 @@ from app.services.balcony_card_ocr_service import (
     BalconyOcrKeyMissingError,
     BalconyOcrUpstreamError,
     BalconyOcrValidationError,
+)
+from app.services.balcony_card_pdf_slice_service import (
+    BalconyCardPdfSliceService,
+    PdfRenderError,
+    PdfSliceError,
 )
 from app.services.balcony_card_service import (
     BalconyCardForbiddenError,
@@ -81,6 +87,16 @@ def _raise_ocr_http(exc: Exception, *, where: str) -> None:
             detail=str(exc),
         ) from None
     if isinstance(exc, BalconyOcrValidationError):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc) or MSG_VALIDATION,
+        ) from None
+    if isinstance(exc, PdfRenderError):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from None
+    if isinstance(exc, PdfSliceError):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=str(exc) or MSG_VALIDATION,
@@ -301,6 +317,44 @@ def download_balcony_xlsx(
         media_type=_XLSX_MEDIA,
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quoted}"},
     )
+
+
+@router.get("/{card_id}/pdf-layout", response_model=BalconyPdfLayoutOut)
+def get_balcony_pdf_layout(
+    card_id: int,
+    user: dict = Depends(REQUIRE_ADMIN_OR_MANAGER),
+    service: BalconyCardService = Depends(get_balcony_card_service),
+) -> BalconyPdfLayoutOut:
+    del user
+    slicer = BalconyCardPdfSliceService(service)
+    try:
+        return slicer.get_layout(card_id)
+    except (
+        BalconyCardNotFoundError,
+        PdfSliceError,
+        PdfRenderError,
+    ) as exc:
+        _raise_ocr_http(exc, where="balcony_card.get_balcony_pdf_layout")
+        raise
+
+
+@router.post("/{card_id}/pdf-slice", response_model=BalconyPdfLayoutOut)
+def slice_balcony_pdf(
+    card_id: int,
+    user: dict = Depends(require_roles("admin")),
+    service: BalconyCardService = Depends(get_balcony_card_service),
+) -> BalconyPdfLayoutOut:
+    slicer = BalconyCardPdfSliceService(service)
+    try:
+        return slicer.slice_pdf(card_id, user)
+    except (
+        BalconyCardNotFoundError,
+        BalconyCardForbiddenError,
+        PdfSliceError,
+        PdfRenderError,
+    ) as exc:
+        _raise_ocr_http(exc, where="balcony_card.slice_balcony_pdf")
+        raise
 
 
 @router.post("/{card_id}/crops", response_model=BalconyCropOut, status_code=status.HTTP_201_CREATED)

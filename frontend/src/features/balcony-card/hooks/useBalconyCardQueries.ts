@@ -13,6 +13,7 @@ export const balconyCardKeys = {
   detail: (id: number) => ["balcony-cards", "detail", id] as const,
   crops: (id: number) => ["balcony-cards", "crops", id] as const,
   ocrDraft: (id: number) => ["balcony-cards", "ocr-draft", id] as const,
+  pdfLayout: (id: number) => ["balcony-cards", "pdf-layout", id] as const,
 };
 
 export const useBalconyCardListQuery = (amoDealId: string) =>
@@ -135,3 +136,23 @@ export const useApplyBalconyOcrDraftMutation = (id: number) =>
   useMutation({
     mutationFn: () => balconyCardApi.applyOcrDraft(id),
   });
+
+export const useBalconyPdfLayoutQuery = (id: number, enabled: boolean) =>
+  useQuery({
+    queryKey: balconyCardKeys.pdfLayout(id),
+    queryFn: () => balconyCardApi.getPdfLayout(id),
+    enabled: enabled && Number.isFinite(id) && id > 0,
+    retry: false,
+  });
+
+export const useSliceBalconyPdfMutation = (id: number) => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => balconyCardApi.slicePdf(id),
+    onSuccess: (layout) => {
+      queryClient.setQueryData(balconyCardKeys.pdfLayout(id), layout);
+      void queryClient.invalidateQueries({ queryKey: balconyCardKeys.crops(id) });
+      void queryClient.invalidateQueries({ queryKey: balconyCardKeys.detail(id) });
+    },
+  });
+};

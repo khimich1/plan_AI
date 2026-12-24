@@ -7,11 +7,14 @@ import {
   useBalconyCropsQuery,
   useBalconyOcrDraftQuery,
   useDeleteBalconyCropMutation,
+  useBalconyPdfLayoutQuery,
   useRecognizeStoredCropsMutation,
+  useSliceBalconyPdfMutation,
   useUploadBalconyCropMutation,
 } from "@/features/balcony-card/hooks/useBalconyCardQueries";
 import {
   OCR_FLAG_LABEL,
+  PDF_PAGE_ROLE_LABEL,
   type BalconyCropKind,
   type BalconyOcrApplyItem,
   type BalconyOcrFlag,
@@ -28,6 +31,7 @@ type SuggestionAccept = {
 type Props = {
   cardId: number;
   isAdmin: boolean;
+  hasDrawing: boolean;
   onApply: (items: BalconyOcrApplyItem[]) => void;
   onAcceptSuggestion?: (suggestion: SuggestionAccept) => void;
 };
@@ -65,11 +69,19 @@ const diameterSuggestion = (flag: BalconyOcrFlag): SuggestionAccept | null => {
   };
 };
 
-export const BalconyCardOcrPanel = ({ cardId, isAdmin, onApply, onAcceptSuggestion }: Props) => {
+export const BalconyCardOcrPanel = ({
+  cardId,
+  isAdmin,
+  hasDrawing,
+  onApply,
+  onAcceptSuggestion,
+}: Props) => {
   const cropsQuery = useBalconyCropsQuery(cardId);
   const draftQuery = useBalconyOcrDraftQuery(cardId);
+  const layoutQuery = useBalconyPdfLayoutQuery(cardId, hasDrawing);
   const uploadCrop = useUploadBalconyCropMutation(cardId);
   const recognize = useRecognizeStoredCropsMutation(cardId);
+  const slicePdf = useSliceBalconyPdfMutation(cardId);
   const applyDraft = useApplyBalconyOcrDraftMutation(cardId);
   const deleteCrop = useDeleteBalconyCropMutation(cardId);
   const [error, setError] = useState<string | null>(null);
@@ -77,6 +89,7 @@ export const BalconyCardOcrPanel = ({ cardId, isAdmin, onApply, onAcceptSuggesti
 
   const crops = cropsQuery.data ?? [];
   const draft = draftQuery.data;
+  const layout = layoutQuery.data;
   const hasDraft = Boolean(draft && (draft.items.length > 0 || draft.flags.length > 0));
 
   useEffect(() => {
@@ -127,7 +140,20 @@ export const BalconyCardOcrPanel = ({ cardId, isAdmin, onApply, onAcceptSuggesti
     <div style={{ display: "grid", gap: "0.75rem" }}>
       {error && <Alert tone="error">{error}</Alert>}
       {isAdmin && (
-        <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={!hasDrawing || slicePdf.isPending}
+            onClick={() => {
+              setError(null);
+              void slicePdf.mutateAsync().catch((err) => {
+                setError(getErrorMessage(err));
+              });
+            }}
+          >
+            {slicePdf.isPending ? "Нарезка PDF..." : "Разметить и нарезать PDF"}
+          </Button>
           <label>
             <span>Кроп спецификации</span>
             <input
@@ -167,8 +193,18 @@ export const BalconyCardOcrPanel = ({ cardId, isAdmin, onApply, onAcceptSuggesti
           </Button>
         </div>
       )}
+      {layout?.pages && layout.pages.length > 0 && (
+        <ul style={{ margin: 0, paddingLeft: "1.2rem" }}>
+          {layout.pages.map((page) => (
+            <li key={page.page_number}>
+              Стр. {page.page_number}: {PDF_PAGE_ROLE_LABEL[page.role]}
+              {page.role === "no_steel" ? " — steel не вырезается" : ""}
+            </li>
+          ))}
+        </ul>
+      )}
       {crops.length === 0 ? (
-        <p style={{ margin: 0, color: "#475467" }}>Кропы ещё не приложены.</p>
+        <p style={{ margin: 0, color: "#475467" }}>Кропы ещё не приложены. Ручной кроп остаётся запасным путём.</p>
       ) : (
         <ul style={{ margin: 0, paddingLeft: "1.2rem" }}>
           {crops.map((crop) => (

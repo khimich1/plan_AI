@@ -316,6 +316,7 @@ export const BalconyCardPage = () => {
           <BalconyCardOcrPanel
             cardId={card.id}
             isAdmin={isAdmin}
+            hasDrawing={card.has_drawing}
             onApply={(items) => setAppliedDraft({ nonce: Date.now(), items })}
             onAcceptSuggestion={(suggestion) =>
               setAcceptedSuggestion({ nonce: Date.now(), ...suggestion })

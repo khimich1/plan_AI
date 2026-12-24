@@ -34,6 +34,12 @@ const emptyDraft = {
   crop_ids: [],
 };
 
+const emptyLayout = {
+  pages: [],
+  crops: [],
+  composition_unchanged: true,
+};
+
 const mockCardGets = (payload: unknown) => {
   mockGet.mockImplementation((url: string) => {
     if (String(url).includes("/crops")) {
@@ -41,6 +47,9 @@ const mockCardGets = (payload: unknown) => {
     }
     if (String(url).includes("/ocr-draft")) {
       return Promise.resolve(emptyDraft);
+    }
+    if (String(url).includes("/pdf-layout")) {
+      return Promise.resolve(emptyLayout);
     }
     return Promise.resolve(payload);
   });
@@ -102,6 +111,7 @@ describe("BalconyCardPage", () => {
     expect(await screen.findByDisplayValue("БП-1-1")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Сохранить состав" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Распознать кропы" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Разметить и нарезать PDF" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Кроп спецификации")).not.toBeInTheDocument();
     expect(screen.getByText(/Сумма арматуры:/)).toBeInTheDocument();
     expect(screen.getByText(/132.94 кг/)).toBeInTheDocument();
@@ -117,6 +127,7 @@ describe("BalconyCardPage", () => {
     expect(screen.getByLabelText("Кроп спецификации")).toBeInTheDocument();
     expect(screen.getByLabelText("Кроп ведомости стали")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Распознать кропы" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Разметить и нарезать PDF" })).toBeInTheDocument();
   });
 
   it("keeps unsaved composition when updated_at changes", async () => {
@@ -158,6 +169,9 @@ describe("BalconyCardPage", () => {
             created_at: "2026-12-22T12:00:00",
           },
         ]);
+      }
+      if (String(url).includes("/pdf-layout")) {
+        return Promise.resolve(emptyLayout);
       }
       if (String(url).includes("/ocr-draft")) {
         return Promise.resolve({

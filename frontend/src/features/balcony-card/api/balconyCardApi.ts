@@ -9,6 +9,7 @@ import type {
   BalconyCropKind,
   BalconyOcrApply,
   BalconyOcrDraft,
+  BalconyPdfLayout,
 } from "@/features/balcony-card/types/balconyCard";
 
 const API = "/api/v1/balcony-cards";
@@ -85,4 +86,9 @@ export const balconyCardApi = {
 
   applyOcrDraft: (id: number) =>
     httpClient.post<BalconyOcrApply>(`${API}/${id}/ocr-draft/apply`, JSON.stringify({}), JSON_HEADERS),
+
+  getPdfLayout: (id: number) => httpClient.get<BalconyPdfLayout>(`${API}/${id}/pdf-layout`),
+
+  slicePdf: (id: number) =>
+    httpClient.post<BalconyPdfLayout>(`${API}/${id}/pdf-slice`, JSON.stringify({}), JSON_HEADERS),
 };
