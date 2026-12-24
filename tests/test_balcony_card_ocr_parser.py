@@ -8,8 +8,11 @@ from pathlib import Path
 from core.balcony_ocr_parser import (
     build_ocr_draft,
     parse_mass_kg,
+    parse_qty_cell,
+    parse_spec_qty_cell,
     parse_specification,
     parse_steel_schedule,
+    table_mark_of,
 )
 from core.balcony_ocr_yandex import grids_from_payload, table_to_grid
 
@@ -233,3 +236,144 @@ def test_t19_tonne_letter_is_unit_only() -> None:
     )
     assert spec.mass_kg_ocr == 2730
     assert spec.mass_kg_ocr != 1000
+
+
+def test_t21_wide_schedule_stops_armature_before_embeds() -> None:
+    steel = parse_steel_schedule(_grid("pb12_steel_23col.json"))
+    assert steel.qty_by_row[27] == 52.16
+    assert steel.qty_by_row[27] != 3.2
+    assert 24 not in steel.qty_by_row
+    assert 25 not in steel.qty_by_row
+    draft = build_ocr_draft(steel_grid=_grid("pb12_steel_23col.json"))
+    mapped = sum(draft.items[0].qty_by_row.values()) + sum(
+        item["qty"] for item in steel.unmapped_kg
+    )
+    assert abs(mapped - 111.8) <= 0.05
+    assert not any(flag.code == "steel_sum_mismatch" for flag in draft.flags)
+
+
+def test_t22_merged_spec_qty_is_not_eleven() -> None:
+    assert parse_qty_cell("1 1") == 11
+    assert parse_spec_qty_cell("1 1") is None
+    assert parse_spec_qty_cell("1") == 1
+    assert parse_spec_qty_cell("1,7") == 1.7
+    grid = [
+        ["Наименование", "Кол.", "Масса ед., кг", "Масса общ., кг"],
+        ["ПБ11", "", "", ""],
+        ["Сетка СЗ Сетка C4", "1 1", "16,4 6,3", ""],
+        ["Бетон", "1,17", "м3", ""],
+    ]
+    spec = parse_specification(grid)
+    merged = next(position for position in spec.positions if "C4" in position.name)
+    assert merged.qty is None
+    assert merged.qty != 11
+    draft = build_ocr_draft(spec_grid=grid)
+    flag = _flag(draft, "merged_spec_row")
+    assert flag.details["qty_raw"] == "1 1"
+
+
+def test_t8a_steel_link_failed_is_not_no_steel_schedule() -> None:
+    draft = build_ocr_draft(
+        spec_grid=_grid("pb13_spec.json"),
+        steel_link_failed=True,
+    )
+    codes = {flag.code for flag in draft.flags}
+    assert "no_steel_schedule" not in codes
+    assert "mark_link_failed" in codes
+
+
+def test_t23_shifted_a500_header_does_not_move_29_32() -> None:
+    draft = build_ocr_draft(steel_grid=_grid("pb1_shifted_a500.json"))
+    item = draft.items[0]
+    flag = _flag(draft, "shifted_diameter_header")
+    assert item.qty_by_row[26] == 29.32
+    assert 25 not in item.qty_by_row
+    assert flag.details["raw_headers"][0] == "Ø10"
+    assert "29,32" in flag.details["raw_weights"]
+    assert flag.suggested_value is None
+
+
+def test_t24_pbz_is_suspect_and_not_normalized() -> None:
+    steel_grid = [
+        ["Марка элемента", "A500C", "", "Итого", "Всего"],
+        ["", "Ø8", "Ø10", "", ""],
+        ["Плита балконная ПБЗ", "33,55", "17,22", "149,0", "181,3"],
+    ]
+    spec_grid = [
+        ["Наименование", "Кол.", "Масса ед., кг", "Примечание"],
+        ["ПБЗ", "", "", ""],
+        ["Бетон", "1,23", "м3", "m=3080кг"],
+    ]
+    steel = parse_steel_schedule(steel_grid)
+    spec = parse_specification(spec_grid)
+    assert steel.mark_name == "ПБЗ"
+    assert spec.mark_name == "ПБЗ"
+    assert steel.mark_name != "ПБ3"
+    assert table_mark_of(steel_grid=steel_grid, spec_grid=spec_grid) is None
+    draft = build_ocr_draft(steel_grid=steel_grid, spec_grid=spec_grid)
+    flag = _flag(draft, "mark_ocr_suspect")
+    assert draft.items[0].mark_name == "ПБЗ"
+    assert flag.details["raw_mark"] == "ПБЗ"
+    assert flag.details["candidate_mark"] == "ПБ3"
+    assert steel.qty_by_row[25] == 33.55
+
+
+def test_t25_spec_without_mark_is_unlinked_candidate() -> None:
+    spec_grid = [
+        ["Наименование", "Кол.", "Масса ед., кг", "Примечание"],
+        ["Сборочные единицы", "", "", ""],
+        ["Сетка C1", "", "67,5", ""],
+        ["Бетон", "1,66", "м3", "m=4160кг"],
+        ["Закладная ЗД1", "7", "4,76", "33,32"],
+    ]
+    draft = build_ocr_draft(
+        spec_grid=spec_grid,
+        steel_link_failed=True,
+        unlinked_steel_candidates=["ПБ9"],
+    )
+    flag = _flag(draft, "unlinked_candidate")
+    codes = {item.code for item in draft.flags}
+    assert "no_steel_schedule" not in codes
+    assert "mark_link_failed" in codes
+    assert flag.details["steel_candidates"] == ["ПБ9"]
+    assert draft.items[0].concrete_m3 == 1.66
+    assert draft.items[0].mark_name != "ПБ1"
+
+
+def test_t26_pb14_empty_c1_does_not_write_33_56() -> None:
+    draft = build_ocr_draft(spec_grid=_grid("pb14_empty_c1.json"))
+    item = draft.items[0]
+    _flag(draft, "no_steel_schedule")
+    empty = next(
+        flag
+        for flag in draft.flags
+        if flag.code == "empty_qty" and flag.details.get("name") == "Сетка C1"
+    )
+    assert empty.suggested_value == 1
+    assert abs(item.qty_by_row[26] - 16.78) < 0.001
+    assert abs(item.qty_by_row.get(26, 0) - 33.56) > 1
+    assert 33.56 not in item.qty_by_row.values()
+    assert item.suggested_qty_by_row == {}
+
+
+def test_embed_noise_within_tenth_is_not_source_conflict() -> None:
+    steel_grid = [
+        ["Марка элемента", "A500C", "Закладные", "Всего"],
+        ["", "Ø8", "", ""],
+        ["ПБ2", "30,2", "35,5", "170,5"],
+    ]
+    spec_grid = [
+        ["Наименование", "Кол.", "Масса ед., кг", "Масса общ., кг"],
+        ["ПБ2", "", "", ""],
+        ["Закладная ЗД1", "6", "4,76", "28,56"],
+        ["МН 105-6", "7", "1,0", "7,0"],
+    ]
+    draft = build_ocr_draft(steel_grid=steel_grid, spec_grid=spec_grid)
+    assert not any(flag.code == "source_conflict" for flag in draft.flags)
+    conflict = build_ocr_draft(
+        steel_grid=_grid("yar_pb5_1_steel.json"),
+        spec_grid=_grid("yar_pb5_1_spec.json"),
+    )
+    flag = _flag(conflict, "source_conflict")
+    assert flag.details["steel_kg"] == 26
+    assert abs(flag.details["spec_kg"] - 35.56) < 0.001

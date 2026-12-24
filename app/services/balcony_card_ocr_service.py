@@ -29,6 +29,7 @@ from core.balcony_ocr_parser import (
     normalize_mark,
     pick_spec_grid,
     pick_steel_grid,
+    suspect_mark_of,
     table_mark_of,
 )
 from core.balcony_ocr_yandex import YandexTableOcrError, grids_from_payload, recognize_table_image
@@ -280,14 +281,28 @@ class BalconyCardOcrService:
         rows = self.cards.repo.list_latest_ok_grids(card_id)
         buckets: dict[str, dict[str, Any]] = {}
         crop_ids: list[int] = []
+        steel_crop_count = 0
+        confirmed_steel_marks: list[str] = []
         for row in rows:
             grid = _grid_from_row(row)
             kind = row["kind"]
             steel_grid = grid if kind == "steel" else None
             spec_grid = grid if kind == "spec" else None
             table_mark = table_mark_of(steel_grid=steel_grid, spec_grid=spec_grid)
+            suspect_mark = suspect_mark_of(steel_grid=steel_grid, spec_grid=spec_grid)
             hint = normalize_mark(row.get("mark_hint"))
-            mark_key = table_mark or hint or f"crop-{int(row['crop_id'])}"
+            crop_id = int(row["crop_id"])
+            if kind == "steel":
+                steel_crop_count += 1
+                if table_mark:
+                    confirmed_steel_marks.append(table_mark)
+            # Suspect OCR marks and missing marks stay unlinked until admin confirms.
+            if table_mark:
+                mark_key = table_mark
+            elif suspect_mark:
+                mark_key = f"crop-{crop_id}"
+            else:
+                mark_key = hint or f"crop-{crop_id}"
             bucket = buckets.setdefault(
                 mark_key,
                 {
@@ -295,6 +310,7 @@ class BalconyCardOcrService:
                     "steel_grid": None,
                     "mark_hint": hint,
                     "table_mark": table_mark,
+                    "suspect_mark": suspect_mark,
                     "crop_ids": [],
                 },
             )
@@ -304,10 +320,12 @@ class BalconyCardOcrService:
                 bucket["steel_grid"] = steel_grid
             if table_mark:
                 bucket["table_mark"] = table_mark
+            if suspect_mark:
+                bucket["suspect_mark"] = suspect_mark
             if hint and not bucket.get("mark_hint"):
                 bucket["mark_hint"] = hint
-            bucket["crop_ids"].append(int(row["crop_id"]))
-            crop_ids.append(int(row["crop_id"]))
+            bucket["crop_ids"].append(crop_id)
+            crop_ids.append(crop_id)
 
         parsed = OcrDraft()
         spec_marks = {
@@ -333,11 +351,35 @@ class BalconyCardOcrService:
             )
         last_steel = None
         last_spec = None
+        unpaired_steel_marks = sorted(
+            {
+                mark
+                for mark in confirmed_steel_marks
+                if mark not in spec_marks
+            }
+        )
+        unpaired_steel_buckets = [
+            bucket
+            for bucket in buckets.values()
+            if bucket["steel_grid"] is not None and bucket["spec_grid"] is None
+        ]
         for bucket in buckets.values():
+            has_spec = bucket["spec_grid"] is not None
+            has_steel = bucket["steel_grid"] is not None
+            # A sheet without a schedule keeps no_steel_schedule. A broken mark link
+            # is flagged only when unmatched steel could belong to this spec.
+            if has_spec and not has_steel:
+                steel_link_failed = _spec_steel_link_failed(bucket, unpaired_steel_buckets)
+            elif has_steel and not has_spec and not bucket.get("table_mark"):
+                steel_link_failed = True
+            else:
+                steel_link_failed = False
             piece = build_ocr_draft(
                 steel_grid=bucket["steel_grid"],
                 spec_grid=bucket["spec_grid"],
-                mark_hint=bucket.get("mark_hint"),
+                mark_hint=None if bucket.get("suspect_mark") else bucket.get("mark_hint"),
+                steel_link_failed=steel_link_failed,
+                unlinked_steel_candidates=unpaired_steel_marks or None,
             )
             parsed.items.extend(piece.items)
             parsed.flags.extend(piece.flags)
@@ -395,6 +437,30 @@ class BalconyCardOcrService:
             content_type=row["content_type"],
             created_at=row["created_at"],
         )
+
+
+def _spec_steel_link_failed(
+    bucket: dict[str, Any],
+    unpaired_steel_buckets: list[dict[str, Any]],
+) -> bool:
+    if not unpaired_steel_buckets:
+        return False
+    spec_mark = bucket.get("table_mark")
+    if bucket.get("suspect_mark") or not spec_mark:
+        return True
+    for steel_bucket in unpaired_steel_buckets:
+        steel_mark = steel_bucket.get("table_mark")
+        if steel_mark == spec_mark:
+            return True
+        if steel_mark:
+            continue
+        suspect = steel_bucket.get("suspect_mark")
+        if not suspect:
+            return True
+        candidate = str(suspect).replace("З", "3").replace("з", "3").replace("Z", "3")
+        if candidate == spec_mark:
+            return True
+    return False
 
 
 def _draft_out(parsed: OcrDraft, crop_ids: list[int]) -> BalconyOcrDraftOut:

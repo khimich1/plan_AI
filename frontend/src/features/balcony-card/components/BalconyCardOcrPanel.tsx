@@ -243,6 +243,15 @@ export const BalconyCardOcrPanel = ({ cardId, isAdmin, onApply, onAcceptSuggesti
                 {flag.code === "source_conflict" && flag.details
                   ? ` Ведомость: ${String(flag.details.steel_kg ?? "—")} кг; спецификация: ${String(flag.details.spec_kg ?? "—")} кг.`
                   : ""}
+                {flag.code === "shifted_diameter_header" && flag.details
+                  ? ` Шапка: ${String((flag.details.raw_headers as string[] | undefined)?.join(" | ") ?? "—")}; веса: ${String((flag.details.raw_weights as string[] | undefined)?.join(" | ") ?? "—")}.`
+                  : ""}
+                {flag.code === "mark_ocr_suspect" && flag.details
+                  ? ` Сырая марка: ${String(flag.details.raw_mark ?? "—")}; кандидат: ${String(flag.details.candidate_mark ?? "—")}.`
+                  : ""}
+                {flag.code === "unlinked_candidate" && flag.details?.steel_candidates
+                  ? ` Кандидат ведомости: ${String((flag.details.steel_candidates as string[]).join(", "))}.`
+                  : ""}
                 {isAdmin && diameter && onAcceptSuggestion && (
                   <div style={{ marginTop: "0.4rem" }}>
                     <Button

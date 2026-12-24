@@ -9,6 +9,8 @@ from typing import Any, Iterable
 CONCRETE_DENSITY_KG_M3 = 2500.0
 MASS_MISMATCH_RATIO = 0.20
 STEEL_SUM_TOLERANCE_KG = 0.05
+# Embed noise only. Global source_conflict stays well below 0.15–0.20; 26 vs 35.56 remains a conflict.
+EMBED_SOURCE_TOLERANCE_KG = 0.10
 SWAP_MASS_LIKE_MIN = 20.0
 
 # Template rows of the 04.08.2026 workbook.
@@ -53,7 +55,13 @@ _MARK_RE = re.compile(
     r"\b((?:БП|ПБ|ПВ|ИП|ПМ|КР)[-–]?\d+(?:[-–]\d+)?)\b",
     re.IGNORECASE,
 )
+# OCR may read the digit 3 as the letter З. Keep the raw token; never rewrite to ПБ3 here.
+_SUSPECT_MARK_RE = re.compile(
+    r"((?:БП|ПБ|ПВ)[-–]?[ЗзZz])",
+    re.IGNORECASE,
+)
 _NUMBER_RE = re.compile(r"[-+]?\d+(?:[.,]\d+)?")
+_CELL_NUMBER_RE = re.compile(r"[-+]?\d+(?:[.,]\d+)?")
 _QTY_CELL_RE = re.compile(
     r"^[\s│|]*([-+]?\d+(?:[.,]\d+)?)\s*(?:кг|kg|т|t|м3|м³)?\s*$",
     re.IGNORECASE,
@@ -106,6 +114,9 @@ class SpecPosition:
 @dataclass
 class SpecDraft:
     mark_name: str | None = None
+    mark_raw: str | None = None
+    mark_suspect: bool = False
+    mark_candidate: str | None = None
     concrete_m3: float | None = None
     mass_kg_ocr: float | None = None
     mass_raw: str | None = None
@@ -113,11 +124,15 @@ class SpecDraft:
     steel_kg_by_row: dict[int, float] = field(default_factory=dict)
     embed_kg: float | None = None
     diameters: set[tuple[str, int]] = field(default_factory=set)
+    merged_rows: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
 class SteelDraft:
     mark_name: str | None = None
+    mark_raw: str | None = None
+    mark_suspect: bool = False
+    mark_candidate: str | None = None
     qty_by_row: dict[int, float] = field(default_factory=dict)
     unmapped_kg: list[dict[str, Any]] = field(default_factory=list)
     total_kg: float | None = None
@@ -126,6 +141,9 @@ class SteelDraft:
     embed_kg: float | None = None
     mapped_diameters: set[tuple[str, int]] = field(default_factory=set)
     mapped_diameter_columns: list[dict[str, Any]] = field(default_factory=list)
+    a500c_raw_headers: list[str] = field(default_factory=list)
+    a500c_raw_weights: list[str] = field(default_factory=list)
+    a500c_has_empty_header: bool = False
 
 
 @dataclass
@@ -182,6 +200,20 @@ def parse_number(text: str | None) -> float | None:
         return None
 
 
+def cell_number_tokens(text: str | None) -> list[str]:
+    """Split numeric tokens without gluing '1 1' into 11."""
+    if text is None:
+        return []
+    raw = str(text).strip().replace("\xa0", " ")
+    if not raw:
+        return []
+    return _CELL_NUMBER_RE.findall(raw)
+
+
+def cell_has_merged_numbers(text: str | None) -> bool:
+    return len(cell_number_tokens(text)) > 1
+
+
 def parse_qty_cell(text: str | None) -> float | None:
     """Read a quantity/kg cell. Class names like A240 and marks like C1 are not numbers."""
     if text is None:
@@ -198,6 +230,13 @@ def parse_qty_cell(text: str | None) -> float | None:
         return float(match.group(1).replace(",", "."))
     except ValueError:
         return None
+
+
+def parse_spec_qty_cell(text: str | None) -> float | None:
+    """Read a specification quantity. Several numbers separated by space stay unparsed."""
+    if cell_has_merged_numbers(text):
+        return None
+    return parse_qty_cell(text)
 
 
 def parse_mass_kg(text: str | None) -> float | None:
@@ -283,10 +322,15 @@ def parse_steel_schedule(grid: list[list[str]]) -> SteelDraft:
     columns = _steel_columns(grid, header_rows)
     mark_col = next((col.index for col in columns if col.kind == "mark"), 0)
     for row in data_rows:
-        mark = _mark_from_row(row, mark_col)
+        confirmed, raw_mark, candidate = _row_mark_info(row, mark_col)
+        mark = confirmed or raw_mark
         if not mark:
             continue
         draft.mark_name = draft.mark_name or mark
+        draft.mark_raw = draft.mark_raw or raw_mark or mark
+        if raw_mark and not confirmed:
+            draft.mark_suspect = True
+            draft.mark_candidate = draft.mark_candidate or candidate
         embed_total: float | None = None
         embed_parts = 0.0
         saw_embed_part = False
@@ -328,6 +372,7 @@ def parse_steel_schedule(grid: list[list[str]]) -> SteelDraft:
             draft.embed_kg = embed_parts
         if draft.total_kg is None and draft.armature_total_kg is not None:
             draft.total_kg = draft.armature_total_kg
+        _capture_a500c_raw_columns(draft, grid, header_rows, columns, row)
         break
     draft.header_total_kg = _header_total(grid, header_rows, columns)
     return draft
@@ -343,11 +388,26 @@ def parse_specification(grid: list[list[str]]) -> SpecDraft:
         name = _cell(row, cols.get("name"))
         if not name:
             continue
-        qty = parse_qty_cell(_cell(row, cols.get("qty")))
+        qty_raw = _cell(row, cols.get("qty"))
+        qty = parse_spec_qty_cell(qty_raw)
         unit_mass_raw = _cell(row, cols.get("unit_mass"))
         note_raw = _cell(row, cols.get("note"))
+        total_raw = _cell(row, cols.get("total"))
+        if (
+            cell_has_merged_numbers(qty_raw)
+            or cell_has_merged_numbers(unit_mass_raw)
+            or cell_has_merged_numbers(total_raw)
+        ):
+            draft.merged_rows.append(
+                {
+                    "name": name,
+                    "qty_raw": qty_raw,
+                    "unit_mass_raw": unit_mass_raw,
+                    "total_raw": total_raw,
+                }
+            )
         total = _position_total(row, cols)
-        unit_mass = parse_mass_kg(unit_mass_raw)
+        unit_mass = None if cell_has_merged_numbers(unit_mass_raw) else parse_mass_kg(unit_mass_raw)
         position = SpecPosition(
             name=name,
             qty=qty,
@@ -356,8 +416,17 @@ def parse_specification(grid: list[list[str]]) -> SpecDraft:
         )
         lowered = name.lower()
         mark = _extract_mark(name)
+        suspect_raw, suspect_candidate = _extract_suspect_mark(name)
         if mark and draft.mark_name is None:
             draft.mark_name = mark
+            draft.mark_raw = mark
+            position.is_product = True
+        elif suspect_raw and draft.mark_name is None:
+            # Keep the OCR token. Candidate is only a hint for admin.
+            draft.mark_name = suspect_raw
+            draft.mark_raw = suspect_raw
+            draft.mark_suspect = True
+            draft.mark_candidate = suspect_candidate
             position.is_product = True
         if "бетон" in lowered or (unit_mass_raw or "").lower().replace(" ", "") in {"м3", "м³"}:
             position.is_concrete = True
@@ -401,11 +470,16 @@ def parse_specification(grid: list[list[str]]) -> SpecDraft:
 
 
 def _position_total(row: list[str], cols: dict[str, int]) -> float | None:
-    total = parse_qty_cell(_cell(row, cols.get("total")))
+    total_raw = _cell(row, cols.get("total"))
+    if cell_has_merged_numbers(total_raw):
+        return None
+    total = parse_qty_cell(total_raw)
     if total is not None:
         return total
     note = _cell(row, cols.get("note"))
     if not note or _MASS_EQ_RE.search(note) or _MASS_UNIT_RE.search(note):
+        return None
+    if cell_has_merged_numbers(note):
         return None
     return parse_qty_cell(note)
 
@@ -589,6 +663,8 @@ def build_ocr_draft(
     steel_grid: list[list[str]] | None = None,
     spec_grid: list[list[str]] | None = None,
     mark_hint: str | None = None,
+    steel_link_failed: bool = False,
+    unlinked_steel_candidates: list[str] | None = None,
 ) -> OcrDraft:
     """Build suggested composition and flags. Does not choose conflict winners."""
     draft = OcrDraft(steel_grid=steel_grid, spec_grid=spec_grid)
@@ -607,16 +683,22 @@ def build_ocr_draft(
         item.qty_by_row.update(steel.qty_by_row)
         _flag_steel_sum(draft, steel)
         _flag_header_total(draft, steel)
+        _flag_shifted_diameter_header(draft, steel, spec)
         _flag_empty_diameter(draft, item, steel, spec)
         _flag_unmapped_steel_parts(draft, steel)
+        if steel_link_failed:
+            _flag_mark_link_failed(draft, steel, spec)
     elif spec_grid:
         item.qty_by_row.update(spec.steel_kg_by_row)
-        draft.flags.append(
-            OcrFlag(
-                "no_steel_schedule",
-                "Ведомости стали нет: кг собраны из спецификации.",
+        if steel_link_failed:
+            _flag_mark_link_failed(draft, steel, spec)
+        else:
+            draft.flags.append(
+                OcrFlag(
+                    "no_steel_schedule",
+                    "Ведомости стали нет: кг собраны из спецификации.",
+                )
             )
-        )
         if spec.embed_kg is not None:
             draft.flags.append(
                 OcrFlag(
@@ -627,6 +709,9 @@ def build_ocr_draft(
                 )
             )
 
+    _flag_mark_ocr_suspect(draft, steel, spec)
+    _flag_unlinked_candidate(draft, spec, unlinked_steel_candidates)
+    _flag_merged_spec_row(draft, spec)
     _flag_empty_qty(draft, spec)
     _flag_mass(draft, spec)
     _flag_concrete_mass_swap(draft, spec)
@@ -645,13 +730,47 @@ def normalize_mark(mark: str | None) -> str | None:
     return text.replace("–", "-").upper()
 
 
+def is_suspect_mark(mark: str | None) -> bool:
+    raw, _candidate = _extract_suspect_mark(mark or "")
+    if raw:
+        return True
+    text = (mark or "").strip()
+    return bool(text) and _extract_suspect_mark(text)[0] is not None
+
+
+def confirmed_mark_of(mark: str | None) -> str | None:
+    """Confirmed digit mark only. Suspect OCR tokens are not link keys."""
+    if not mark or is_suspect_mark(mark):
+        return None
+    return normalize_mark(mark) if _extract_mark(mark) else None
+
+
 def table_mark_of(*, steel_grid: list[list[str]] | None, spec_grid: list[list[str]] | None) -> str | None:
+    """Confirmed table mark for linking. ПБЗ is not returned as ПБ3."""
     if steel_grid:
-        mark = parse_steel_schedule(steel_grid).mark_name
-        if mark:
-            return mark
+        steel = parse_steel_schedule(steel_grid)
+        if steel.mark_suspect:
+            return None
+        if steel.mark_name and not is_suspect_mark(steel.mark_name):
+            return steel.mark_name
     if spec_grid:
-        return parse_specification(spec_grid).mark_name
+        spec = parse_specification(spec_grid)
+        if spec.mark_suspect:
+            return None
+        if spec.mark_name and not is_suspect_mark(spec.mark_name):
+            return spec.mark_name
+    return None
+
+
+def suspect_mark_of(*, steel_grid: list[list[str]] | None, spec_grid: list[list[str]] | None) -> str | None:
+    if steel_grid:
+        steel = parse_steel_schedule(steel_grid)
+        if steel.mark_suspect:
+            return steel.mark_raw or steel.mark_name
+    if spec_grid:
+        spec = parse_specification(spec_grid)
+        if spec.mark_suspect:
+            return spec.mark_raw or spec.mark_name
     return None
 
 
@@ -673,6 +792,9 @@ def _resolve_mark_name(
                 )
             )
         return table_mark
+    # Hint may label an otherwise unmarked crop, but it does not confirm ПБЗ as ПБ3.
+    if hint and not is_suspect_mark(hint):
+        return hint
     return hint or "Марка"
 
 
@@ -701,6 +823,99 @@ def _flag_steel_sum(draft: OcrDraft, steel: SteelDraft) -> None:
                 details={"mapped_kg": mapped, "schedule_total_kg": expected},
             )
         )
+
+
+def _flag_shifted_diameter_header(draft: OcrDraft, steel: SteelDraft, spec: SpecDraft) -> None:
+    if not steel.a500c_raw_headers:
+        return
+    mapped_a500 = {diameter for steel_class, diameter in steel.mapped_diameters if steel_class == "A500C"}
+    shifted = steel.a500c_has_empty_header or (10 in mapped_a500 and 8 not in mapped_a500)
+    if not shifted:
+        return
+    spec_a500 = sorted(diameter for steel_class, diameter in spec.diameters if steel_class == "A500C")
+    draft.flags.append(
+        OcrFlag(
+            "shifted_diameter_header",
+            "Шапка A500C сдвинута или колонка без диаметра. Сырые заголовки и веса не перекладываются.",
+            details={
+                "steel_class": "A500C",
+                "raw_headers": list(steel.a500c_raw_headers),
+                "raw_weights": list(steel.a500c_raw_weights),
+                "spec_diameters_mm": spec_a500,
+            },
+        )
+    )
+
+
+def _flag_mark_ocr_suspect(draft: OcrDraft, steel: SteelDraft, spec: SpecDraft) -> None:
+    raw = None
+    candidate = None
+    if steel.mark_suspect:
+        raw = steel.mark_raw or steel.mark_name
+        candidate = steel.mark_candidate
+    elif spec.mark_suspect:
+        raw = spec.mark_raw or spec.mark_name
+        candidate = spec.mark_candidate
+    if not raw:
+        return
+    draft.flags.append(
+        OcrFlag(
+            "mark_ocr_suspect",
+            "Марка OCR сомнительная. Сырое чтение не нормализуется само, связь ждёт подтверждения.",
+            suggested_value=candidate,
+            details={"raw_mark": raw, "candidate_mark": candidate},
+        )
+    )
+
+
+def _flag_unlinked_candidate(
+    draft: OcrDraft,
+    spec: SpecDraft,
+    unlinked_steel_candidates: list[str] | None,
+) -> None:
+    if not draft.spec_grid or spec.mark_name or spec.mark_suspect:
+        return
+    details: dict[str, Any] = {"spec_mark": None}
+    if spec.embed_kg is not None:
+        details["spec_embed_kg"] = spec.embed_kg
+    if unlinked_steel_candidates:
+        details["steel_candidates"] = list(unlinked_steel_candidates)
+    draft.flags.append(
+        OcrFlag(
+            "unlinked_candidate",
+            "В спецификации нет марки. Таблицы не склеиваются по странице или штампу.",
+            details=details,
+        )
+    )
+
+
+def _flag_merged_spec_row(draft: OcrDraft, spec: SpecDraft) -> None:
+    for row in spec.merged_rows:
+        draft.flags.append(
+            OcrFlag(
+                "merged_spec_row",
+                "В ячейке спецификации несколько чисел через пробел. Количество не склеивается.",
+                details=row,
+            )
+        )
+
+
+def _flag_mark_link_failed(draft: OcrDraft, steel: SteelDraft, spec: SpecDraft) -> None:
+    raw = steel.mark_raw or spec.mark_raw or steel.mark_name or spec.mark_name
+    if not raw:
+        draft.flags.append(
+            OcrFlag(
+                "table_mark_missing",
+                "Марка таблицы не прочитана. Ведомость стали на карточке есть, связь не собрана.",
+            )
+        )
+    draft.flags.append(
+        OcrFlag(
+            "mark_link_failed",
+            "Спецификация и ведомость не связаны по марке. Ложного отсутствия ведомости нет.",
+            details={"raw_mark": raw},
+        )
+    )
 
 
 def _flag_header_total(draft: OcrDraft, steel: SteelDraft) -> None:
@@ -906,7 +1121,7 @@ def _flag_source_conflict(
         return
     if steel.embed_kg is None or spec.embed_kg is None:
         return
-    if abs(steel.embed_kg - spec.embed_kg) > STEEL_SUM_TOLERANCE_KG:
+    if abs(steel.embed_kg - spec.embed_kg) > EMBED_SOURCE_TOLERANCE_KG:
         draft.flags.append(
             OcrFlag(
                 "source_conflict",
@@ -932,11 +1147,13 @@ def _steel_columns(grid: list[list[str]], header_rows: list[int]) -> list[_Steel
     section = "armature"
     embed_total_index: int | None = None
     armature_total_index: int | None = None
+    armature_closed = False
+    seen_product_a500 = False
     for index in range(width):
         texts = [_cell(grid[row], index) for row in header_rows]
         joined = " ".join(texts)
         lowered = joined.lower()
-        if "закладн" in lowered:
+        if "закладн" in lowered or "прокат" in lowered:
             section = "embed"
             current_class = None
         elif "арматурн" in lowered and "издел" in lowered:
@@ -944,8 +1161,24 @@ def _steel_columns(grid: list[list[str]], header_rows: list[int]) -> list[_Steel
         if "всего" in lowered:
             section = "grand"
         found_class = _steel_class_from_text(joined)
+        is_armature_total = _is_armature_total_column(grid, header_rows, index)
+        # After the armature total, a second A500C / «Арматура класса» block is embed steel.
+        # Merged «Изделия закладные» may sit several columns later on 23-col schedules.
+        if (
+            section == "armature"
+            and armature_closed
+            and not is_armature_total
+            and (
+                ("арматур" in lowered and "класс" in lowered)
+                or (found_class == "A500C" and seen_product_a500)
+            )
+        ):
+            section = "embed"
+            current_class = None
         if found_class and section == "armature":
             current_class = found_class
+            if found_class == "A500C":
+                seen_product_a500 = True
         diameter = _diameter_from_header(_diameter_header_text(texts))
         if index == 0 or "марка" in lowered:
             columns.append(_SteelColumn(index, "mark"))
@@ -957,9 +1190,10 @@ def _steel_columns(grid: list[list[str]], header_rows: list[int]) -> list[_Steel
             if section == "embed":
                 columns.append(_SteelColumn(index, "embed_subtotal"))
                 embed_total_index = index
-            elif _is_armature_total_column(grid, header_rows, index):
+            elif is_armature_total:
                 columns.append(_SteelColumn(index, "armature_total"))
                 armature_total_index = index
+                armature_closed = True
             else:
                 columns.append(_SteelColumn(index, "subtotal", current_class, None))
             continue
@@ -1209,16 +1443,72 @@ def _extract_mark(text: str) -> str | None:
     return mark
 
 
-def _mark_from_row(row: list[str], mark_col: int) -> str | None:
+def _extract_suspect_mark(text: str) -> tuple[str | None, str | None]:
+    if _extract_mark(text or ""):
+        return None, None
+    match = _SUSPECT_MARK_RE.search(text or "")
+    if not match:
+        return None, None
+    raw = match.group(1).replace("–", "-").upper()
+    candidate = (
+        raw.replace("З", "3")
+        .replace("з", "3")
+        .replace("Z", "3")
+        .replace("z", "3")
+    )
+    if raw.startswith("ПВ"):
+        raw = "ПБ" + raw[2:]
+        candidate = "ПБ" + candidate[2:]
+    return raw, candidate
+
+
+def _row_mark_info(
+    row: list[str], mark_col: int
+) -> tuple[str | None, str | None, str | None]:
+    cells = []
     if mark_col < len(row):
-        found = _extract_mark(row[mark_col])
-        if found:
-            return found
-    for cell in row:
+        cells.append(row[mark_col])
+    cells.extend(cell for cell in row if cell not in cells)
+    for cell in cells:
         found = _extract_mark(cell)
         if found:
-            return found
-    return None
+            return found, found, None
+    for cell in cells:
+        raw, candidate = _extract_suspect_mark(cell)
+        if raw:
+            return None, raw, candidate
+    return None, None, None
+
+
+def _mark_from_row(row: list[str], mark_col: int) -> str | None:
+    confirmed, raw, _candidate = _row_mark_info(row, mark_col)
+    return confirmed or raw
+
+
+def _capture_a500c_raw_columns(
+    draft: SteelDraft,
+    grid: list[list[str]],
+    header_rows: list[int],
+    columns: list[_SteelColumn],
+    data_row: list[str],
+) -> None:
+    headers: list[str] = []
+    weights: list[str] = []
+    has_empty = False
+    for col in columns:
+        if col.kind not in {"diameter", "empty_diameter"}:
+            continue
+        if col.steel_class != "A500C":
+            continue
+        header_cells = [_cell(grid[row], col.index) for row in header_rows]
+        header = header_cells[-1] if header_cells else ""
+        headers.append(header)
+        weights.append(_cell(data_row, col.index))
+        if col.kind == "empty_diameter" or not (header or "").strip():
+            has_empty = True
+    draft.a500c_raw_headers = headers
+    draft.a500c_raw_weights = weights
+    draft.a500c_has_empty_header = has_empty
 
 
 def _is_embed_name(name: str) -> bool:

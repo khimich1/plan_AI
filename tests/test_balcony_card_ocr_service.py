@@ -414,3 +414,135 @@ def test_empty_folder_id_is_not_sent_and_andex_typo_is_ignored(
     recognize_table_image(PNG_BYTES, image_format="png")
     assert "x-folder-id" not in captured["headers"]
     assert get_settings().yandex_folder_id is None
+
+
+def test_recognize_retries_http_429_without_logging_key(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    calls = {"n": 0}
+
+    class _Resp:
+        def __init__(self, status_code: int) -> None:
+            self.status_code = status_code
+
+        def json(self) -> dict:
+            return {"result": {"textAnnotation": {"tables": []}}}
+
+    def _post(url, json=None, headers=None, timeout=None):  # noqa: A002
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return _Resp(429)
+        return _Resp(200)
+
+    monkeypatch.setenv("YANDEX_API_KEY", SECRET)
+    get_settings.cache_clear()
+    monkeypatch.setattr("core.balcony_ocr_yandex.requests.post", _post)
+    monkeypatch.setattr("core.balcony_ocr_yandex.time.sleep", lambda _seconds: None)
+    payload = recognize_table_image(PNG_BYTES, image_format="png")
+    assert calls["n"] == 2
+    assert payload["result"]["textAnnotation"]["tables"] == []
+    assert SECRET not in caplog.text
+
+
+def _payload_from_raw_grid(grid: list[list[str]]) -> dict:
+    cells = []
+    for row_idx, row in enumerate(grid):
+        for col_idx, text in enumerate(row):
+            cells.append(
+                {
+                    "rowIndex": row_idx,
+                    "columnIndex": col_idx,
+                    "rowSpan": 1,
+                    "columnSpan": 1,
+                    "text": text,
+                }
+            )
+    return {
+        "result": {
+            "textAnnotation": {
+                "tables": [
+                    {
+                        "rowCount": len(grid),
+                        "columnCount": len(grid[0]),
+                        "cells": cells,
+                    }
+                ]
+            }
+        }
+    }
+
+
+def test_suspect_and_unmarked_spec_are_not_glued_and_not_no_steel(
+    cards: BalconyCardService,
+) -> None:
+    card = cards.create(BalconyCardCreate(title="ПБ3/ПБ9"), ADMIN)
+    spec_pbz = [
+        ["Наименование", "Кол.", "Масса ед., кг", "Примечание"],
+        ["ПБЗ", "", "", ""],
+        ["Бетон", "1,23", "м3", "m=3080кг"],
+    ]
+    steel_pbz = [
+        ["Марка элемента", "A500C", "Всего"],
+        ["", "Ø8", ""],
+        ["Плита балконная ПБЗ", "33,55", "181,3"],
+    ]
+    spec_unmarked = [
+        ["Наименование", "Кол.", "Масса ед., кг", "Примечание"],
+        ["Сборочные единицы", "", "", ""],
+        ["Бетон", "1,66", "м3", "m=4160кг"],
+    ]
+    steel_pb9 = [
+        ["Марка элемента", "A500C", "Всего"],
+        ["", "Ø8", ""],
+        ["Плита балконная ПБ9", "43", "199,0"],
+    ]
+    payloads = {
+        "spec-pbz": _payload_from_raw_grid(spec_pbz),
+        "steel-pbz": _payload_from_raw_grid(steel_pbz),
+        "spec-pb9": _payload_from_raw_grid(spec_unmarked),
+        "steel-pb9": _payload_from_raw_grid(steel_pb9),
+    }
+    order = ["spec-pbz", "steel-pbz", "spec-pb9", "steel-pb9"]
+    calls = {"n": 0}
+
+    def _recognize(content, image_format):
+        key = order[calls["n"]]
+        calls["n"] += 1
+        return payloads[key]
+
+    ocr = BalconyCardOcrService(cards, recognize=_recognize)
+    crops = []
+    for kind, name in (
+        ("spec", "spec-pbz.png"),
+        ("steel", "steel-pbz.png"),
+        ("spec", "spec-pb9.png"),
+        ("steel", "steel-pb9.png"),
+    ):
+        crops.append(
+            ocr.save_crop(
+                card.id,
+                content=PNG_BYTES,
+                image_format="png",
+                kind=kind,
+                mark_hint=None,
+                filename=name,
+                user=ADMIN,
+            )
+        )
+    draft = ocr.recognize_stored(card.id, crop_ids=[crop.id for crop in crops], user=ADMIN)
+    codes = {flag.code for flag in draft.flags}
+    marks = {item.mark_name for item in draft.items}
+    assert "ПБ3" not in marks
+    assert "ПБЗ" in marks
+    assert "no_steel_schedule" not in codes
+    assert "mark_ocr_suspect" in codes
+    assert "unlinked_candidate" in codes
+    assert "mark_link_failed" in codes
+    glued = [
+        item
+        for item in draft.items
+        if item.concrete_m3 == 1.66 and item.qty_by_row.get(25) == 43
+    ]
+    assert glued == []
+    saved = cards.get(card.id)
+    assert saved.items == []

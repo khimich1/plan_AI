@@ -135,4 +135,10 @@ export const OCR_FLAG_LABEL: Record<string, string> = {
   mark_mismatch: "Марки таблиц",
   mark_hint_mismatch: "Подсказка марки",
   embed_suggested: "Закладные",
+  merged_spec_row: "Склеенные строки спецификации",
+  shifted_diameter_header: "Сдвиг шапки диаметра",
+  mark_ocr_suspect: "Сомнительная марка",
+  unlinked_candidate: "Спецификация без марки",
+  mark_link_failed: "Связь по марке не удалась",
+  table_mark_missing: "Марка таблицы не прочитана",
 };

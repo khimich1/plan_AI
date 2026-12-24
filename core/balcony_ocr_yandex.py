@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import time
 from typing import Any
 
 import requests
@@ -15,6 +16,8 @@ _logger = logging.getLogger(__name__)
 RECOGNIZE_URL = "https://ai.api.cloud.yandex.net/ocr/v1/recognizeText"
 OCR_MODEL = "table"
 REQUEST_TIMEOUT_SECONDS = 60
+RETRY_429_ATTEMPTS = 3
+RETRY_429_PAUSE_SECONDS = 1.0
 _MIME_BY_FORMAT = {"png": "PNG", "jpeg": "JPEG"}
 
 
@@ -55,19 +58,26 @@ def recognize_table_image(
         "content": base64.b64encode(image_bytes).decode("ascii"),
     }
     http = session or requests
-    try:
-        response = http.post(
-            RECOGNIZE_URL,
-            json=body,
-            headers=headers,
-            timeout=REQUEST_TIMEOUT_SECONDS,
-        )
-    except requests.RequestException as exc:
-        _logger.warning("Yandex table OCR request failed: %s", type(exc).__name__)
-        raise YandexTableOcrError("Не удалось вызвать Yandex OCR.") from None
-
-    if response.status_code != 200:
-        _logger.warning("Yandex table OCR HTTP %s", response.status_code)
+    response = None
+    for attempt in range(1, RETRY_429_ATTEMPTS + 1):
+        try:
+            response = http.post(
+                RECOGNIZE_URL,
+                json=body,
+                headers=headers,
+                timeout=REQUEST_TIMEOUT_SECONDS,
+            )
+        except requests.RequestException as exc:
+            _logger.warning("Yandex table OCR request failed: %s", type(exc).__name__)
+            raise YandexTableOcrError("Не удалось вызвать Yandex OCR.") from None
+        if response.status_code != 429:
+            break
+        _logger.warning("Yandex table OCR HTTP 429, attempt %s", attempt)
+        if attempt < RETRY_429_ATTEMPTS:
+            time.sleep(RETRY_429_PAUSE_SECONDS)
+    if response is None or response.status_code != 200:
+        status = None if response is None else response.status_code
+        _logger.warning("Yandex table OCR HTTP %s", status)
         raise YandexTableOcrError("Yandex OCR вернул ошибку.")
     try:
         payload = response.json()
