@@ -119,7 +119,11 @@ def _rewrite_bridge_mark(
     catalog_mark: str,
     actual: list[int],
 ) -> list[ReconcileChange]:
-    """Сменить написание задачи: закрыть старый PK, открыть прайсовую марку."""
+    """Сменить написание задачи: закрыть старый PK.
+
+    Прайсовую марку открывать только если резолвер ещё видит дыру. Если GUID
+    уже есть на любом написании того же изделия, строку не переоткрывать.
+    """
     set_kp_ids(pb_conn, row, [])
     set_resolved(pb_conn, row)
     changes = [
@@ -133,6 +137,12 @@ def _rewrite_bridge_mark(
         )
     ]
     if not actual:
+        return changes
+    report = check_invoice_guids(
+        [OrderLine(row.product_kind, catalog_mark)],
+        pb_conn,
+    )
+    if not report.missing:
         return changes
     item = MissingItem(
         line=OrderLine(row.product_kind, catalog_mark),

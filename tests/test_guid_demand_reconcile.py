@@ -788,3 +788,179 @@ def test_list_tasks_with_explicit_pb_only_does_not_sync(plita, archive_env, tmp_
     tasks = NomenclatureQueueService(other_pb).list_tasks()
 
     assert [t.mark for t in tasks.to_create_1c] == ["С99.35-9"]
+
+
+# --------------------------------------------- GB-013: очередь закрывает fold-ready мостовые
+
+
+def _ready_bridge(pb: sqlite3.Connection, mark: str) -> None:
+    upsert(pb, "bridge_pile", mark, guid_1c=READY_GUID, match_status="auto")
+    pb.commit()
+
+
+def _open_create_marks(tasks) -> list[str]:
+    return [task.mark for task in tasks.to_create_1c]
+
+
+def test_rewrite_ready_bridge_does_not_reopen_price_mark(plita, pb) -> None:
+    _seed_bridge_price(pb, "C8-35T7")
+    _kp(plita, 363)
+    _line(plita, 363, "bridge_pile", "С8-35Т7")
+    _ready_bridge(pb, "C8-35T7")
+    _demand(pb, "bridge_pile", "С8-35Т7", [363])
+
+    report = _reconcile(pb, plita)
+
+    rows = _rows(pb)
+    assert rows[("bridge_pile", "С8-35Т7", FIELD_GUID)][0] == STATE_RESOLVED
+    assert ("bridge_pile", "C8-35T7", FIELD_GUID) not in rows or rows[
+        ("bridge_pile", "C8-35T7", FIELD_GUID)
+    ][0] == STATE_RESOLVED
+    assert ACTION_OPENED not in [change.action for change in report.changes]
+    opened_price = [
+        change
+        for change in report.changes
+        if change.action == ACTION_OPENED and change.mark == "C8-35T7"
+    ]
+    assert opened_price == []
+    hints = [
+        hint
+        for (hint,) in pb.execute(
+            "SELECT hint FROM guid_demand WHERE product_kind = 'bridge_pile' AND state = ?",
+            (STATE_OPEN,),
+        )
+    ]
+    assert hints == []
+
+
+def test_rewrite_still_reopens_when_bridge_guid_missing(plita, pb) -> None:
+    _seed_bridge_price(pb, "С9-35T7")
+    _kp(plita, 376)
+    _line(plita, 376, "bridge_pile", "с9-35Т7")
+    _demand(pb, "bridge_pile", "с9-35Т7", [376])
+
+    report = _reconcile(pb, plita)
+
+    rows = _rows(pb)
+    assert rows[("bridge_pile", "с9-35Т7", FIELD_GUID)][0] == STATE_RESOLVED
+    assert rows[("bridge_pile", "С9-35T7", FIELD_GUID)] == (STATE_OPEN, [376])
+    assert [change.action for change in report.changes] == [ACTION_CLOSED, ACTION_OPENED]
+    hint = pb.execute(
+        "SELECT hint FROM guid_demand WHERE mark = ? AND state = ?",
+        ("С9-35T7", STATE_OPEN),
+    ).fetchone()[0]
+    assert "заведите карточку" in hint
+
+
+def test_list_tasks_closes_cyrillic_t7_when_latin_guid_exists(plita, archive_env) -> None:
+    from app.services.nomenclature_queue_service import NomenclatureQueueService
+
+    _kp(plita, 363)
+    _line(plita, 363, "bridge_pile", "С8-35Т7")
+    with sqlite3.connect(archive_env) as conn:
+        _seed_bridge_price(conn, "C8-35T7")
+        _ready_bridge(conn, "C8-35T7")
+        _demand(conn, "bridge_pile", "С8-35Т7", [363])
+
+    tasks = NomenclatureQueueService().list_tasks()
+
+    assert "С8-35Т7" not in _open_create_marks(tasks)
+    assert "C8-35T7" not in _open_create_marks(tasks)
+    with sqlite3.connect(archive_env) as conn:
+        open_bridge = conn.execute(
+            "SELECT mark FROM guid_demand WHERE product_kind = 'bridge_pile' AND state = ?",
+            (STATE_OPEN,),
+        ).fetchall()
+    assert open_bridge == []
+
+
+def test_list_tasks_closes_already_rewritten_t7_when_guid_exists(plita, archive_env) -> None:
+    from app.services.nomenclature_queue_service import NomenclatureQueueService
+
+    _kp(plita, 363)
+    _line(plita, 363, "bridge_pile", "С8-35Т7")
+    with sqlite3.connect(archive_env) as conn:
+        _seed_bridge_price(conn, "C8-35T7")
+        _ready_bridge(conn, "C8-35T7")
+        _demand(conn, "bridge_pile", "C8-35T7", [363])
+
+    tasks = NomenclatureQueueService().list_tasks()
+
+    assert "C8-35T7" not in _open_create_marks(tasks)
+    with sqlite3.connect(archive_env) as conn:
+        state = conn.execute(
+            "SELECT state FROM guid_demand WHERE mark = ?",
+            ("C8-35T7",),
+        ).fetchone()[0]
+    assert state == STATE_RESOLVED
+
+
+def test_list_tasks_keeps_t1_open_without_guid(plita, archive_env) -> None:
+    from app.services.nomenclature_queue_service import NomenclatureQueueService
+
+    _kp(plita, 363)
+    _line(plita, 363, "bridge_pile", "С8-35Т1")
+    with sqlite3.connect(archive_env) as conn:
+        _seed_bridge_price(conn, "C8-35T1")
+        _demand(conn, "bridge_pile", "C8-35T1", [363])
+
+    tasks = NomenclatureQueueService().list_tasks()
+
+    assert _open_create_marks(tasks) == ["C8-35T1"]
+
+
+def test_list_tasks_t7_guid_does_not_close_t1(plita, archive_env) -> None:
+    from app.services.nomenclature_queue_service import NomenclatureQueueService
+
+    _kp(plita, 363)
+    _line(plita, 363, "bridge_pile", "С8-35Т1")
+    _line(plita, 363, "bridge_pile", "С8-35Т7")
+    with sqlite3.connect(archive_env) as conn:
+        _seed_bridge_price(conn, "C8-35T1")
+        _seed_bridge_price(conn, "C8-35T7")
+        _ready_bridge(conn, "C8-35T7")
+        _demand(conn, "bridge_pile", "C8-35T1", [363])
+        _demand(conn, "bridge_pile", "C8-35T7", [363])
+
+    tasks = NomenclatureQueueService().list_tasks()
+
+    assert _open_create_marks(tasks) == ["C8-35T1"]
+
+
+def test_list_tasks_repeated_calls_after_fold_close_do_not_write(plita, archive_env) -> None:
+    from app.services.nomenclature_queue_service import NomenclatureQueueService
+
+    _kp(plita, 363)
+    _line(plita, 363, "bridge_pile", "С8-35Т7")
+    with sqlite3.connect(archive_env) as conn:
+        _seed_bridge_price(conn, "C8-35T7")
+        _ready_bridge(conn, "C8-35T7")
+        _demand(conn, "bridge_pile", "C8-35T7", [363])
+    service = NomenclatureQueueService()
+    service.list_tasks()
+    after_first = _file_hash(archive_env)
+
+    service.list_tasks()
+    service.list_tasks()
+
+    assert _file_hash(archive_env) == after_first
+    assert "C8-35T7" not in _open_create_marks(service.list_tasks())
+
+
+def test_sync_commits_when_sweep_closes_ready_row(plita, pb) -> None:
+    _seed_bridge_price(pb, "C8-35T7")
+    _kp(plita, 363)
+    _line(plita, 363, "bridge_pile", "C8-35T7")
+    _ready_bridge(pb, "C8-35T7")
+    _demand(pb, "bridge_pile", "C8-35T7", [363])
+    pb.close()
+    pb_path = Path(plita).parent / "pb.db"
+
+    report = sync_guid_queue_with_kp(pb_path, plita)
+
+    assert report is not None
+    with sqlite3.connect(pb_path) as conn:
+        assert conn.execute(
+            "SELECT state FROM guid_demand WHERE mark = ?",
+            ("C8-35T7",),
+        ).fetchone() == (STATE_RESOLVED,)
