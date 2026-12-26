@@ -152,6 +152,7 @@ class ArchiveFbsItem(BaseModel):
 
 class ArchivePlateItem(BaseModel):
     id: int | None = None  # kp_plates.id — нужен для графика поставки
+    origin_plate_id: int | None = None  # ключ спроса после разреза плана
     position_number: int | None = None
     plate_name: str = ""
     length_m: float | None = None

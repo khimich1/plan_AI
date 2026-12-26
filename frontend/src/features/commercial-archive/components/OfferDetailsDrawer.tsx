@@ -72,8 +72,6 @@ import { DeliveryScheduleDialog } from "@/features/delivery-schedule/components/
 import { useDeliveryScheduleQuery } from "@/features/delivery-schedule/hooks/useDeliveryScheduleQueries";
 import {
   aggregateSchedulePlates,
-  allocatedByPlate,
-  viewToDrafts,
   type OfferPlateForSchedule,
 } from "@/features/delivery-schedule/lib/scheduleDraft";
 import { downloadFile } from "@/shared/lib/downloadFile";
@@ -749,6 +747,15 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
     if (!offer || isSimpleProductOffer) {
       return [];
     }
+    const demandPositions = scheduleQuery.data?.positions;
+    if (demandPositions && demandPositions.length > 0) {
+      return demandPositions.map((position) => ({
+        id: position.id,
+        plate_name: position.name,
+        qty: position.qty,
+        origin_plate_id: position.id,
+      }));
+    }
     const livePlates = offer.plates
       .filter((plate): plate is typeof plate & { id: number } => typeof plate.id === "number" && plate.id > 0)
       .map((plate) => ({
@@ -758,16 +765,7 @@ export const OfferDetailsDrawer = ({ open, kpId, onClose }: Props) => {
         position_number: plate.position_number,
         origin_plate_id: plate.origin_plate_id ?? null,
       }));
-    const aggregated = aggregateSchedulePlates(livePlates);
-    const savedDrafts = viewToDrafts(scheduleQuery.data);
-    if (savedDrafts.length === 0) {
-      return aggregated;
-    }
-    const promised = allocatedByPlate(savedDrafts);
-    return aggregated.map((plate) => ({
-      ...plate,
-      qty: Math.max(plate.qty, promised.get(plate.id) ?? 0),
-    }));
+    return aggregateSchedulePlates(livePlates);
   }, [offer, isSimpleProductOffer, scheduleQuery.data]);
   const pileItems = offer && isPileOffer ? resolvePileItems(offer) : [];
   const stepItems = offer && isStepOffer ? resolveStepItems(offer) : [];

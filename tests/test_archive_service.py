@@ -1217,3 +1217,54 @@ def test_production_companions_empty_when_open_offer_is_not_plates(
     service = _make_service(repository, tmp_path)
 
     assert service.list_production_companions(7, user=ADMIN) == []
+
+
+def test_get_details_includes_origin_plate_id_after_plan_split(tmp_path: Path) -> None:
+    """H5: GET details отдаёт origin_plate_id остатка после разреза плана."""
+    from app.repositories.kp_archive_repository import KpArchiveRepository
+    from core import kp_db_schema
+    from core.kp_db_common import _connect
+    from core.kp_db_plates_planning import mark_plates_as_planned
+
+    db_path = str(tmp_path / "plita.db")
+    kp_db_schema._schema_ready.clear()
+    kp_db_schema.ensure_schema(db_path)
+    with _connect(db_path) as conn:
+        cur = conn.cursor()
+        cur.execute(
+            "INSERT INTO KP_offers (kp_id, creation_date, customer_name) "
+            "VALUES (1, '2026-08-07', 'ООО Тест')"
+        )
+        cur.execute(
+            "INSERT INTO kp_meta (kp_id, status, owner_user_id, product_type) "
+            "VALUES (1, 'в работе', 1, 'plates')"
+        )
+        cur.execute(
+            """
+            INSERT INTO kp_plates (
+                kp_id, position_number, plate_name, qty,
+                length_m, width_m, load_class
+            )
+            VALUES (1, 1, 'ПБ 60-12-8п', 8, 6.0, 1.2, 800)
+            """
+        )
+        plate_id = int(cur.lastrowid)
+        conn.commit()
+
+    planned = mark_plates_as_planned(
+        1, "ПБ 60-12-8п", 3, "plan-split-origin", db_path, day_number=1
+    )
+    assert planned["success"], planned
+
+    service = ArchiveService(
+        repository=KpArchiveRepository(db_path=db_path),
+        outputs_dir=tmp_path,
+    )
+    details = service.get_details(1, user=ADMIN)
+    origins = {
+        (plate.id, plate.origin_plate_id, plate.qty) for plate in details.plates
+    }
+    remainder = [plate for plate in details.plates if plate.id != plate_id]
+    assert remainder, details.plates
+    assert remainder[0].origin_plate_id == plate_id
+    assert any(origin == plate_id for _id, origin, _qty in origins)

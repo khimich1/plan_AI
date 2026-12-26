@@ -5,6 +5,7 @@
 Колонки: Партия | Поставка с | Поставка по | Произвести до | Марка | Кол-во.
 Даты в файле — ДД.ММ.ГГГГ; в ``BatchDraft`` — ISO (YYYY-MM-DD).
 Матчинг марки → позиция КП: точное совпадение ``plate_name``.
+Если у марки несколько ключей спроса, строка не сажается на первого соседа.
 ``build_template(..., plates=, batches=)`` пишет две полосы:
 сверху уже в поставках, ниже остаток. Партии и даты в верхней полосе —
 из ``batches``; в остатке они пустые.
@@ -63,6 +64,7 @@ _CENTER = Alignment(horizontal="center", vertical="top", wrap_text=True)
 _SECTION_FILL = PatternFill(start_color="D9E2F3", end_color="D9E2F3", fill_type="solid")
 
 REASON_UNKNOWN_MARK = "unknown mark"
+REASON_AMBIGUOUS_MARK = "ambiguous mark"
 REASON_BAD_DATE = "bad date"
 REASON_BAD_QTY = "bad qty"
 REASON_CONFLICTING_BATCH_DATES = "conflicting batch dates"
@@ -401,19 +403,28 @@ def parse_template(
 ) -> tuple[list[BatchDraft], list[UnmatchedRow]]:
     """Разбирает заполненный XLSX-шаблон в черновик партий.
 
-    Матчинг марки — точное по ``plate_name``. Строки с одинаковым именем
+    Матчинг марки — точное по ``plate_name``. Один ключ марки сохраняет
+    сопоставление по имени. Несколько ключей одной марки не выбирают
+    первого соседа: строка уходит в unmatched. Строки с одинаковым именем
     партии группируются в одну ``BatchDraft``. Несматченные строки
-    возвращаются отдельно с причиной ``unknown mark`` / ``bad date`` /
-    ``bad qty``.
+    возвращаются отдельно с причиной ``unknown mark`` / ``ambiguous mark`` /
+    ``bad date`` / ``bad qty``.
     """
     if not HAS_OPENPYXL:
         raise RuntimeError("openpyxl не установлен — разбор XLSX недоступен")
 
-    plates_by_name: dict[str, dict] = {}
+    plates_by_name: dict[str, list[dict]] = {}
+    seen_ids_by_name: dict[str, set[int]] = {}
     for plate in kp_plates:
         name = str(plate.get("plate_name") or "").strip()
-        if name and name not in plates_by_name:
-            plates_by_name[name] = plate
+        plate_id = _plate_id(plate)
+        if not name or plate_id is None:
+            continue
+        known_ids = seen_ids_by_name.setdefault(name, set())
+        if plate_id in known_ids:
+            continue
+        known_ids.add(plate_id)
+        plates_by_name.setdefault(name, []).append(plate)
 
     wb = load_workbook(io.BytesIO(data), data_only=True, read_only=True)
     try:
@@ -445,12 +456,18 @@ def parse_template(
             }
 
             mark = str(mark_raw or "").strip()
-            plate = plates_by_name.get(mark)
-            if plate is None:
+            candidates = plates_by_name.get(mark) or []
+            if not candidates:
                 unmatched.append(
                     UnmatchedRow(row_number=row_idx, reason=REASON_UNKNOWN_MARK, raw=raw)
                 )
                 continue
+            if len(candidates) > 1:
+                unmatched.append(
+                    UnmatchedRow(row_number=row_idx, reason=REASON_AMBIGUOUS_MARK, raw=raw)
+                )
+                continue
+            plate = candidates[0]
 
             iso_from = _parse_date_strict(d_from_raw)
             iso_to = _parse_date_strict(d_to_raw)

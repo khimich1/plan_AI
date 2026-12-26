@@ -92,6 +92,14 @@ class DeliverySchedulePut(BaseModel):
     batches: list[BatchIn] = Field(default_factory=list)
 
 
+class DemandPositionOut(BaseModel):
+    """Позиция спроса для UI: ключ, имя, потолок live + on_sgp."""
+
+    id: int
+    name: str
+    qty: int
+
+
 class DeliveryScheduleView(BaseModel):
     id: int
     kp_id: int
@@ -102,6 +110,8 @@ class DeliveryScheduleView(BaseModel):
     updated_at: str
     # True, если светофор недоступен (readiness/calendar) — statuses у партий null.
     traffic_light_degraded: bool = False
+    # Аддитивное поле: старые клиенты могут игнорировать.
+    positions: list[DemandPositionOut] = Field(default_factory=list)
 
 
 class BatchDraftItemOut(BaseModel):

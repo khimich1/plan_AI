@@ -18,6 +18,7 @@ from core.delivery_schedule_xlsx import (
     REASON_BAD_DATE,
     REASON_BAD_QTY,
     REASON_CONFLICTING_BATCH_DATES,
+    REASON_AMBIGUOUS_MARK,
     REASON_UNKNOWN_MARK,
     SECTION_IN_SCHEDULE,
     SECTION_REMAINDER,
@@ -140,6 +141,27 @@ def test_unknown_mark_goes_to_unmatched(tmp_path: Path) -> None:
     assert unmatched[0].reason == REASON_UNKNOWN_MARK
     assert unmatched[0].raw is not None
     assert unmatched[0].raw["Марка"] == "НЕТ ТАКОЙ МАРКИ"
+
+
+def test_ambiguous_same_mark_keys_go_to_unmatched(tmp_path: Path) -> None:
+    path = tmp_path / "ambiguous.xlsx"
+    build_template(path)
+    data = _write_data_rows(
+        path,
+        [
+            ("П1", "01.04.2026", "10.04.2026", "25.03.2026", "ПБ 60-12-8", 3),
+        ],
+    )
+    plates = [
+        {"id": 10, "plate_name": "ПБ 60-12-8"},
+        {"id": 11, "plate_name": "ПБ 60-12-8"},
+    ]
+
+    batches, unmatched = parse_template(data, plates)
+
+    assert batches == []
+    assert len(unmatched) == 1
+    assert unmatched[0].reason == REASON_AMBIGUOUS_MARK
 
 
 def test_bad_date_goes_to_unmatched(tmp_path: Path) -> None:

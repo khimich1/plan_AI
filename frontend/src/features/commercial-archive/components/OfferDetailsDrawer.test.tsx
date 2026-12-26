@@ -208,13 +208,15 @@ vi.mock("@/shared/lib/downloadFile", () => ({
   downloadFile: (...args: unknown[]) => mockDownloadFile(...args),
 }));
 
+const mockUseDeliveryScheduleQuery = vi.fn(() => ({
+  data: null,
+  isPending: false,
+  isError: false,
+  error: null,
+}));
+
 vi.mock("@/features/delivery-schedule/hooks/useDeliveryScheduleQueries", () => ({
-  useDeliveryScheduleQuery: () => ({
-    data: null,
-    isPending: false,
-    isError: false,
-    error: null,
-  }),
+  useDeliveryScheduleQuery: (...args: unknown[]) => mockUseDeliveryScheduleQuery(...args),
   usePutDeliveryScheduleMutation: () => ({
     mutateAsync: vi.fn(),
     isPending: false,
@@ -225,7 +227,20 @@ vi.mock("@/features/delivery-schedule/hooks/useDeliveryScheduleQueries", () => (
 }));
 
 vi.mock("@/features/delivery-schedule/components/DeliveryScheduleDialog", () => ({
-  DeliveryScheduleDialog: () => null,
+  DeliveryScheduleDialog: ({
+    open,
+    plates,
+  }: {
+    open: boolean;
+    plates: Array<{ id: number; plate_name: string; qty: number }>;
+  }) =>
+    open ? (
+      <div data-testid="delivery-schedule-dialog">
+        {plates.length === 0
+          ? "Нет позиций КП с id."
+          : plates.map((plate) => `${plate.id}:${plate.plate_name}:${plate.qty}`).join("|")}
+      </div>
+    ) : null,
 }));
 
 vi.mock("@/features/commercial-archive/components/KpReadinessBlock", () => ({
@@ -2837,5 +2852,149 @@ describe("OfferDetailsDrawer line discounts", () => {
     const target = screen.getByLabelText("Целевая сумма (₽)");
     expect(target).toHaveValue("233966,4");
     expect(target).not.toHaveValue("235523");
+  });
+});
+
+describe("OfferDetailsDrawer delivery schedule demand positions", () => {
+  afterEach(() => {
+    cleanup();
+    mockUseDeliveryScheduleQuery.mockReturnValue({
+      data: null,
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+  });
+
+  it("uses demand ceiling 10 after partial SGP so editor can add tail 2", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("в работе", makeReadiness(), {
+        plates: [
+          {
+            id: 1,
+            origin_plate_id: null,
+            position_number: 1,
+            plate_name: "ПБ 60-12-8п",
+            length_m: 6,
+            width_m: 1.2,
+            load_class: 800,
+            qty: 7,
+            unit_price: 1,
+            discounted_price: 1,
+            unit_weight: 1,
+            total_weight: 7,
+            status: "в производстве",
+          },
+        ],
+      }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    mockUseDeliveryScheduleQuery.mockReturnValue({
+      data: {
+        id: 1,
+        kp_id: 42,
+        invoice_number: null,
+        contract_number: null,
+        status: "draft",
+        updated_at: "2026-12-01T00:00:00",
+        batches: [
+          {
+            id: 11,
+            name: "ранняя",
+            deliver_from: "2026-12-05",
+            deliver_to: "2026-12-10",
+            produce_by: "2026-12-01",
+            items: [{ plate_id: 1, qty: 3, plate_name: "ПБ 60-12-8п", changed: false }],
+            sort_order: 0,
+            status: "green",
+            ready_date: null,
+            hint: null,
+            changed: false,
+          },
+          {
+            id: 12,
+            name: "поздняя",
+            deliver_from: "2026-12-15",
+            deliver_to: "2026-12-18",
+            produce_by: "2026-12-12",
+            items: [{ plate_id: 1, qty: 5, plate_name: "ПБ 60-12-8п", changed: false }],
+            sort_order: 1,
+            status: "green",
+            ready_date: null,
+            hint: null,
+            changed: false,
+          },
+        ],
+        positions: [{ id: 1, name: "ПБ 60-12-8п", qty: 10 }],
+      },
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "График поставки" }));
+    expect(screen.getByTestId("delivery-schedule-dialog")).toHaveTextContent("1:ПБ 60-12-8п:10");
+  });
+
+  it("does not show empty schedule positions after full SGP when GET returned composition", () => {
+    mockUseArchiveOfferQuery.mockReturnValue({
+      data: makeOffer("На СГП", makeReadiness(), {
+        plates: [
+          {
+            position_number: 1,
+            plate_name: "ПБ 60-12-8п",
+            length_m: 6,
+            width_m: 1.2,
+            load_class: 800,
+            qty: 8,
+            unit_price: 1,
+            discounted_price: 1,
+            unit_weight: 1,
+            total_weight: 8,
+            status: "выполнено",
+          },
+        ],
+      }),
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+    mockUseDeliveryScheduleQuery.mockReturnValue({
+      data: {
+        id: 1,
+        kp_id: 42,
+        invoice_number: null,
+        contract_number: null,
+        status: "draft",
+        updated_at: "2026-12-01T00:00:00",
+        batches: [
+          {
+            id: 11,
+            name: "ранняя",
+            deliver_from: "2026-12-05",
+            deliver_to: "2026-12-10",
+            produce_by: "2026-12-01",
+            items: [{ plate_id: 11, qty: 3, plate_name: "ПБ 60-12-8п", changed: true }],
+            sort_order: 0,
+            status: "green",
+            ready_date: null,
+            hint: null,
+            changed: true,
+          },
+        ],
+        positions: [{ id: 11, name: "ПБ 60-12-8п", qty: 8 }],
+      },
+      isPending: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<OfferDetailsDrawer open kpId={42} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "График поставки" }));
+    expect(screen.queryByText("Нет позиций КП с id.")).not.toBeInTheDocument();
+    expect(screen.getByTestId("delivery-schedule-dialog")).toHaveTextContent("11:ПБ 60-12-8п:8");
   });
 });

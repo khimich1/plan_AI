@@ -19,6 +19,7 @@ from app.schemas.delivery_schedule import (
     BatchOut,
     DeliverySchedulePut,
     DeliveryScheduleView,
+    DemandPositionOut,
     ImportDraftResponse,
     UnmatchedRowOut,
 )
@@ -264,7 +265,7 @@ class DeliveryScheduleService:
             if offer is None:
                 raise DeliveryScheduleNotFoundError(f"КП №{kp_id} не найдено")
             assert_offer_read_access(user, offer)
-            kp_plates = self._load_kp_plates_for_import(cur, kp_id)
+            kp_plates = self._load_kp_plates_for_import(kp_id)
             schedule = self._fetch_schedule(cur, kp_id)
             batches: list[dict] = []
             if schedule is not None:
@@ -313,7 +314,7 @@ class DeliveryScheduleService:
             if offer is None:
                 raise DeliveryScheduleNotFoundError(f"КП №{kp_id} не найдено")
             assert_offer_read_access(user, offer)
-            kp_plates = self._load_kp_plates_for_import(cur, kp_id)
+            kp_plates = self._load_kp_plates_for_import(kp_id)
         finally:
             conn.close()
 
@@ -1029,12 +1030,11 @@ class DeliveryScheduleService:
             width_key = 0.0
         return (str(plate_name or ""), length_key, width_key, load_class)
 
-    @staticmethod
-    def _load_occupancy() -> dict[str, dict]:
-        """days_info из production-календаря (max с day_capacity overrides)."""
+    def _load_occupancy(self) -> dict[str, dict]:
+        """days_info из production-календаря той же БД, что и график."""
         try:
             calendar = PlanDistributionService().get_global_calendar_info(
-                PlanRepository()
+                PlanRepository(db_path=self.db_path)
             )
         except _TRAFFIC_LIGHT_SOURCE_ERRORS:
             raise
@@ -1149,40 +1149,35 @@ class DeliveryScheduleService:
             )
         return result
 
-    @staticmethod
-    def _load_kp_plates_for_import(
-        cur: sqlite3.Cursor, kp_id: int
-    ) -> list[dict[str, Any]]:
-        """Позиции КП для шаблона и импорта: ключ спроса, qty сложен по origin."""
-        cur.execute(
-            """
-            SELECT id, origin_plate_id, plate_name, qty, length_m, width_m, load_class
-            FROM kp_plates
-            WHERE kp_id = ?
-            ORDER BY id ASC
-            """,
-            (int(kp_id),),
+    def _load_demand_positions(self, kp_id: int) -> list[dict[str, Any]]:
+        """Позиции спроса: живые ключи ∪ исторические после purge; qty = live + on_sgp."""
+        plates_meta = self._load_plates_meta(kp_id)
+        on_sgp = self._load_produced_by_plate_id(
+            kp_id, plates_meta, cap_to_remaining_qty=False
         )
-        aggregated: dict[int, dict[str, Any]] = {}
-        order: list[int] = []
-        for row in cur.fetchall():
-            demand_id = DeliveryScheduleService._demand_plate_id(
-                row["id"], row["origin_plate_id"]
-            )
-            current = aggregated.get(demand_id)
-            if current is None:
-                aggregated[demand_id] = {
-                    "id": demand_id,
-                    "plate_name": row["plate_name"],
-                    "qty": int(row["qty"] or 0),
-                    "length_m": row["length_m"],
-                    "width_m": row["width_m"],
-                    "load_class": row["load_class"],
+        demand_ids = sorted(set(plates_meta) | set(on_sgp))
+        positions: list[dict[str, Any]] = []
+        for demand_id in demand_ids:
+            meta = plates_meta.get(demand_id) or {}
+            live = int(meta.get("qty") or 0)
+            qty = live + int(on_sgp.get(demand_id, 0))
+            plate_name = meta.get("plate_name")
+            positions.append(
+                {
+                    "id": int(demand_id),
+                    "plate_name": plate_name,
+                    "name": plate_name or "",
+                    "qty": qty,
+                    "length_m": meta.get("length_m"),
+                    "width_m": meta.get("width_m"),
+                    "load_class": meta.get("load_class"),
                 }
-                order.append(demand_id)
-                continue
-            current["qty"] = int(current["qty"]) + int(row["qty"] or 0)
-        return [aggregated[demand_id] for demand_id in order]
+            )
+        return positions
+
+    def _load_kp_plates_for_import(self, kp_id: int) -> list[dict[str, Any]]:
+        """Позиции КП для шаблона и импорта: ключ спроса и потолок D18."""
+        return self._load_demand_positions(kp_id)
 
     @staticmethod
     def _validate_batches_against_plates(
@@ -1458,12 +1453,22 @@ class DeliveryScheduleService:
                 )
             )
 
+        kp_id = int(schedule["kp_id"])
+        positions = [
+            DemandPositionOut(
+                id=int(item["id"]),
+                name=str(item.get("name") or item.get("plate_name") or ""),
+                qty=int(item.get("qty") or 0),
+            )
+            for item in self._load_demand_positions(kp_id)
+        ]
         return DeliveryScheduleView(
             id=schedule_id,
-            kp_id=int(schedule["kp_id"]),
+            kp_id=kp_id,
             invoice_number=schedule["invoice_number"],
             contract_number=schedule["contract_number"],
             status=schedule["status"] or "draft",
             batches=batches,
             updated_at=str(schedule["updated_at"]),
+            positions=positions,
         )

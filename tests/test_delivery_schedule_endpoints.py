@@ -294,6 +294,7 @@ def test_put_creates_and_get_returns(
     assert get_payload["kp_id"] == 42
     assert get_payload["batches"][0]["name"] == "1 этаж"
     assert get_payload["batches"][0]["items"][0]["qty"] == 3
+    assert get_payload["positions"] == []
     fake_service.get.assert_called_once()
     get_call = fake_service.get.call_args
     assert get_call.args[0] == 42

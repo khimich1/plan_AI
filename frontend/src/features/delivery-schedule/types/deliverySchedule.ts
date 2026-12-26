@@ -48,6 +48,12 @@ export type DeliverySchedulePut = {
   batches: BatchIn[];
 };
 
+export type DemandPositionOut = {
+  id: number;
+  name: string;
+  qty: number;
+};
+
 export type DeliveryScheduleView = {
   id: number;
   kp_id: number;
@@ -58,6 +64,8 @@ export type DeliveryScheduleView = {
   updated_at: string;
   /** True, если светофор недоступен — statuses у партий null. */
   traffic_light_degraded?: boolean;
+  /** Позиции спроса: ключ, имя, потолок live + on_sgp. Старые ответы могут не содержать поле. */
+  positions?: DemandPositionOut[];
 };
 
 export type BatchDraftItemOut = {

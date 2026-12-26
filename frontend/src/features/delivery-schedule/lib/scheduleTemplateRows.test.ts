@@ -126,6 +126,37 @@ describe("buildScheduleTemplateRows", () => {
     );
   });
 
+  it("shows remainder tail 2 when demand ceiling is 10 after partial SGP", () => {
+    const plates = [plate({ id: 1, plate_name: "ПБ 60-12-8", qty: 10 })];
+    const batches = [
+      batch({ items: [{ plate_id: 1, qty: 3 }] }),
+      batch({ key: "k2", name: "Партия 2", items: [{ plate_id: 1, qty: 5 }] }),
+    ];
+
+    const rows = buildScheduleTemplateRows(plates, batches);
+
+    expect(rows.at(-1)).toMatchObject({
+      kind: "item",
+      plateName: "ПБ 60-12-8",
+      qty: 2,
+    });
+  });
+
+  it("keeps scheduled batch rows after full SGP when GET positions still have the mark", () => {
+    const plates = [plate({ id: 11, plate_name: "ПБ 60-12-8", qty: 8 })];
+    const batches = [
+      batch({ items: [{ plate_id: 11, qty: 3 }] }),
+      batch({ key: "k2", name: "Партия 2", items: [{ plate_id: 11, qty: 5 }] }),
+    ];
+
+    const rows = buildScheduleTemplateRows(plates, batches);
+
+    expect(itemRows(rows).map((row) => row.qty)).toEqual([3, 5]);
+    expect(rows.some((row) => row.kind === "section" && row.title === SECTION_REMAINDER)).toBe(
+      false,
+    );
+  });
+
   it("skips plates without a mark and items with qty < 1", () => {
     const plates = [
       plate({ id: 1, plate_name: "   ", qty: 8 }),

@@ -1927,6 +1927,7 @@ class ArchiveService:
     def _plate_item(raw: dict) -> ArchivePlateItem:
         return ArchivePlateItem(
             id=_nullable_int(raw.get("id")),
+            origin_plate_id=_nullable_int(raw.get("origin_plate_id")),
             position_number=raw.get("position_number"),
             plate_name=raw.get("plate_name") or "",
             length_m=_nullable_float(raw.get("length_m")),

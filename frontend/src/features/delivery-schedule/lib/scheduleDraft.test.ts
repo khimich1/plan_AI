@@ -158,4 +158,21 @@ describe("scheduleDraft", () => {
     expect(findQtyOverflows(splitPlates, batches)).toHaveLength(0);
     expect(computePositionSplits(splitPlates, batches)).toHaveLength(1);
   });
+
+  it("keeps demand ceiling 10 after partial SGP so tail 2 is not overflow", () => {
+    const demandPlates: OfferPlateForSchedule[] = [
+      { id: 1, plate_name: "ПБ 60-12-8", qty: 10, position_number: 1 },
+    ];
+    const batches = [
+      batch({ items: [{ plate_id: 1, qty: 3 }] }),
+      batch({ key: "k2", name: "П2", items: [{ plate_id: 1, qty: 5 }] }),
+      batch({ key: "k3", name: "хвост", items: [{ plate_id: 1, qty: 2 }] }),
+    ];
+    expect(findQtyOverflows(demandPlates, batches)).toHaveLength(0);
+    expect(computePositionSplits(demandPlates, batches)[0]).toMatchObject({
+      ordered: 10,
+      allocated: 10,
+      remaining: 0,
+    });
+  });
 });

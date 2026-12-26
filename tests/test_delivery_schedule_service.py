@@ -645,7 +645,7 @@ def test_traffic_light_degraded_when_calendar_raises(
 
 
 def test_load_occupancy_uses_capacity_override_max_not_hardcoded_five(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """T14/D7: max из PlanDistributionService (override 3/0), не hard-coded 5."""
     day = "2026-08-12"
@@ -666,7 +666,8 @@ def test_load_occupancy_uses_capacity_override_max_not_hardcoded_five(
             },
         },
     )
-    occupancy = DeliveryScheduleService._load_occupancy()
+    db_path = _fresh_db(tmp_path)
+    occupancy = DeliveryScheduleService(db_path=db_path)._load_occupancy()
     assert occupancy[day]["max"] == 3
     assert occupancy[day]["occupied"] == 1
     assert occupancy["2026-08-13"]["max"] == 0
@@ -674,6 +675,32 @@ def test_load_occupancy_uses_capacity_override_max_not_hardcoded_five(
     # Светофор: free = max − occupied, не дефолт 5.
     assert _day_free_capacity(day, occupancy) == 2.0
     assert _day_free_capacity("2026-08-13", occupancy) == 0.0
+
+
+def test_load_occupancy_opens_service_db_not_live(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Q42: occupancy читает БД сервиса, а не live plita.db."""
+    from app.repositories.plan_repository import PlanRepository
+
+    db_path = _fresh_db(tmp_path)
+    seen: list[str | None] = []
+
+    class _SpyPlanRepository(PlanRepository):
+        def __init__(self, db_path: str | None = None) -> None:
+            seen.append(db_path)
+            super().__init__(db_path)
+
+    monkeypatch.setattr(
+        "app.services.delivery_schedule_service.PlanRepository",
+        _SpyPlanRepository,
+    )
+    monkeypatch.setattr(
+        "app.services.delivery_schedule_service.PlanDistributionService.get_global_calendar_info",
+        lambda self, repo: {"days_info": {}},
+    )
+    DeliveryScheduleService(db_path=db_path)._load_occupancy()
+    assert seen == [db_path]
 
 
 def test_traffic_light_sees_override_max_zero_as_no_capacity(
@@ -3115,3 +3142,351 @@ def test_import_after_plan_split_and_live_sgp_uses_demand_key(
         plate_id,
     ]
     assert [item.qty for batch in saved.batches for item in batch.items] == [3, 5]
+
+
+def _template_remainder_qtys(data: bytes, plate_name: str) -> list[int]:
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    wb = load_workbook(BytesIO(data))
+    ws = wb.active
+    remainder_qtys: list[int] = []
+    in_remainder = False
+    for row in ws.iter_rows(min_row=2, max_col=6, values_only=True):
+        if row[0] == "Остаток":
+            in_remainder = True
+            continue
+        if in_remainder and row[4] == plate_name:
+            remainder_qtys.append(int(row[5] or 0))
+    return remainder_qtys
+
+
+def test_template_after_partial_sgp_keeps_demand_ceiling_tail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SA-001: спрос 10, партии 3+5, живой СГП 3 → шаблон показывает хвост 2."""
+    pytest.importorskip("openpyxl")
+    _patch_empty_occupancy(monkeypatch)
+    plate_name = "ПБ 60-12-8п"
+    unit_length = MAX_TRACK_LENGTH_M / 1.15
+    db_path = _fresh_db(tmp_path)
+    plate_id = _seed_kp(
+        db_path,
+        kp_id=1,
+        plate_qty=10,
+        plate_name=plate_name,
+        length_m=unit_length,
+        width_m=1.2,
+        load_class=800,
+    )
+    service = DeliveryScheduleService(db_path=db_path)
+    service._today_override = _TODAY
+    _save_two_batches(service, plate_id)
+    _live_plan_and_send(
+        db_path,
+        kp_id=1,
+        plate_name=plate_name,
+        qty=3,
+        plan_qty=10,
+        length_m=unit_length,
+        width_m=1.2,
+        kp_plate_id=plate_id,
+    )
+
+    data = service.build_template_bytes(1, user=ADMIN)
+    assert _template_remainder_qtys(data, plate_name) == [2]
+
+
+def test_import_after_full_sgp_keeps_original_demand_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SA-001: полный СГП 8 одной строки — импорт 3+5 не unknown mark."""
+    _patch_empty_occupancy(monkeypatch)
+    plate_name = "ПБ 60-12-8п"
+    unit_length = MAX_TRACK_LENGTH_M / 1.15
+    db_path = _fresh_db(tmp_path)
+    plate_id = _seed_kp(
+        db_path,
+        kp_id=1,
+        plate_qty=8,
+        plate_name=plate_name,
+        length_m=unit_length,
+        width_m=1.2,
+        load_class=800,
+    )
+    service = DeliveryScheduleService(db_path=db_path)
+    service._today_override = _TODAY
+    _save_two_batches(service, plate_id)
+    _live_plan_and_send(
+        db_path,
+        kp_id=1,
+        plate_name=plate_name,
+        qty=8,
+        plan_qty=8,
+        length_m=unit_length,
+        width_m=1.2,
+        kp_plate_id=plate_id,
+    )
+
+    file_bytes = _filled_schedule_xlsx(
+        tmp_path,
+        [
+            ("ранняя", "05.12.2026", "10.12.2026", "01.12.2026", plate_name, 3),
+            ("поздняя", "15.12.2026", "18.12.2026", "12.12.2026", plate_name, 5),
+        ],
+    )
+    draft = service.import_draft(1, file_bytes, user=ADMIN)
+    assert draft.unmatched_rows == []
+    imported_ids = {
+        int(item.plate_id) for batch in draft.batches for item in batch.items
+    }
+    assert imported_ids == {plate_id}
+
+    saved = service.replace(
+        1,
+        DeliverySchedulePut(
+            batches=[
+                _batch(
+                    plate_id=int(item.plate_id),
+                    qty=int(item.qty),
+                    name=batch.name,
+                    deliver_from=batch.deliver_from,
+                    deliver_to=batch.deliver_to,
+                    produce_by=batch.produce_by,
+                    sort_order=idx,
+                )
+                for idx, batch in enumerate(draft.batches)
+                for item in batch.items
+            ]
+        ),
+        ADMIN,
+    )
+    assert [item.plate_id for batch in saved.batches for item in batch.items] == [
+        plate_id,
+        plate_id,
+    ]
+
+
+def test_import_after_full_sgp_of_one_same_mark_row_does_not_steal_neighbor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SA-001: полный СГП первой из двух строк одной марки не сажает партии на соседа."""
+    _patch_empty_occupancy(monkeypatch)
+    plate_name = "ПБ 60-12-8п"
+    unit_length = MAX_TRACK_LENGTH_M / 1.15
+    db_path = _fresh_db(tmp_path)
+    plate_a = _seed_kp(
+        db_path,
+        kp_id=1,
+        plate_qty=8,
+        plate_name=plate_name,
+        length_m=unit_length,
+        width_m=1.2,
+        load_class=800,
+    )
+    with _connect(db_path) as conn:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            INSERT INTO kp_plates (
+                kp_id, position_number, plate_name, qty,
+                length_m, width_m, load_class
+            )
+            VALUES (1, 2, ?, 8, ?, 1.2, 800)
+            """,
+            (plate_name, unit_length),
+        )
+        plate_b = int(cur.lastrowid)
+        conn.commit()
+
+    service = DeliveryScheduleService(db_path=db_path)
+    service._today_override = _TODAY
+    service.replace(
+        1,
+        DeliverySchedulePut(
+            batches=[
+                _batch(
+                    plate_id=plate_a,
+                    qty=3,
+                    name="ранняя",
+                    produce_by="2026-12-01",
+                    deliver_from="2026-12-05",
+                    deliver_to="2026-12-10",
+                    sort_order=0,
+                ),
+                _batch(
+                    plate_id=plate_a,
+                    qty=5,
+                    name="поздняя",
+                    produce_by="2026-12-12",
+                    deliver_from="2026-12-15",
+                    deliver_to="2026-12-18",
+                    sort_order=1,
+                ),
+                _batch(
+                    plate_id=plate_b,
+                    qty=8,
+                    name="сосед",
+                    produce_by="2026-12-20",
+                    deliver_from="2026-12-22",
+                    deliver_to="2026-12-24",
+                    sort_order=2,
+                ),
+            ]
+        ),
+        ADMIN,
+    )
+    _live_plan_and_send(
+        db_path,
+        kp_id=1,
+        plate_name=plate_name,
+        qty=8,
+        plan_qty=8,
+        length_m=unit_length,
+        width_m=1.2,
+        kp_plate_id=plate_a,
+        plan_id="plan-same-mark-import",
+    )
+
+    file_bytes = _filled_schedule_xlsx(
+        tmp_path,
+        [
+            ("ранняя", "05.12.2026", "10.12.2026", "01.12.2026", plate_name, 3),
+            ("поздняя", "15.12.2026", "18.12.2026", "12.12.2026", plate_name, 5),
+        ],
+    )
+    draft = service.import_draft(1, file_bytes, user=ADMIN)
+    imported_ids = {
+        int(item.plate_id) for batch in draft.batches for item in batch.items
+    }
+    assert plate_b not in imported_ids
+    assert plate_a not in imported_ids
+    assert draft.unmatched_rows
+    assert all(row.reason == "ambiguous mark" for row in draft.unmatched_rows)
+
+
+def test_get_after_partial_and_full_sgp_returns_demand_positions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SA-001/SA-003: GET отдаёт ключ спроса и потолок D18 после частичного и полного СГП."""
+    _patch_empty_occupancy(monkeypatch)
+    plate_name = "ПБ 60-12-8п"
+    unit_length = MAX_TRACK_LENGTH_M / 1.15
+    db_path = _fresh_db(tmp_path)
+    plate_id = _seed_kp(
+        db_path,
+        kp_id=1,
+        plate_qty=10,
+        plate_name=plate_name,
+        length_m=unit_length,
+        width_m=1.2,
+        load_class=800,
+    )
+    service = DeliveryScheduleService(db_path=db_path)
+    service._today_override = _TODAY
+    _save_two_batches(service, plate_id)
+    _live_plan_and_send(
+        db_path,
+        kp_id=1,
+        plate_name=plate_name,
+        qty=3,
+        plan_qty=10,
+        length_m=unit_length,
+        width_m=1.2,
+        kp_plate_id=plate_id,
+        plan_id="plan-partial-positions",
+    )
+    view = service.get(1, user=ADMIN)
+    positions = view.positions
+    assert positions, "GET должен отдавать позиции спроса"
+    by_id = {int(item.id): item for item in positions}
+    assert plate_id in by_id
+    assert by_id[plate_id].name == plate_name
+    assert int(by_id[plate_id].qty) == 10
+
+    db_full = _fresh_db(tmp_path, "full.db")
+    plate_full = _seed_kp(
+        db_full,
+        kp_id=1,
+        plate_qty=8,
+        plate_name=plate_name,
+        length_m=unit_length,
+        width_m=1.2,
+        load_class=800,
+    )
+    service_full = DeliveryScheduleService(db_path=db_full)
+    service_full._today_override = _TODAY
+    _save_two_batches(service_full, plate_full)
+    _live_plan_and_send(
+        db_full,
+        kp_id=1,
+        plate_name=plate_name,
+        qty=8,
+        plan_qty=8,
+        length_m=unit_length,
+        width_m=1.2,
+        kp_plate_id=plate_full,
+        plan_id="plan-full-positions",
+    )
+    full_view = service_full.get(1, user=ADMIN)
+    full_positions = full_view.positions
+    assert full_positions, "GET после полного СГП должен сохранить ключ спроса"
+    full_by_id = {int(item.id): item for item in full_positions}
+    assert plate_full in full_by_id
+    assert full_by_id[plate_full].name == plate_name
+    assert int(full_by_id[plate_full].qty) == 8
+    assert [item.plate_id for batch in full_view.batches for item in batch.items] == [
+        plate_full,
+        plate_full,
+    ]
+
+
+def test_get_two_same_mark_rows_are_two_demand_positions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SA-003: две строки одной марки остаются двумя позициями спроса."""
+    _patch_empty_occupancy(monkeypatch)
+    plate_name = "ПБ 60-12-8п"
+    unit_length = MAX_TRACK_LENGTH_M / 1.15
+    db_path = _fresh_db(tmp_path)
+    plate_a = _seed_kp(
+        db_path,
+        kp_id=1,
+        plate_qty=8,
+        plate_name=plate_name,
+        length_m=unit_length,
+        width_m=1.2,
+        load_class=800,
+    )
+    with _connect(db_path) as conn:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            INSERT INTO kp_plates (
+                kp_id, position_number, plate_name, qty,
+                length_m, width_m, load_class
+            )
+            VALUES (1, 2, ?, 8, ?, 1.2, 800)
+            """,
+            (plate_name, unit_length),
+        )
+        plate_b = int(cur.lastrowid)
+        conn.commit()
+    service = DeliveryScheduleService(db_path=db_path)
+    service._today_override = _TODAY
+    service.replace(
+        1,
+        DeliverySchedulePut(
+            batches=[
+                _batch(plate_id=plate_a, qty=8, name="A", sort_order=0),
+                _batch(plate_id=plate_b, qty=8, name="B", sort_order=1),
+            ]
+        ),
+        ADMIN,
+    )
+    view = service.get(1, user=ADMIN)
+    positions = view.positions
+    assert positions
+    ids = {int(item.id) for item in positions}
+    assert ids == {plate_a, plate_b}
