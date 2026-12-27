@@ -200,7 +200,8 @@ def _init_schema_impl(db_path: str = DEFAULT_DB) -> None:
                 qty          INTEGER NOT NULL,
                 reason       TEXT,
                 actor        TEXT,
-                created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+                created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+                position_number INTEGER
             )
         ''')
 
@@ -1313,6 +1314,7 @@ def _init_delivery_schedule_schema(cur: sqlite3.Cursor) -> None:
     _migrate_delivery_batch_item_drop_plate_fk(cur)
     _ensure_origin_plate_id_columns(cur)
     _backfill_journal_identity_dims(cur)
+    _backfill_journal_position(cur)
     _backfill_origin_plate_id(cur)
     _backfill_completed_plates_origin(cur)
 
@@ -1412,6 +1414,7 @@ def _ensure_origin_plate_id_columns(cur: sqlite3.Cursor) -> None:
         ("length_m", "REAL"),
         ("width_m", "REAL"),
         ("load_class", "INTEGER"),
+        ("position_number", "INTEGER"),
     ):
         if col_name not in log_cols:
             print(f"[DB] Миграция: добавляем колонку {col_name} в plate_status_log...")
@@ -1474,6 +1477,33 @@ def _known_mark_identity_key(
 
 def _plan_token(plan_id: object) -> str:
     return str(plan_id or "").strip()
+
+
+def _backfill_journal_position(cur: sqlite3.Cursor) -> None:
+    """Копирует пустую позицию журнала с ещё живой строки. Склад не используется."""
+    cur.execute("PRAGMA table_info(plate_status_log)")
+    log_cols = {row[1] for row in cur.fetchall()}
+    if "position_number" not in log_cols:
+        return
+    cur.execute("PRAGMA table_info(kp_plates)")
+    plate_cols = {row[1] for row in cur.fetchall()}
+    if "position_number" not in plate_cols:
+        return
+    cur.execute(
+        """
+        UPDATE plate_status_log
+        SET position_number = (
+            SELECT p.position_number
+            FROM kp_plates p
+            WHERE p.id = plate_status_log.plate_id
+        )
+        WHERE position_number IS NULL
+          AND plate_id IS NOT NULL
+          AND EXISTS (
+              SELECT 1 FROM kp_plates p WHERE p.id = plate_status_log.plate_id
+          )
+        """
+    )
 
 
 def _backfill_journal_identity_dims(cur: sqlite3.Cursor) -> None:
@@ -1665,6 +1695,96 @@ def _backfill_completed_plates_origin(cur: sqlite3.Cursor) -> None:
         )
 
 
+def _int_or_none(value: object) -> int | None:
+    if value is None or str(value).strip() == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _unique_or_none(values: set[int]) -> int | None:
+    if len(values) != 1:
+        return None
+    return next(iter(values))
+
+
+def _recover_missing_key_mark(
+    log_rows: list[tuple],
+    *,
+    kp_id: int,
+    key: int,
+) -> tuple[object, ...] | None:
+    marks: set[tuple[object, ...]] = set()
+    for (
+        log_kp,
+        log_plate,
+        log_origin,
+        log_name,
+        log_length,
+        log_width,
+        log_load,
+        _log_position,
+        _log_reason,
+    ) in log_rows:
+        if int(log_kp) != kp_id:
+            continue
+        plate_id = _int_or_none(log_plate)
+        origin_id = _int_or_none(log_origin)
+        if plate_id != key and origin_id != key:
+            continue
+        mark = _known_mark_identity_key(log_name, log_length, log_width, log_load)
+        if mark is not None:
+            marks.add(mark)
+    if len(marks) != 1:
+        return None
+    return next(iter(marks))
+
+
+def _recover_missing_key_position(
+    log_rows: list[tuple],
+    plates: list[tuple],
+    *,
+    kp_id: int,
+    key: int,
+) -> int | None:
+    positions: set[int] = set()
+    for (
+        log_kp,
+        log_plate,
+        log_origin,
+        _log_name,
+        _log_length,
+        _log_width,
+        _log_load,
+        log_position,
+        _log_reason,
+    ) in log_rows:
+        if int(log_kp) != kp_id:
+            continue
+        plate_id = _int_or_none(log_plate)
+        origin_id = _int_or_none(log_origin)
+        if plate_id != key and origin_id != key:
+            continue
+        position = _int_or_none(log_position)
+        if position is not None:
+            positions.add(position)
+    recovered = _unique_or_none(positions)
+    if recovered is not None or positions:
+        return recovered
+    live_positions: set[int] = set()
+    for row in plates:
+        if int(row[1]) != kp_id:
+            continue
+        if _int_or_none(row[7]) != key:
+            continue
+        position = _int_or_none(row[2])
+        if position is not None:
+            live_positions.add(position)
+    return _unique_or_none(live_positions)
+
+
 def _backfill_origin_plate_id(cur: sqlite3.Cursor) -> None:
     """Заполняет origin у старых остатков разреза. NULL остаётся у ключа спроса."""
     cur.execute("PRAGMA table_info(kp_plates)")
@@ -1695,7 +1815,6 @@ def _backfill_origin_plate_id(cur: sqlite3.Cursor) -> None:
         )
         groups.setdefault(key, []).append(row)
 
-    missing_keys_by_kp_mark: dict[tuple[int, tuple[object, ...]], set[int]] = {}
     if _table_exists(cur, "delivery_batch_item") and _table_exists(cur, "delivery_batch"):
         cur.execute(
             """
@@ -1715,44 +1834,63 @@ def _backfill_origin_plate_id(cur: sqlite3.Cursor) -> None:
     log_length_expr = "length_m" if "length_m" in log_cols else "NULL"
     log_width_expr = "width_m" if "width_m" in log_cols else "NULL"
     log_load_expr = "load_class" if "load_class" in log_cols else "NULL"
-    if "origin_plate_id" in log_cols:
+    log_position_expr = "position_number" if "position_number" in log_cols else "NULL"
+    log_reason_expr = "reason" if "reason" in log_cols else "NULL"
+    log_origin_expr = "origin_plate_id" if "origin_plate_id" in log_cols else "NULL"
+    if _table_exists(cur, "plate_status_log"):
         cur.execute(
             f"""
-            SELECT kp_id, plate_id, origin_plate_id, plate_name,
-                   {log_length_expr}, {log_width_expr}, {log_load_expr}
+            SELECT kp_id, plate_id, {log_origin_expr}, plate_name,
+                   {log_length_expr}, {log_width_expr}, {log_load_expr},
+                   {log_position_expr}, {log_reason_expr}
             FROM plate_status_log
-            WHERE plate_id IS NOT NULL
             """
         )
         log_rows = cur.fetchall()
 
     plates_by_id = {int(row[0]): row for row in plates}
+    batch_keys_by_kp: dict[int, set[int]] = {}
+    missing_by_kp: dict[int, set[int]] = {}
     for kp_id, plate_id in item_keys:
-        if plate_id in live_ids:
+        batch_keys_by_kp.setdefault(kp_id, set()).add(plate_id)
+        if plate_id not in live_ids:
+            missing_by_kp.setdefault(kp_id, set()).add(plate_id)
+    for (
+        log_kp,
+        log_plate,
+        log_origin,
+        _log_name,
+        _log_length,
+        _log_width,
+        _log_load,
+        _log_position,
+        log_reason,
+    ) in log_rows:
+        if str(log_reason or "") != "sgp_send":
             continue
-        mark = None
-        for (
-            log_kp,
-            log_plate,
-            _log_origin,
-            log_name,
-            log_length,
-            log_width,
-            log_load,
-        ) in log_rows:
-            if int(log_kp) == kp_id and int(log_plate) == plate_id:
-                mark = _known_mark_identity_key(
-                    log_name, log_length, log_width, log_load
-                )
-                break
-        if mark is None:
-            continue
-        missing_keys_by_kp_mark.setdefault((kp_id, mark), set()).add(plate_id)
+        kp_id = int(log_kp)
+        for raw_key in (log_plate, log_origin):
+            key = _int_or_none(raw_key)
+            if key is None or key in live_ids:
+                continue
+            missing_by_kp.setdefault(kp_id, set()).add(key)
+
+    recovered_mark: dict[tuple[int, int], tuple[object, ...]] = {}
+    recovered_position: dict[tuple[int, int], int] = {}
+    for kp_id, keys in missing_by_kp.items():
+        for key in keys:
+            mark = _recover_missing_key_mark(log_rows, kp_id=kp_id, key=key)
+            position = _recover_missing_key_position(
+                log_rows, plates, kp_id=kp_id, key=key
+            )
+            if mark is not None:
+                recovered_mark[(kp_id, key)] = mark
+            if position is not None:
+                recovered_position[(kp_id, key)] = position
 
     for group in groups.values():
         ids = [int(row[0]) for row in group]
         min_id = min(ids)
-        min_row = next(row for row in group if int(row[0]) == min_id)
         if len(group) > 1:
             for row in group:
                 plate_id = int(row[0])
@@ -1768,18 +1906,29 @@ def _backfill_origin_plate_id(cur: sqlite3.Cursor) -> None:
         only = group[0]
         if only[7] is not None:
             continue
+        live_id = int(only[0])
         kp_id = int(only[1])
         mark = _known_mark_identity_key(only[3], only[4], only[5], only[6])
-        if mark is None:
+        position = _int_or_none(only[2])
+        if mark is None or position is None:
             continue
-        missing = missing_keys_by_kp_mark.get((kp_id, mark), set())
-        if len(missing) == 1:
-            origin_id = next(iter(missing))
-            if origin_id != int(only[0]):
-                cur.execute(
-                    "UPDATE kp_plates SET origin_plate_id = ? WHERE id = ?",
-                    (origin_id, int(only[0])),
-                )
+        if live_id in batch_keys_by_kp.get(kp_id, set()):
+            continue
+        candidates = [
+            key
+            for key in missing_by_kp.get(kp_id, set())
+            if key not in live_ids
+            and recovered_mark.get((kp_id, key)) == mark
+            and recovered_position.get((kp_id, key)) == position
+        ]
+        if len(candidates) != 1:
+            continue
+        origin_id = candidates[0]
+        if origin_id != live_id:
+            cur.execute(
+                "UPDATE kp_plates SET origin_plate_id = ? WHERE id = ?",
+                (origin_id, live_id),
+            )
 
     if "origin_plate_id" not in log_cols:
         return

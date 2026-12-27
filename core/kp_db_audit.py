@@ -25,6 +25,7 @@ def audit_append(
     length_m: Optional[float] = None,
     width_m: Optional[float] = None,
     load_class: Optional[int] = None,
+    position_number: Optional[int] = None,
 ) -> None:
     """Insert one row into ``plate_status_log`` (same transaction as caller).
 
@@ -32,8 +33,9 @@ def audit_append(
     остальные вызовы оставляют NULL.
     ``origin_plate_id`` — ключ спроса: после разреза плана и purge строки
     график всё ещё может отнести выпуск к позициям партии.
-    Размеры identity пишутся в журнал, чтобы после purge unlink сверял
-    конкретную списанную строку, а не любую марку того же имени.
+    Размеры identity и ``position_number`` пишутся в журнал, чтобы после
+    purge unlink сверял конкретную списанную строку, а backfill не склеивал
+    соседнюю позицию той же марки.
     """
     if origin_plate_id is None:
         origin_plate_id = _demand_plate_id(cur, plate_id)
@@ -45,6 +47,8 @@ def audit_append(
             width_m = live_dims[1]
         if load_class is None:
             load_class = live_dims[2]
+        if position_number is None:
+            position_number = live_dims[3]
     log_cols = _table_columns(cur, "plate_status_log")
     columns = [
         "plate_id",
@@ -77,6 +81,9 @@ def audit_append(
     if "length_m" in log_cols:
         columns.extend(["length_m", "width_m", "load_class"])
         values.extend([length_m, width_m, load_class])
+    if "position_number" in log_cols:
+        columns.append("position_number")
+        values.append(position_number)
     placeholders = ", ".join("?" for _ in columns)
     cur.execute(
         f"""
@@ -95,13 +102,13 @@ def _table_columns(cur: Cursor, table: str) -> set[str]:
 
 def _live_plate_dimensions(
     cur: Cursor, plate_id: Optional[int]
-) -> tuple[object, object, object] | None:
+) -> tuple[object, object, object, object] | None:
     if plate_id is None:
         return None
     try:
         cur.execute(
             """
-            SELECT length_m, width_m, load_class
+            SELECT length_m, width_m, load_class, position_number
             FROM kp_plates
             WHERE id = ?
             """,
@@ -112,7 +119,8 @@ def _live_plate_dimensions(
     row = cur.fetchone()
     if row is None:
         return None
-    return row[0], row[1], row[2]
+    position_number = row[3] if len(row) > 3 else None
+    return row[0], row[1], row[2], position_number
 
 
 def _demand_plate_id(cur: Cursor, plate_id: Optional[int]) -> Optional[int]:

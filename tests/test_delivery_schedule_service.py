@@ -3490,3 +3490,201 @@ def test_get_two_same_mark_rows_are_two_demand_positions(
     assert positions
     ids = {int(item.id) for item in positions}
     assert ids == {plate_a, plate_b}
+
+
+def test_second_ensure_schema_after_full_sgp_keeps_neighbor_independent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T70: повторный ensure_schema после полного СГП не клеит соседа другой позиции."""
+    _patch_empty_occupancy(monkeypatch)
+    plate_name = "ПБ 60-12-8п"
+    unit_length = MAX_TRACK_LENGTH_M / 1.15
+    db_path = _fresh_db(tmp_path)
+    plate_a = _seed_kp(
+        db_path,
+        kp_id=1,
+        plate_qty=2,
+        plate_name=plate_name,
+        length_m=unit_length,
+        width_m=1.2,
+        load_class=800,
+    )
+    with _connect(db_path) as conn:
+        conn.execute(
+            "UPDATE kp_plates SET position_number = 77 WHERE id = ?",
+            (plate_a,),
+        )
+        cur = conn.cursor()
+        cur.execute(
+            """
+            INSERT INTO kp_plates (
+                kp_id, position_number, plate_name, qty,
+                length_m, width_m, load_class
+            )
+            VALUES (1, 78, ?, 4, ?, 1.2, 800)
+            """,
+            (plate_name, unit_length),
+        )
+        plate_b = int(cur.lastrowid)
+        conn.commit()
+
+    service = DeliveryScheduleService(db_path=db_path)
+    service._today_override = _TODAY
+    first = service.replace(
+        1,
+        DeliverySchedulePut(
+            batches=[
+                _batch(plate_id=plate_a, qty=2, name="первая", sort_order=0),
+                _batch(plate_id=plate_b, qty=4, name="сосед", sort_order=1),
+            ]
+        ),
+        ADMIN,
+    )
+    _live_plan_and_send(
+        db_path,
+        kp_id=1,
+        plate_name=plate_name,
+        qty=2,
+        plan_qty=2,
+        length_m=unit_length,
+        width_m=1.2,
+        kp_plate_id=plate_a,
+        plan_id="plan-kp368",
+    )
+
+    kp_db_schema._schema_ready.clear()
+    kp_db_schema.ensure_schema(db_path)
+
+    with _connect(db_path) as conn:
+        neighbor_origin = conn.execute(
+            "SELECT origin_plate_id FROM kp_plates WHERE id = ?",
+            (plate_b,),
+        ).fetchone()
+        live_ids = {
+            int(row[0])
+            for row in conn.execute("SELECT id FROM kp_plates WHERE kp_id = 1")
+        }
+        journal_pos = conn.execute(
+            """
+            SELECT position_number FROM plate_status_log
+            WHERE plate_id = ? AND reason = 'sgp_send'
+            """,
+            (plate_a,),
+        ).fetchone()
+    assert live_ids == {plate_b}
+    assert neighbor_origin is not None
+    assert neighbor_origin[0] is None
+
+    view = service.get(1, user=ADMIN)
+    positions = view.positions
+    assert positions
+    ids = {int(item.id) for item in positions}
+    assert ids == {plate_a, plate_b}
+    saved = service.replace(1, _payload_from_view(view), ADMIN)
+    assert [batch.id for batch in saved.batches] == [batch.id for batch in first.batches]
+    assert {
+        int(item.plate_id) for batch in saved.batches for item in batch.items
+    } == {plate_a, plate_b}
+    assert journal_pos is not None
+    assert int(journal_pos[0]) == 77
+
+
+def test_import_after_full_sgp_and_second_ensure_schema_stays_ambiguous(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T76: после purge одной строки и повторного ensure_schema импорт не садится на соседа."""
+    _patch_empty_occupancy(monkeypatch)
+    plate_name = "ПБ 60-12-8п"
+    unit_length = MAX_TRACK_LENGTH_M / 1.15
+    db_path = _fresh_db(tmp_path)
+    plate_a = _seed_kp(
+        db_path,
+        kp_id=1,
+        plate_qty=8,
+        plate_name=plate_name,
+        length_m=unit_length,
+        width_m=1.2,
+        load_class=800,
+    )
+    with _connect(db_path) as conn:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            INSERT INTO kp_plates (
+                kp_id, position_number, plate_name, qty,
+                length_m, width_m, load_class
+            )
+            VALUES (1, 2, ?, 8, ?, 1.2, 800)
+            """,
+            (plate_name, unit_length),
+        )
+        plate_b = int(cur.lastrowid)
+        conn.commit()
+
+    service = DeliveryScheduleService(db_path=db_path)
+    service._today_override = _TODAY
+    service.replace(
+        1,
+        DeliverySchedulePut(
+            batches=[
+                _batch(
+                    plate_id=plate_a,
+                    qty=3,
+                    name="ранняя",
+                    produce_by="2026-12-01",
+                    deliver_from="2026-12-05",
+                    deliver_to="2026-12-10",
+                    sort_order=0,
+                ),
+                _batch(
+                    plate_id=plate_a,
+                    qty=5,
+                    name="поздняя",
+                    produce_by="2026-12-12",
+                    deliver_from="2026-12-15",
+                    deliver_to="2026-12-18",
+                    sort_order=1,
+                ),
+                _batch(
+                    plate_id=plate_b,
+                    qty=8,
+                    name="сосед",
+                    produce_by="2026-12-20",
+                    deliver_from="2026-12-22",
+                    deliver_to="2026-12-24",
+                    sort_order=2,
+                ),
+            ]
+        ),
+        ADMIN,
+    )
+    _live_plan_and_send(
+        db_path,
+        kp_id=1,
+        plate_name=plate_name,
+        qty=8,
+        plan_qty=8,
+        length_m=unit_length,
+        width_m=1.2,
+        kp_plate_id=plate_a,
+        plan_id="plan-same-mark-import-reensure",
+    )
+
+    kp_db_schema._schema_ready.clear()
+    kp_db_schema.ensure_schema(db_path)
+
+    file_bytes = _filled_schedule_xlsx(
+        tmp_path,
+        [
+            ("ранняя", "05.12.2026", "10.12.2026", "01.12.2026", plate_name, 3),
+            ("поздняя", "15.12.2026", "18.12.2026", "12.12.2026", plate_name, 5),
+        ],
+    )
+    draft = service.import_draft(1, file_bytes, user=ADMIN)
+    imported_ids = {
+        int(item.plate_id) for batch in draft.batches for item in batch.items
+    }
+    assert plate_b not in imported_ids
+    assert plate_a not in imported_ids
+    assert draft.unmatched_rows
+    assert all(row.reason == "ambiguous mark" for row in draft.unmatched_rows)

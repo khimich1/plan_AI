@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from core import kp_db_schema
+from core.kp_db_audit import audit_append
 from core.kp_db_common import _connect
 
 _TS = "2026-08-07T12:00:00"
@@ -341,6 +342,7 @@ def test_delivery_indexes_exist(tmp_path: Path) -> None:
         cur.execute("PRAGMA table_info(plate_status_log)")
         log_cols = {row[1] for row in cur.fetchall()}
         assert "origin_plate_id" in log_cols
+        assert "position_number" in log_cols
 
 
 def test_legacy_cascade_batch_item_migrates_and_survives_plate_delete(
@@ -704,7 +706,34 @@ def _insert_legacy_sgp_send(
     width_m: float | None = None,
     load_class: int | None = None,
     origin_plate_id: int | None = None,
+    position_number: int | None = None,
 ) -> None:
+    cur = conn.cursor()
+    cur.execute("PRAGMA table_info(plate_status_log)")
+    log_cols = {row[1] for row in cur.fetchall()}
+    if "position_number" in log_cols:
+        conn.execute(
+            """
+            INSERT INTO plate_status_log (
+                plate_id, kp_id, plate_name, plan_id, from_status, to_status,
+                qty, reason, origin_plate_id, length_m, width_m, load_class,
+                position_number
+            ) VALUES (?, ?, ?, ?, 'в плане', 'on_sgp', ?, 'sgp_send', ?, ?, ?, ?, ?)
+            """,
+            (
+                plate_id,
+                kp_id,
+                plate_name,
+                plan_id,
+                qty,
+                origin_plate_id,
+                length_m,
+                width_m,
+                load_class,
+                position_number,
+            ),
+        )
+        return
     conn.execute(
         """
         INSERT INTO plate_status_log (
@@ -1000,3 +1029,403 @@ def test_backfill_journal_dims_from_live_plate_does_not_overwrite(
     assert int(live_journal[2]) == 800
     assert filled_journal is not None
     assert filled_journal[0] == pytest.approx(5.5)
+
+
+def _reensure_schema(db_path: str) -> None:
+    kp_db_schema._schema_ready.clear()
+    kp_db_schema.ensure_schema(db_path)
+
+
+def _origins_by_id(conn: sqlite3.Connection, kp_id: int) -> dict[int, int | None]:
+    return {
+        int(row[0]): (int(row[1]) if row[1] is not None else None)
+        for row in conn.execute(
+            "SELECT id, origin_plate_id FROM kp_plates WHERE kp_id = ?",
+            (kp_id,),
+        )
+    }
+
+
+def test_plate_status_log_has_position_number(tmp_path: Path) -> None:
+    """T69: журнал хранит position_number списанной строки."""
+    db_path = _fresh_db(tmp_path, "log_position.db")
+    with _connect(db_path) as conn:
+        cols = {
+            row[1]
+            for row in conn.execute("PRAGMA table_info(plate_status_log)")
+        }
+    assert "position_number" in cols
+
+
+def test_second_ensure_schema_does_not_glue_purged_neighbor_different_position(
+    tmp_path: Path,
+) -> None:
+    """T71: purge одной строки не клеит живого соседа другой позиции."""
+    db_path = _fresh_db(tmp_path, "purge_neighbor_pos.db")
+    plate_name = "ПБ 60-12-8п"
+    with _connect(db_path) as conn:
+        cur = conn.cursor()
+        cur.execute(
+            "INSERT INTO KP_offers (kp_id, creation_date) VALUES (1, '2026-08-07')"
+        )
+        cur.execute(
+            """
+            INSERT INTO kp_plates (
+                kp_id, position_number, plate_name, qty,
+                length_m, width_m, load_class
+            ) VALUES (1, 77, ?, 2, 6.0, 1.2, 800)
+            """,
+            (plate_name,),
+        )
+        purged_id = int(cur.lastrowid)
+        cur.execute(
+            """
+            INSERT INTO kp_plates (
+                kp_id, position_number, plate_name, qty,
+                length_m, width_m, load_class
+            ) VALUES (1, 78, ?, 4, 6.0, 1.2, 800)
+            """,
+            (plate_name,),
+        )
+        neighbor_id = int(cur.lastrowid)
+        _insert_legacy_sgp_send(
+            conn,
+            kp_id=1,
+            plate_id=purged_id,
+            plate_name=plate_name,
+            plan_id="plan-purge",
+            qty=2,
+            length_m=6.0,
+            width_m=1.2,
+            load_class=800,
+            origin_plate_id=purged_id,
+            position_number=77,
+        )
+        conn.execute("DELETE FROM kp_plates WHERE id = ?", (purged_id,))
+        conn.commit()
+
+    _reensure_schema(db_path)
+
+    with _connect(db_path) as conn:
+        origins = _origins_by_id(conn, 1)
+        live_ids = {
+            int(row[0])
+            for row in conn.execute("SELECT id FROM kp_plates WHERE kp_id = 1")
+        }
+    assert live_ids == {neighbor_id}
+    assert origins[neighbor_id] is None
+
+
+def test_second_ensure_schema_glues_split_remainder_same_position(
+    tmp_path: Path,
+) -> None:
+    """T72: остаток той же позиции получает origin удалённого исходного ключа."""
+    db_path = _fresh_db(tmp_path, "split_remainder.db")
+    plate_name = "ПБ 60-12-8п"
+    with _connect(db_path) as conn:
+        cur = conn.cursor()
+        cur.execute(
+            "INSERT INTO KP_offers (kp_id, creation_date) VALUES (1, '2026-08-07')"
+        )
+        cur.execute(
+            """
+            INSERT INTO kp_plates (
+                kp_id, position_number, plate_name, qty,
+                length_m, width_m, load_class, origin_plate_id
+            ) VALUES (1, 1, ?, 4, 6.0, 1.2, 800, NULL)
+            """,
+            (plate_name,),
+        )
+        source_id = int(cur.lastrowid)
+        cur.execute(
+            """
+            INSERT INTO kp_plates (
+                kp_id, position_number, plate_name, qty,
+                length_m, width_m, load_class, origin_plate_id
+            ) VALUES (1, 1, ?, 2, 6.0, 1.2, 800, NULL)
+            """,
+            (plate_name,),
+        )
+        remainder_id = int(cur.lastrowid)
+        _seed_schedule(conn, kp_id=1, plate_id=source_id)
+        _insert_legacy_sgp_send(
+            conn,
+            kp_id=1,
+            plate_id=source_id,
+            plate_name=plate_name,
+            plan_id="plan-split",
+            qty=4,
+            length_m=6.0,
+            width_m=1.2,
+            load_class=800,
+            origin_plate_id=source_id,
+            position_number=1,
+        )
+        conn.execute("DELETE FROM kp_plates WHERE id = ?", (source_id,))
+        conn.commit()
+
+    _reensure_schema(db_path)
+
+    with _connect(db_path) as conn:
+        origins = _origins_by_id(conn, 1)
+    assert origins[remainder_id] == source_id
+
+
+def test_second_ensure_schema_does_not_glue_remainder_when_source_position_unknown(
+    tmp_path: Path,
+) -> None:
+    """T73: неизвестная позиция исходного ключа не заполняет origin остатка."""
+    db_path = _fresh_db(tmp_path, "split_unknown_pos.db")
+    plate_name = "ПБ 60-12-8п"
+    with _connect(db_path) as conn:
+        cur = conn.cursor()
+        cur.execute(
+            "INSERT INTO KP_offers (kp_id, creation_date) VALUES (1, '2026-08-07')"
+        )
+        cur.execute(
+            """
+            INSERT INTO kp_plates (
+                kp_id, position_number, plate_name, qty,
+                length_m, width_m, load_class, origin_plate_id
+            ) VALUES (1, 1, ?, 4, 6.0, 1.2, 800, NULL)
+            """,
+            (plate_name,),
+        )
+        source_id = int(cur.lastrowid)
+        cur.execute(
+            """
+            INSERT INTO kp_plates (
+                kp_id, position_number, plate_name, qty,
+                length_m, width_m, load_class, origin_plate_id
+            ) VALUES (1, 1, ?, 2, 6.0, 1.2, 800, NULL)
+            """,
+            (plate_name,),
+        )
+        remainder_id = int(cur.lastrowid)
+        _seed_schedule(conn, kp_id=1, plate_id=source_id)
+        _insert_legacy_sgp_send(
+            conn,
+            kp_id=1,
+            plate_id=source_id,
+            plate_name=plate_name,
+            plan_id="plan-split",
+            qty=4,
+            length_m=6.0,
+            width_m=1.2,
+            load_class=800,
+            origin_plate_id=source_id,
+        )
+        conn.execute("DELETE FROM kp_plates WHERE id = ?", (source_id,))
+        conn.commit()
+
+    _reensure_schema(db_path)
+
+    with _connect(db_path) as conn:
+        origins = _origins_by_id(conn, 1)
+        journal_pos = conn.execute(
+            """
+            SELECT position_number FROM plate_status_log
+            WHERE plate_id = ? AND reason = 'sgp_send'
+            """,
+            (source_id,),
+        ).fetchone()
+    assert origins[remainder_id] is None
+    if journal_pos is not None:
+        assert journal_pos[0] is None
+
+
+def test_second_ensure_schema_keeps_already_written_foreign_origin(
+    tmp_path: Path,
+) -> None:
+    """T74: уже записанный чужой origin повторный ensure_schema не чинит."""
+    db_path = _fresh_db(tmp_path, "foreign_origin.db")
+    plate_name = "ПБ 60-12-8п"
+    with _connect(db_path) as conn:
+        cur = conn.cursor()
+        cur.execute(
+            "INSERT INTO KP_offers (kp_id, creation_date) VALUES (1, '2026-08-07')"
+        )
+        cur.execute(
+            """
+            INSERT INTO kp_plates (
+                kp_id, position_number, plate_name, qty,
+                length_m, width_m, load_class
+            ) VALUES (1, 77, ?, 2, 6.0, 1.2, 800)
+            """,
+            (plate_name,),
+        )
+        purged_id = int(cur.lastrowid)
+        cur.execute(
+            """
+            INSERT INTO kp_plates (
+                kp_id, position_number, plate_name, qty,
+                length_m, width_m, load_class, origin_plate_id
+            ) VALUES (1, 78, ?, 4, 6.0, 1.2, 800, ?)
+            """,
+            (plate_name, purged_id),
+        )
+        neighbor_id = int(cur.lastrowid)
+        _insert_legacy_sgp_send(
+            conn,
+            kp_id=1,
+            plate_id=purged_id,
+            plate_name=plate_name,
+            plan_id="plan-purge",
+            qty=2,
+            length_m=6.0,
+            width_m=1.2,
+            load_class=800,
+            origin_plate_id=purged_id,
+            position_number=77,
+        )
+        conn.execute("DELETE FROM kp_plates WHERE id = ?", (purged_id,))
+        conn.commit()
+
+    _reensure_schema(db_path)
+
+    with _connect(db_path) as conn:
+        origins = _origins_by_id(conn, 1)
+    assert origins[neighbor_id] == purged_id
+
+
+def test_backfill_journal_position_from_live_plate_does_not_overwrite(
+    tmp_path: Path,
+) -> None:
+    """T75: пустая позиция журнала копируется с живой строки и не затирает заполненную."""
+    db_path = _fresh_db(tmp_path, "journal_position.db")
+    plate_name = "ПБ 60-12-8п"
+    with _connect(db_path) as conn:
+        cur = conn.cursor()
+        cur.execute(
+            "INSERT INTO KP_offers (kp_id, creation_date) VALUES (1, '2026-08-07')"
+        )
+        cur.execute(
+            """
+            INSERT INTO kp_plates (
+                kp_id, position_number, plate_name, qty,
+                length_m, width_m, load_class
+            ) VALUES (1, 5, ?, 8, 6.0, 1.2, 800)
+            """,
+            (plate_name,),
+        )
+        live_id = int(cur.lastrowid)
+        cur.execute(
+            """
+            INSERT INTO kp_plates (
+                kp_id, position_number, plate_name, qty,
+                length_m, width_m, load_class
+            ) VALUES (1, 6, ?, 8, 6.0, 1.2, 800)
+            """,
+            (plate_name,),
+        )
+        filled_id = int(cur.lastrowid)
+        cur.execute(
+            """
+            INSERT INTO kp_plates (
+                kp_id, position_number, plate_name, qty,
+                length_m, width_m, load_class
+            ) VALUES (1, 9, ?, 8, 6.0, 1.2, 800)
+            """,
+            (plate_name,),
+        )
+        purged_id = int(cur.lastrowid)
+        cur.execute(
+            """
+            INSERT INTO kp_plates (
+                kp_id, position_number, plate_name, qty,
+                length_m, width_m, load_class
+            ) VALUES (1, 11, ?, 8, 6.0, 1.2, 800)
+            """,
+            (plate_name,),
+        )
+        sent_id = int(cur.lastrowid)
+        audit_append(
+            cur,
+            plate_id=sent_id,
+            kp_id=1,
+            plate_name=plate_name,
+            plan_id="plan-live",
+            day_number=1,
+            from_status="в плане",
+            to_status="on_sgp",
+            qty=8,
+            reason="sgp_send",
+            actor="test",
+        )
+        _insert_legacy_sgp_send(
+            conn,
+            kp_id=1,
+            plate_id=live_id,
+            plate_name=plate_name,
+            plan_id="plan-live",
+            qty=8,
+            length_m=6.0,
+            width_m=1.2,
+            load_class=800,
+        )
+        _insert_legacy_sgp_send(
+            conn,
+            kp_id=1,
+            plate_id=filled_id,
+            plate_name=plate_name,
+            plan_id="plan-live",
+            qty=8,
+            length_m=6.0,
+            width_m=1.2,
+            load_class=800,
+            position_number=99,
+        )
+        _insert_legacy_sgp_send(
+            conn,
+            kp_id=1,
+            plate_id=purged_id,
+            plate_name=plate_name,
+            plan_id="plan-live",
+            qty=8,
+            length_m=6.0,
+            width_m=1.2,
+            load_class=800,
+        )
+        _insert_legacy_warehouse_row(
+            conn,
+            kp_id=1,
+            plate_name=plate_name,
+            length_m=6.0,
+            width_m=1.2,
+            load_class=800,
+            qty=8,
+            plan_id="plan-live",
+        )
+        conn.execute("DELETE FROM kp_plates WHERE id = ?", (purged_id,))
+        conn.commit()
+
+    _reensure_schema(db_path)
+
+    with _connect(db_path) as conn:
+        live_pos = conn.execute(
+            "SELECT position_number FROM plate_status_log WHERE plate_id = ?",
+            (live_id,),
+        ).fetchone()
+        filled_pos = conn.execute(
+            "SELECT position_number FROM plate_status_log WHERE plate_id = ?",
+            (filled_id,),
+        ).fetchone()
+        purged_pos = conn.execute(
+            "SELECT position_number FROM plate_status_log WHERE plate_id = ?",
+            (purged_id,),
+        ).fetchone()
+        sent_pos = conn.execute(
+            """
+            SELECT position_number FROM plate_status_log
+            WHERE plate_id = ? AND reason = 'sgp_send'
+            """,
+            (sent_id,),
+        ).fetchone()
+    assert live_pos is not None
+    assert int(live_pos[0]) == 5
+    assert filled_pos is not None
+    assert int(filled_pos[0]) == 99
+    assert purged_pos is not None
+    assert purged_pos[0] is None
+    assert sent_pos is not None
+    assert int(sent_pos[0]) == 11
