@@ -17,6 +17,7 @@ except Exception:
 
 from core.pile_catalog import canonicalize_solid_pile_mark, normalize_pile_mark_key
 from core.price_db import DEFAULT_DB, _connect
+from core.price_validation import validate_unit_price
 
 _TRAILING_U_RE = re.compile(r"[уУ]$")
 _FRACTIONAL_LOAD_RE = re.compile(r"(-\d+)\.\d+([иИуУ]?)$")
@@ -164,6 +165,7 @@ def parse_pile_price_rows_from_xlsx(
                 price = float(str(val).replace(" ", "").replace(",", "."))
             except (TypeError, ValueError):
                 continue
+            price = validate_unit_price(price, label=f"Цена марки {mark} ({grade})")
             rows.append((mark, grade, price))
     return rows
 

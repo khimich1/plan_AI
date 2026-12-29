@@ -19,6 +19,7 @@ from core.composite_pile_line_parser import is_composite_section_mark
 from core.composite_pile_text_normalizer import canonicalize_composite_pile_mark
 from core.pile_price_db import GRADE_CODES, grade_code_from_value
 from core.price_db import DEFAULT_DB, _connect
+from core.price_validation import validate_unit_price
 
 CompositePilePriceRow = Tuple[str, str, float]  # mark, grade, price
 
@@ -145,8 +146,7 @@ def parse_composite_pile_price_rows_from_xlsx(
                 price = float(str(val).replace(" ", "").replace(",", "."))
             except (TypeError, ValueError):
                 continue
-            if price <= 0:
-                continue
+            price = validate_unit_price(price, label=f"Цена марки {canon} ({grade})")
             rows.append((canon, grade, price))
     return rows
 

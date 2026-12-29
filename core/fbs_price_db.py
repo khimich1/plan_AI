@@ -21,6 +21,7 @@ except Exception:
     pd = None
 
 from core.price_db import DEFAULT_DB, _connect
+from core.price_validation import validate_unit_price
 
 # Grades present in the FBS price list.
 FBS_GRADE_CODES = ("B7_5", "B20", "B22_5", "B25")
@@ -166,8 +167,7 @@ def parse_fbs_price_rows_from_xlsx(
                 price = float(str(val).replace(" ", "").replace(",", "."))
             except (TypeError, ValueError):
                 continue
-            if price <= 0:
-                continue
+            price = validate_unit_price(price, label=f"Цена марки {raw_mark} ({grade})")
             rows.append((raw_mark, grade, price))
     return rows
 

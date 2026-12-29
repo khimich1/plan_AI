@@ -22,6 +22,7 @@ except Exception:
     pd = None
 
 from core.price_db import DEFAULT_DB, _connect
+from core.price_validation import validate_unit_price
 from core.line_prepare import prepare_bridge_pile_mark
 
 # Only grades present in the bridge-pile price list.
@@ -181,8 +182,9 @@ def parse_bridge_pile_price_rows_from_xlsx(
                 price = float(str(val).replace(" ", "").replace(",", "."))
             except (TypeError, ValueError):
                 continue
-            if price <= 0:
+            if price == 0:
                 continue
+            price = validate_unit_price(price, label=f"Цена марки {raw_mark} ({grade})")
             for mark in aliases:
                 rows.append((mark, grade, price, variant_group))
     return rows

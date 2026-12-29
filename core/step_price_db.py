@@ -16,6 +16,7 @@ except Exception:
     pd = None
 
 from core.price_db import DEFAULT_DB, _connect
+from core.price_validation import validate_unit_price
 
 # (mark, price, display_name)
 StepPriceRow = Tuple[str, float, str]
@@ -142,6 +143,7 @@ def parse_step_price_rows_from_xlsx(
         price = _first_numeric_price(row, name_col_idx)
         if price is None:
             continue
+        price = validate_unit_price(price, label=f"Цена марки {mark}")
         rows.append((mark, price, display_name))
     return rows
 

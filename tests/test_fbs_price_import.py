@@ -23,7 +23,7 @@ def _write_sample_fbs_xlsx(path: Path) -> None:
         [None, "Наименование", 7.5, 20, 22.5, 25],
         [1, "ФБС 9.3.6-Т", 1640.75, 1731.47, 1759.90, 1788.33],
         [2, "ФБС 12.4.6-Т", 2683.65, 2848.31, 2899.91, 2951.52],
-        [3, "ФБС 24.6.6-Т", 7218.26, 7724.67, 7883.37, 0],  # zero B25 skipped
+        [3, "ФБС 24.6.6-Т", 7218.26, 7724.67, 7883.37, None],  # empty B25 skipped
     ]
     df = pd.DataFrame(rows)
     with pd.ExcelWriter(path, engine="openpyxl") as writer:

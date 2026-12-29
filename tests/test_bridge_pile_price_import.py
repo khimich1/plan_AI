@@ -122,3 +122,33 @@ def test_real_price_file_if_present() -> None:
     assert len(marks) >= 64
     assert all(g in {"B25", "B30"} for _, g, _, _ in rows)
     assert all(p > 0 for _, _, p, _ in rows)
+
+
+def test_bridge_pile_skips_zero_grade_cell_but_rejects_negative(tmp_path: Path) -> None:
+    import openpyxl
+    import pytest
+    from core.price_validation import PriceValidationError
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Прайс"
+    ws.append([None, "Наименование", "B25", "B30"])
+    ws.append([1, "C8-35T1", 35293.12, 0])
+    good_path = tmp_path / "bridge_zero_grade.xlsx"
+    wb.save(good_path)
+
+    rows = parse_bridge_pile_price_rows_from_xlsx(str(good_path))
+    assert len(rows) == 1
+    assert rows[0][1] == "B25"
+    assert rows[0][2] == pytest.approx(35293.12)
+
+    for bad_price in (-500.0, 10_000_001.0):
+        wb_bad = openpyxl.Workbook()
+        ws_bad = wb_bad.active
+        ws_bad.title = "Прайс"
+        ws_bad.append([None, "Наименование", "B25", "B30"])
+        ws_bad.append([1, "C8-35T1", bad_price, 0])
+        bad_path = tmp_path / f"bridge_bad_{int(bad_price)}.xlsx"
+        wb_bad.save(bad_path)
+        with pytest.raises(PriceValidationError):
+            parse_bridge_pile_price_rows_from_xlsx(str(bad_path))

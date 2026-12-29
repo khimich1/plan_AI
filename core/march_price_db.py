@@ -17,6 +17,7 @@ except Exception:
 
 from core.pile_price_db import GRADE_CODES, grade_code_from_value
 from core.price_db import DEFAULT_DB, _connect
+from core.price_validation import validate_unit_price
 
 MarchPriceRow = Tuple[str, str, float]
 
@@ -154,6 +155,7 @@ def parse_march_price_rows_from_xlsx(
                 price = float(str(val).replace(" ", "").replace(",", "."))
             except (TypeError, ValueError):
                 continue
+            price = validate_unit_price(price, label=f"Цена марки {mark} ({grade})")
             rows.append((mark, grade, price))
     return rows
 

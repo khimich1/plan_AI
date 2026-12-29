@@ -250,3 +250,72 @@ def test_status_empty_groups(tmp_path: Path) -> None:
         "composite_pile",
     ]
     assert all(g.row_count == 0 for g in status.groups)
+
+
+@pytest.mark.parametrize("bad_price", [0, -100, 10_000_001])
+@pytest.mark.parametrize(
+    ("kind", "filename", "rows_data"),
+    [
+        (
+            "pile",
+            "Прайс цельных свай 01.12.2026.xlsx",
+            [
+                [None, "Наименование", "B15", "B20"],
+                [1, "С60.30-6", "BAD", 14000.0],
+            ],
+        ),
+        (
+            "march",
+            "Прайс ЛМ 01.12.2026.xlsx",
+            [
+                [None, "Наименование", "B20"],
+                [1, "1ЛМ 27-11-14-4", "BAD"],
+            ],
+        ),
+        (
+            "step",
+            "Прайс ступеней 01.12.2026.xlsx",
+            [
+                [None, "Наименование", "Цена"],
+                [1, "ЛС 11", "BAD"],
+            ],
+        ),
+        (
+            "fbs",
+            "Прайс ФБС 01.12.2026.xlsx",
+            [
+                [None, "Наименование", 7.5, 20],
+                [1, "ФБС 9.3.6-Т", "BAD", 1731.47],
+            ],
+        ),
+        (
+            "composite_pile",
+            "Прайс составных свай 01.12.2026.xlsx",
+            [
+                [None, "Наименование", "B20"],
+                [1, "С 50.30-ВС.1", "BAD"],
+            ],
+        ),
+    ],
+)
+def test_preview_rejects_zero_and_negative_prices_for_pile_march_step(
+    tmp_path: Path,
+    kind: str,
+    filename: str,
+    rows_data: list[list[object]],
+    bad_price: float,
+) -> None:
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Прайс"
+    for r in rows_data:
+        ws.append([bad_price if cell == "BAD" else cell for cell in r])
+    xlsx_path = tmp_path / filename
+    wb.save(xlsx_path)
+
+    svc = PriceDeskService(str(tmp_path / "pb.db"))
+    with pytest.raises(PriceDeskError) as exc_info:
+        svc.preview(xlsx_path.read_bytes(), filename)
+    assert exc_info.value.status_code == 422

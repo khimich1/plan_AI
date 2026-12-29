@@ -39,6 +39,7 @@ from core.march_price_db import (
     init_march_prices_schema,
     parse_march_price_rows_from_xlsx,
 )
+from core.price_validation import PriceValidationError
 from core.pile_price_db import (
     import_pile_prices_from_xlsx,
     init_pile_prices_schema,
@@ -192,29 +193,32 @@ class PriceDeskService:
     def _parse_and_validate(self, kind: PriceDeskKind, path: str) -> Sequence[tuple]:
         if find_price_sheet_name(path) is None:
             raise PriceDeskError(MSG_NO_SHEET)
-        if kind == "plates":
-            if not has_nikita_column(path):
-                raise PriceDeskError(MSG_NO_NIKITA)
-            rows = parse_plate_nikita_rows(path)
-        elif kind == "fbs":
-            rows = parse_fbs_price_rows_from_xlsx(path)
-        elif kind == "march":
-            rows = parse_march_price_rows_from_xlsx(path)
-        elif kind == "step":
-            rows = parse_step_price_rows_from_xlsx(path)
-        elif kind == "bridge_pile":
-            rows = parse_bridge_pile_price_rows_from_xlsx(path)
-        elif kind == "pile":
-            rows = parse_pile_price_rows_from_xlsx(path)
-            if any("ФБС" in str(row[0]).upper() for row in rows):
-                raise PriceDeskError(MSG_NOT_PILE)
-        elif kind == "composite_pile":
-            try:
-                rows = parse_composite_pile_price_rows_from_xlsx(path)
-            except CompositePilePriceImportError as exc:
-                raise PriceDeskError(str(exc)) from exc
-        else:
-            raise PriceDeskError(MSG_UNKNOWN_KIND)
+        try:
+            if kind == "plates":
+                if not has_nikita_column(path):
+                    raise PriceDeskError(MSG_NO_NIKITA)
+                rows = parse_plate_nikita_rows(path)
+            elif kind == "fbs":
+                rows = parse_fbs_price_rows_from_xlsx(path)
+            elif kind == "march":
+                rows = parse_march_price_rows_from_xlsx(path)
+            elif kind == "step":
+                rows = parse_step_price_rows_from_xlsx(path)
+            elif kind == "bridge_pile":
+                rows = parse_bridge_pile_price_rows_from_xlsx(path)
+            elif kind == "pile":
+                rows = parse_pile_price_rows_from_xlsx(path)
+                if any("ФБС" in str(row[0]).upper() for row in rows):
+                    raise PriceDeskError(MSG_NOT_PILE)
+            elif kind == "composite_pile":
+                try:
+                    rows = parse_composite_pile_price_rows_from_xlsx(path)
+                except CompositePilePriceImportError as exc:
+                    raise PriceDeskError(str(exc)) from exc
+            else:
+                raise PriceDeskError(MSG_UNKNOWN_KIND)
+        except PriceValidationError as exc:
+            raise PriceDeskError(str(exc), status_code=422) from exc
         if not rows:
             raise PriceDeskError(MSG_EMPTY_ROWS)
         return rows
