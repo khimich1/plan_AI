@@ -42,6 +42,7 @@ from core.march_price_db import (
 from core.price_validation import PriceValidationError
 from core.pile_price_db import (
     import_pile_prices_from_xlsx,
+    is_valid_solid_pile_mark,
     init_pile_prices_schema,
     parse_pile_price_rows_from_xlsx,
 )
@@ -208,8 +209,13 @@ class PriceDeskService:
                 rows = parse_bridge_pile_price_rows_from_xlsx(path)
             elif kind == "pile":
                 rows = parse_pile_price_rows_from_xlsx(path)
-                if any("ФБС" in str(row[0]).upper() for row in rows):
-                    raise PriceDeskError(MSG_NOT_PILE)
+                bad_marks = list(
+                    dict.fromkeys(
+                        str(row[0]) for row in rows if not is_valid_solid_pile_mark(str(row[0]))
+                    )
+                )
+                if bad_marks:
+                    raise PriceDeskError(f"{MSG_NOT_PILE}: {', '.join(bad_marks[:10])}")
             elif kind == "composite_pile":
                 try:
                     rows = parse_composite_pile_price_rows_from_xlsx(path)

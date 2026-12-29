@@ -319,3 +319,28 @@ def test_preview_rejects_zero_and_negative_prices_for_pile_march_step(
     with pytest.raises(PriceDeskError) as exc_info:
         svc.preview(xlsx_path.read_bytes(), filename)
     assert exc_info.value.status_code == 422
+
+
+def test_pile_preview_rejects_foreign_marks(tmp_path: Path) -> None:
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Прайс"
+    ws.append([None, "Наименование", "B15", "B20"])
+    ws.append([1, "ЛС11", 4500.0, 4600.0])
+    ws.append([2, "C8-35T1", 35293.12, 36000.0])
+    ws.append([3, "1ЛМ 27-11-14-4", 22000.0, 23000.0])
+    ws.append([4, "С 50.30-ВС.1", 11000.0, 11500.0])
+    ws.append([5, "ФБС 9.3.6-Т", 1640.75, 1731.47])
+    filename = "Прайс цельных свай 01.12.2026.xlsx"
+    xlsx_path = tmp_path / filename
+    wb.save(xlsx_path)
+
+    svc = PriceDeskService(str(tmp_path / "pb.db"))
+    with pytest.raises(PriceDeskError) as exc_info:
+        svc.preview(xlsx_path.read_bytes(), filename)
+    assert exc_info.value.status_code == 422
+    msg = str(exc_info.value)
+    for bad_mark in ("ЛС11", "C8-35T1", "1ЛМ 27-11-14-4", "С 50.30-ВС.1", "ФБС 9.3.6-Т"):
+        assert bad_mark in msg, f"Expected {bad_mark!r} in error message: {msg!r}"

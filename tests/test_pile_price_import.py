@@ -146,3 +146,46 @@ def test_get_pile_price_dotted_load_matches_hyphen(tmp_path: Path) -> None:
     assert get_pile_price("С60.30.6", "B22_5", str(db_path)) == 13324.88
     assert get_pile_price("С30.30.6", "B22_5", str(db_path)) == 7088.46
     assert get_pile_price("C60.30.6", "B22_5", str(db_path)) == 13324.88
+
+
+def test_pile_mark_validator_accepts_all_canonical_pile_marks() -> None:
+    import json
+    from core.pile_price_db import is_valid_solid_pile_mark
+
+    valid_samples = [
+        "С30.15",
+        "С40.20-3",
+        "С60.30-6",
+        "С120.40-12.1",
+        "С7.50-ТАIII-1",
+        "С 60.30-8",
+        "C60.30-6",
+        "СНС 100.35",
+        "СГ 140.35",
+        "СГС 80.35",
+        'Тип "А" С120.35-13',
+        'Тип"Б"С150.35-13',
+        "CВ-1",
+        "свая-колонна",
+    ]
+    for mark in valid_samples:
+        assert is_valid_solid_pile_mark(mark), f"Expected valid solid pile mark: {mark!r}"
+
+    invalid_samples = [
+        "ЛС11",
+        "ЛС 12",
+        "C8-35T1",
+        "С15-35Т7",
+        "1ЛМ 27-11-14-4",
+        "С 50.30-ВС.1",
+        "С80.30-НС.1",
+        "ФБС 9.3.6-Т",
+        "ПБ 60-12-8",
+    ]
+    for mark in invalid_samples:
+        assert not is_valid_solid_pile_mark(mark), f"Expected invalid solid pile mark: {mark!r}"
+
+    norm_path = Path(__file__).resolve().parents[1] / "core" / "pile_cost_norm.json"
+    norm_rows = json.loads(norm_path.read_text(encoding="utf-8"))["rows"]
+    rejected = sorted({str(r["mark"]) for r in norm_rows if not is_valid_solid_pile_mark(str(r["mark"]))})
+    assert not rejected, f"Rejected real norm marks: {rejected}"

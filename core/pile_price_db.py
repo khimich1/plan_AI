@@ -72,6 +72,37 @@ def _grade_code_from_header(value) -> Optional[str]:
     return grade_code_from_value(value)
 
 
+
+_SOLID_PILE_STD_RE = re.compile(r"^[СC]\s*\d+\.\d+")
+_SOLID_PILE_SPECIAL_RE = re.compile(
+    r'^(?:(?:СГ|СГС|СНС)\s*\d+\.\d+|ТИП\s*["«]?[АБAB]["»]?\s*[СC]\s*\d+\.\d+|[СC][ВB]-\d+|СВАЯ-КОЛОННА)',
+    re.IGNORECASE,
+)
+_FOREIGN_STEP_RE = re.compile(r"(?:^|[^А-ЯA-Z])ЛС\s*\d", re.IGNORECASE)
+_FOREIGN_COMPOSITE_RE = re.compile(r"-(?:ВС|НС)", re.IGNORECASE)
+_FOREIGN_BRIDGE_RE = re.compile(r"^[СC]\s*\d+-\d+[ТT]\d*", re.IGNORECASE)
+_FOREIGN_PLATE_RE = re.compile(r"(?:^|\s)ПБ\s*\d", re.IGNORECASE)
+
+
+def is_valid_solid_pile_mark(mark: str) -> bool:
+    """Проверяет, что марка относится к цельным сваям, а не к чужим группам (Q41)."""
+    text = str(mark or "").strip()
+    if not text:
+        return False
+    upper = text.upper()
+    if "ФБС" in upper or "ЛМ" in upper:
+        return False
+    if _FOREIGN_STEP_RE.search(upper):
+        return False
+    if _FOREIGN_COMPOSITE_RE.search(upper):
+        return False
+    if _FOREIGN_BRIDGE_RE.match(upper):
+        return False
+    if _FOREIGN_PLATE_RE.search(upper):
+        return False
+    return bool(_SOLID_PILE_STD_RE.match(text) or _SOLID_PILE_SPECIAL_RE.match(text))
+
+
 def _is_pile_data_row(name: str) -> bool:
     mark = str(name or "").strip()
     if not mark or mark in {"-", "—", "–"}:
@@ -81,7 +112,7 @@ def _is_pile_data_row(name: str) -> bool:
         return False
     if "СЕЧЕНИЕ" in upper or "НАГРУЗК" in upper:
         return False
-    return bool(re.search(r"[СC]", mark, re.IGNORECASE)) or "ТИП" in upper
+    return bool(re.search(r"[СC]", mark, re.IGNORECASE)) or "ТИП" in upper or "ЛМ" in upper
 
 
 def _find_price_sheet_name(xlsx_path: str, preferred_sheet: Optional[str]) -> Optional[str]:
