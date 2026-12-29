@@ -111,7 +111,7 @@ def _upload(
     client,
     *,
     filename: str,
-    content: bytes = b"xls-bytes",
+    content: bytes = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1xls-bytes",
     params: dict | None = None,
     data: dict | None = None,
 ):
@@ -165,7 +165,6 @@ def test_mixed_filename_without_product_kind_returns_422(client, mock_parse) -> 
     response = _upload(
         client,
         filename="Прайс ЛМ, ЛП, ЛС.xls",
-        content=b"xls-bytes",
     )
     assert response.status_code == 422
     detail = response.json()["detail"]
@@ -235,3 +234,33 @@ def test_import_closes_matching_demand_keeps_neighbor(
     marks = {item.mark for item in tasks.to_create_1c}
     assert MARK not in marks
     assert neighbor in marks
+
+
+def test_import_1c_rejects_broken_xls_and_xlsx_without_leaking_exc(
+    client: CsrfAwareTestClient,
+) -> None:
+    import io
+    import zipfile
+
+    empty_zip_buf = io.BytesIO()
+    with zipfile.ZipFile(empty_zip_buf, "w"):
+        pass
+    empty_zip = empty_zip_buf.getvalue()
+
+    cases = [
+        ("Прайс сваи garbage.xls", b"not an ole file"),
+        ("Прайс сваи ole_trunc.xls", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1truncated"),
+        ("Прайс сваи garbage.xlsx", b"not a zip at all"),
+        ("Прайс сваи emptyzip.xlsx", empty_zip),
+    ]
+    forbidden = ("Unsupported format", "Expected BOF", "xlrd", "openpyxl", "Traceback", "BadZipFile")
+    for filename, payload in cases:
+        resp = client.post(
+            "/api/v1/nomenclature/import-1c",
+            files={"file": (filename, payload, "application/octet-stream")},
+            cookies=_admin(),
+        )
+        assert resp.status_code == 422, f"{filename}: got {resp.status_code} {resp.text}"
+        detail = str(resp.json().get("detail", ""))
+        for token in forbidden:
+            assert token not in detail, f"{filename}: leaked {token!r} in {detail!r}"

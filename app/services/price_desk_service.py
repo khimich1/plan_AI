@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import logging
+import zipfile
 import sqlite3
 import tempfile
 from pathlib import Path
@@ -39,7 +41,10 @@ from core.march_price_db import (
     init_march_prices_schema,
     parse_march_price_rows_from_xlsx,
 )
-from core.price_validation import PriceValidationError
+from openpyxl.utils.exceptions import InvalidFileException
+from xlrd import XLRDError
+
+from core.price_validation import PriceValidationError, assert_excel_magic_bytes
 from core.pile_price_db import (
     import_pile_prices_from_xlsx,
     is_valid_solid_pile_mark,
@@ -68,6 +73,8 @@ MSG_SHA_MISMATCH = "файл не тот, что в превью"
 MSG_NEED_SHA = "укажите file_sha256 с превью"
 MSG_EMPTY_ROWS = "не удалось прочитать цены с листа «Прайс»"
 MSG_NOT_PILE = "имя файла и содержимое не совпали: это не прайс цельных свай"
+_log = logging.getLogger(__name__)
+
 MSG_EMPTY_FILE = "Пустой файл."
 MSG_NOT_EXCEL = "Нужен файл Excel (.xls или .xlsx)"
 
@@ -169,6 +176,18 @@ class PriceDeskService:
             raise PriceDeskError(MSG_EMPTY_FILE)
         name = _safe_upload_name(filename)
         _assert_excel_name(name)
+        try:
+            assert_excel_magic_bytes(file_bytes, name)
+        except PriceDeskError:
+            raise
+        except PriceValidationError as exc:
+            raise PriceDeskError(str(exc), status_code=422) from exc
+        except (zipfile.BadZipFile, InvalidFileException, XLRDError, KeyError, EOFError, OSError, ValueError) as exc:
+            _log.warning("price_desk: failed to parse Excel file %s", path, exc_info=True)
+            raise PriceDeskError(
+                "Не удалось прочитать файл Excel: файл повреждён или имеет неверный формат",
+                status_code=422,
+            ) from exc
         digest = file_sha256(file_bytes)
         if expected_sha256 is not None and digest != expected_sha256:
             raise PriceDeskError(MSG_SHA_MISMATCH, status_code=409)
@@ -192,9 +211,9 @@ class PriceDeskService:
             return preview
 
     def _parse_and_validate(self, kind: PriceDeskKind, path: str) -> Sequence[tuple]:
-        if find_price_sheet_name(path) is None:
-            raise PriceDeskError(MSG_NO_SHEET)
         try:
+            if find_price_sheet_name(path) is None:
+                raise PriceDeskError(MSG_NO_SHEET)
             if kind == "plates":
                 if not has_nikita_column(path):
                     raise PriceDeskError(MSG_NO_NIKITA)
@@ -223,8 +242,24 @@ class PriceDeskService:
                     raise PriceDeskError(str(exc)) from exc
             else:
                 raise PriceDeskError(MSG_UNKNOWN_KIND)
+        except PriceDeskError:
+            raise
         except PriceValidationError as exc:
             raise PriceDeskError(str(exc), status_code=422) from exc
+        except (
+            zipfile.BadZipFile,
+            InvalidFileException,
+            XLRDError,
+            KeyError,
+            EOFError,
+            OSError,
+            ValueError,
+        ) as exc:
+            _log.warning("price_desk: failed to parse Excel file %s", path, exc_info=True)
+            raise PriceDeskError(
+                "Не удалось прочитать файл Excel: файл повреждён или имеет неверный формат",
+                status_code=422,
+            ) from exc
         if not rows:
             raise PriceDeskError(MSG_EMPTY_ROWS)
         return rows

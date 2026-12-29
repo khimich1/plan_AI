@@ -9,12 +9,15 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import xlrd
 from xlrd import XLRDError
+
+_log = logging.getLogger(__name__)
 
 SHEET_NAME = "Прайс-лист"
 
@@ -56,12 +59,14 @@ def parse_pricelist_xls(path: Path | str) -> list[PricelistRow]:
     try:
         book = xlrd.open_workbook(filename=str(file_path), formatting_info=False)
     except XLRDError as exc:
+        _log.warning("pricelist_1c_parser: xlrd error for %s", file_path.name, exc_info=True)
         raise Pricelist1CFormatError(_open_error_message(exc)) from exc
     except Exception as exc:
         if isinstance(exc, (FileNotFoundError, Pricelist1CFormatError)):
             raise
+        _log.warning("pricelist_1c_parser: unexpected error for %s", file_path.name, exc_info=True)
         raise Pricelist1CFormatError(
-            f"{_FORMAT_PREFIX}: не удалось прочитать файл ({exc})"
+            f"{_FORMAT_PREFIX}: файл повреждён или имеет неверный формат"
         ) from exc
     return _parse_pricelist_book(book, file_path.name)
 
@@ -125,7 +130,7 @@ def _open_error_message(exc: BaseException) -> str:
     text = str(exc).lower()
     if "xlsx" in text:
         return f"{_FORMAT_PREFIX}: нужен файл .xls (выгрузка 1С), не .xlsx"
-    return f"{_FORMAT_PREFIX}: не удалось прочитать файл ({exc})"
+    return f"{_FORMAT_PREFIX}: файл повреждён или имеет неверный формат"
 
 
 def _as_str(value: Any) -> str:

@@ -30,6 +30,7 @@ from core.nomenclature_sync import (
 )
 from core.plate_card_import import PlateCardReport, apply_plate_cards
 from core.price_import_queue import extract_mark_for_kind
+from core.price_validation import PriceValidationError, assert_excel_magic_bytes
 from core.price_queue_db import ensure_schema as ensure_price_queue_schema
 from core.price_queue_db import upsert_unmatched
 from core.pricelist_1c_parser import Pricelist1CFormatError, PricelistRow, parse_pricelist_xls
@@ -90,6 +91,10 @@ class NomenclatureImportService:
         if not file_bytes:
             raise NomenclatureImportError(_MSG_EMPTY)
         safe_name = _safe_upload_name(filename)
+        try:
+            assert_excel_magic_bytes(file_bytes, safe_name)
+        except PriceValidationError as exc:
+            raise NomenclatureImportError(f"это не выгрузка Прайс-лист 1С: {exc}") from exc
         with tempfile.TemporaryDirectory(prefix="nomenclature-1c-") as tmp:
             path = Path(tmp) / safe_name
             path.write_bytes(file_bytes)
@@ -113,6 +118,10 @@ class NomenclatureImportService:
         if not file_bytes:
             raise NomenclatureImportError(_MSG_EMPTY)
         safe_name = _safe_upload_name(filename, default="upload.xlsx")
+        try:
+            assert_excel_magic_bytes(file_bytes, safe_name)
+        except PriceValidationError as exc:
+            raise NomenclatureImportError(str(exc)) from exc
         with tempfile.TemporaryDirectory(prefix="nomenclature-1c-") as tmp:
             path = Path(tmp) / safe_name
             path.write_bytes(file_bytes)

@@ -261,3 +261,34 @@ def test_manager_forbidden_on_1c_import(client: CsrfAwareTestClient) -> None:
         cookies=_manager(),
     )
     assert response.status_code == 403, response.text
+
+
+def test_preview_rejects_broken_and_spoofed_excel_with_422(
+    client: CsrfAwareTestClient,
+) -> None:
+    import io
+    import zipfile
+
+    empty_zip_buf = io.BytesIO()
+    with zipfile.ZipFile(empty_zip_buf, "w"):
+        pass
+    empty_zip = empty_zip_buf.getvalue()
+
+    cases = [
+        ("Прайс цельных свай garbage.xlsx", b"not a zip at all"),
+        ("Прайс цельных свай pdf.xlsx", b"%PDF-1.7\n%fake pdf body"),
+        ("Прайс цельных свай trunc.xlsx", b"PK\x03\x04 not really a zip"),
+        ("Прайс цельных свай emptyzip.xlsx", empty_zip),
+        ("Прайс цельных свай garbage.xls", b"not an ole file"),
+    ]
+    forbidden = ("BadZipFile", "openpyxl", "xlrd", "Traceback", "File is not a zip")
+    for filename, payload in cases:
+        resp = client.post(
+            "/api/v1/prices/preview",
+            files={"file": (filename, payload, "application/octet-stream")},
+            cookies=_economist(),
+        )
+        assert resp.status_code == 422, f"{filename}: got {resp.status_code} {resp.text}"
+        detail = str(resp.json().get("detail", ""))
+        for token in forbidden:
+            assert token not in detail, f"{filename}: leaked {token!r} in {detail!r}"
