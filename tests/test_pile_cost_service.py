@@ -31,11 +31,11 @@ _NORM_ROWS = json.loads(_NORM_PATH.read_text(encoding="utf-8"))["rows"]
 _EXCLUDED_MARK = "С130.35-13А**"
 _S30 = "С30.20-3"
 _S30_BUYER = {
-    "B15": 3513.2818728,
-    "B20": 3538.3051464,
-    "B22_5": 3559.5848256,
-    "B25": 3580.8645048,
-    "B30_granite": 3655.4166552,
+    "B15": 3788.1229823999997,
+    "B20": 3816.3348772799995,
+    "B22_5": 3838.1694344399993,
+    "B25": 3860.0039915999996,
+    "B30_granite": 3950.22537792,
 }
 _TOLERANCE = 0.01
 _INPUT_TABLES = (
@@ -178,6 +178,12 @@ def test_preview_does_not_change_pile_prices(tmp_path: Path) -> None:
 def test_preview_without_article_price_writes_nothing(tmp_path: Path) -> None:
     db_path = _db(tmp_path)
     load_pile_cost_inputs(db_path)
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("DELETE FROM pile_cost_article_price WHERE article = 'wire_4_8'")
+        conn.commit()
+    finally:
+        conn.close()
     _seed_pile_prices(
         db_path,
         [(_EXCLUDED_MARK, "B15", 60980.85, "2026-10-06", "2026-10-06T12:00:00")],
@@ -195,6 +201,12 @@ def test_preview_without_article_price_writes_nothing(tmp_path: Path) -> None:
 def test_apply_without_article_price_writes_nothing(tmp_path: Path) -> None:
     db_path = _db(tmp_path)
     inputs = load_pile_cost_inputs(db_path)
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("DELETE FROM pile_cost_article_price WHERE article = 'wire_4_8'")
+        conn.commit()
+    finally:
+        conn.close()
     _seed_pile_prices(
         db_path,
         [(_EXCLUDED_MARK, "B15", 60980.85, "2026-10-06", "2026-10-06T12:00:00")],
@@ -263,7 +275,7 @@ def test_stale_sha_after_cement_change_does_not_write(tmp_path: Path) -> None:
 def test_apply_writes_s30_prices_and_keeps_mark_outside_norm(tmp_path: Path) -> None:
     db_path = _db(tmp_path)
     inputs = _with_norm_articles(db_path)
-    assert inputs.prices.unit_price(ARTICLE_CEMENT) == 7.54
+    assert inputs.prices.unit_price(ARTICLE_CEMENT) == 7.75
     expected = {
         grade: _formula_price(_norm_row(_S30, grade), inputs) for grade in GRADE_CODES
     }
@@ -348,3 +360,22 @@ def test_diff_threshold_and_example_limit(tmp_path: Path) -> None:
     assert preview.examples.missing[0].key == f"{_EXCLUDED_MARK} / B15"
     assert preview.examples.missing[0].old_price == 100.0
     assert preview.examples.missing[0].new_price is None
+
+
+def test_preview_on_clean_db_succeeds_and_matches_golden_c60_30_6(tmp_path: Path) -> None:
+    db_path = _db(tmp_path)
+    service = PileCostService(db_path)
+
+    preview = service.preview()
+    assert preview.new == len(_NORM_ROWS)
+    assert preview.changed == 0
+    assert preview.missing == 0
+
+    view = service.view("С60.30-6")
+    assert view.breakdown is not None
+    by_grade = {item.concrete_grade: item.buyer_price for item in view.breakdown.grades}
+    assert by_grade["B15"] == pytest.approx(13697.80, abs=0.01)
+    assert by_grade["B20"] == pytest.approx(13819.55, abs=0.01)
+    assert by_grade["B22_5"] == pytest.approx(13913.77, abs=0.01)
+    assert by_grade["B25"] == pytest.approx(14008.00, abs=0.01)
+    assert by_grade["B30_granite"] == pytest.approx(14397.34, abs=0.01)

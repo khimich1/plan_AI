@@ -30,27 +30,46 @@ from core.pile_cost import (
 from core.pile_price_db import GRADE_CODES
 from core.price_db import DEFAULT_DB, _connect
 
-# Сырьё и расходы — таблица стартовых ручек в спеке.
-# Четыре цены металла — руб/кг того же файла, уже зафиксированные формулой.
-# Другие диаметры в спеке не названы, поэтому в старт не подставляются.
+# Стартовые цены сырья и всех 24 статей металла из эталонного 06_svai_celnye.xlsx
+# (лист «Цены», руб/кг) и рецепты бетона (лист «Расход30х30», кг/м³).
 _DEFAULT_ARTICLE_PRICES: dict[str, float] = {
-    ARTICLE_CEMENT: 7.54,
-    ARTICLE_CRUSHED_20: 1.80,
-    ARTICLE_CRUSHED_5: 1.97,
-    ARTICLE_SAND: 0.66,
-    ARTICLE_ADDITIVE: 59.0,
-    ARTICLE_WIRE_5: 72.7,
-    ARTICLE_AI_10: 50.57,
-    ARTICLE_A500C_10: 51.39,
-    ARTICLE_A500C_12: 51.39,
+    ARTICLE_CEMENT: 7.75,
+    ARTICLE_CRUSHED_20: 2.07,
+    ARTICLE_CRUSHED_5: 2.32,
+    ARTICLE_SAND: 0.71,
+    ARTICLE_ADDITIVE: 61.95,
+    "a500c_8": 65.15,
+    ARTICLE_A500C_10: 63.86,
+    ARTICLE_A500C_12: 66.87,
+    "a500c_14": 59.98770491803279,
+    "a500c_16": 59.98770491803279,
+    "a500c_18": 59.98770491803279,
+    "a500c_20": 59.98770491803279,
+    "a500c_22": 59.98770491803279,
+    "a500c_25": 59.98770491803279,
+    "a500c_28": 59.98770491803279,
+    "ai_6": 66.87295081967214,
+    "ai_8": 64.29098360655738,
+    ARTICLE_AI_10: 64.29098360655738,
+    "ai_12": 66.44262295081968,
+    "ai_14": 63.860655737704924,
+    "ai_16": 63.860655737704924,
+    "ai_18": 63.860655737704924,
+    "ai_20": 63.860655737704924,
+    "ai_22": 63.860655737704924,
+    "ai_25": 63.860655737704924,
+    "aiii_10": 71.26229508196721,
+    "wire_3": 78.06,
+    "wire_4_8": 78.06,
+    ARTICLE_WIRE_5: 78.06,
 }
 
 _DEFAULT_RECIPES: dict[str, Recipe] = {
-    "B15": Recipe(cement_kg_m3=320, sand_kg_m3=990, crushed_kg_m3=950),
-    "B20": Recipe(cement_kg_m3=340, sand_kg_m3=950, crushed_kg_m3=950),
-    "B22_5": Recipe(cement_kg_m3=355, sand_kg_m3=940, crushed_kg_m3=950),
-    "B25": Recipe(cement_kg_m3=370, sand_kg_m3=930, crushed_kg_m3=950),
-    "B30_granite": Recipe(cement_kg_m3=400, sand_kg_m3=920, crushed_kg_m3=950),
+    "B15": Recipe(cement_kg_m3=300, sand_kg_m3=990, crushed_kg_m3=950),
+    "B20": Recipe(cement_kg_m3=320, sand_kg_m3=970, crushed_kg_m3=950),
+    "B22_5": Recipe(cement_kg_m3=335, sand_kg_m3=960, crushed_kg_m3=950),
+    "B25": Recipe(cement_kg_m3=350, sand_kg_m3=950, crushed_kg_m3=950),
+    "B30_granite": Recipe(cement_kg_m3=380, sand_kg_m3=940, crushed_kg_m3=950),
 }
 
 _DEFAULT_OVERHEAD = Overhead(general=3186, payroll=3400, forming=40, other=606)

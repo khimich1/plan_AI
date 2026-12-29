@@ -34,19 +34,19 @@ _S30 = "С30.20-3"
 _S40 = "С40.30-1"
 _EXCLUDED = "С130.35-13А**"
 _S30_B15 = {
-    "materials_rub": 1431.4179,
-    "expenses_rub": 968.3648,
-    "cost": 2399.7827,
-    "buyer_price": 3513.2818728,
+    "materials_rub": 1619.1508983606557,
+    "expenses_rub": 968.3648000000001,
+    "cost": 2587.5156983606557,
+    "buyer_price": 3788.1229823999997,
 }
 _S30_BUYER = {
-    "B15": 3513.2818728,
-    "B20": 3538.3051464,
-    "B22_5": 3559.5848256,
-    "B25": 3580.8645048,
-    "B30_granite": 3655.4166552,
+    "B15": 3788.1229823999997,
+    "B20": 3816.3348772799995,
+    "B22_5": 3838.1694344399993,
+    "B25": 3860.0039915999996,
+    "B30_granite": 3950.22537792,
 }
-_S40_B15_BUYER = 9033.108758784
+_S40_B15_BUYER = 9614.500560432
 _TOLERANCE = 0.01
 
 _NORM_PATH = Path(__file__).resolve().parents[1] / "core" / "pile_cost_norm.json"
@@ -234,7 +234,7 @@ def test_get_returns_handles_and_brief_mark_list(
     body = response.json()
     assert len(body["inputs_sha256"]) == 64
     cement = next(item for item in body["inputs"]["prices"] if item["article"] == "cement")
-    assert cement["price"] == 7.54
+    assert cement["price"] == 7.75
     assert [item["concrete_grade"] for item in body["inputs"]["recipes"]] == list(GRADE_CODES)
     assert body["breakdown"] is None
     assert len(body["marks"]) == len(_NORM_MARKS)
@@ -245,8 +245,8 @@ def test_get_returns_handles_and_brief_mark_list(
     assert summary["section_cm"] == 20
     assert [item["concrete_grade"] for item in summary["grades"]] == list(GRADE_CODES)
     assert _grade(summary, "B15")["buyer_price"] == pytest.approx(_S30_B15["buyer_price"], abs=_TOLERANCE)
-    unpriced = next(item for item in body["marks"] if item["mark"] == "С30.15")
-    assert _grade(unpriced, "B15")["buyer_price"] is None
+    priced_small = next(item for item in body["marks"] if item["mark"] == "С30.15")
+    assert _grade(priced_small, "B15")["buyer_price"] > 0
     assert _pile_rows(desk_env) is None
 
 
@@ -284,6 +284,13 @@ def test_get_unknown_mark_404(client: CsrfAwareTestClient) -> None:
 def test_get_unpriced_mark_422_writes_nothing(
     client: CsrfAwareTestClient, desk_env: Path
 ) -> None:
+    client.get(PILE, cookies=_economist())
+    conn = sqlite3.connect(desk_env)
+    try:
+        conn.execute("DELETE FROM pile_cost_article_price WHERE article = 'wire_4_8'")
+        conn.commit()
+    finally:
+        conn.close()
     response = client.get(PILE, params={"mark": "С30.15"}, cookies=_economist())
     assert response.status_code == 422
     assert "wire_4_8" in response.json()["detail"]
@@ -330,7 +337,7 @@ def test_put_rejects_non_positive_price_and_negative_recipe(
     assert "отрицательн" in rejected_recipe.json()["detail"]
     kept = client.get(PILE, cookies=_economist())
     cement = next(item for item in kept.json()["inputs"]["prices"] if item["article"] == "cement")
-    assert cement["price"] == 7.54
+    assert cement["price"] == 7.75
     assert _pile_rows(desk_env) is None
 
 
@@ -354,7 +361,7 @@ def test_put_rejects_volume_and_rebar_kg(
         for item in client.get(PILE, cookies=_economist()).json()["inputs"]["prices"]
         if item["article"] == "cement"
     )
-    assert cement["price"] == 7.54
+    assert cement["price"] == 7.75
 
 
 def test_preview_does_not_update_pile_prices(
@@ -381,6 +388,12 @@ def test_preview_without_metal_prices_422_writes_nothing(
     client: CsrfAwareTestClient, desk_env: Path
 ) -> None:
     client.get(PILE, cookies=_economist())
+    conn = sqlite3.connect(desk_env)
+    try:
+        conn.execute("DELETE FROM pile_cost_article_price WHERE article = 'wire_4_8'")
+        conn.commit()
+    finally:
+        conn.close()
     _seed_pile(desk_env, [(_EXCLUDED, "B15", 100.0, "2026-10-06", "2026-10-06T12:00:00")])
     before = _pile_rows(desk_env)
     preview = client.post(PREVIEW, cookies=_economist())

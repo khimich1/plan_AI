@@ -30,11 +30,11 @@ from core.pile_cost_inputs import (
 from core.pile_price_db import GRADE_CODES, init_pile_prices_schema
 
 _SPEC_RECIPES = {
-    "B15": Recipe(cement_kg_m3=320, sand_kg_m3=990, crushed_kg_m3=950),
-    "B20": Recipe(cement_kg_m3=340, sand_kg_m3=950, crushed_kg_m3=950),
-    "B22_5": Recipe(cement_kg_m3=355, sand_kg_m3=940, crushed_kg_m3=950),
-    "B25": Recipe(cement_kg_m3=370, sand_kg_m3=930, crushed_kg_m3=950),
-    "B30_granite": Recipe(cement_kg_m3=400, sand_kg_m3=920, crushed_kg_m3=950),
+    "B15": Recipe(cement_kg_m3=300, sand_kg_m3=990, crushed_kg_m3=950),
+    "B20": Recipe(cement_kg_m3=320, sand_kg_m3=970, crushed_kg_m3=950),
+    "B22_5": Recipe(cement_kg_m3=335, sand_kg_m3=960, crushed_kg_m3=950),
+    "B25": Recipe(cement_kg_m3=350, sand_kg_m3=950, crushed_kg_m3=950),
+    "B30_granite": Recipe(cement_kg_m3=380, sand_kg_m3=940, crushed_kg_m3=950),
 }
 
 _INPUT_TABLES = (
@@ -120,15 +120,15 @@ def test_migration_creates_empty_input_tables_and_skips_pile_prices(tmp_path: Pa
 def test_first_read_seeds_spec_handles(tmp_path: Path) -> None:
     loaded = load_pile_cost_inputs(_db(tmp_path))
 
-    assert loaded.prices.unit_price(ARTICLE_CEMENT) == 7.54
-    assert loaded.prices.unit_price(ARTICLE_CRUSHED_20) == 1.80
-    assert loaded.prices.unit_price(ARTICLE_CRUSHED_5) == 1.97
-    assert loaded.prices.unit_price(ARTICLE_SAND) == 0.66
-    assert loaded.prices.unit_price(ARTICLE_ADDITIVE) == 59
-    assert loaded.prices.unit_price(ARTICLE_WIRE_5) == 72.7
-    assert loaded.prices.unit_price(ARTICLE_AI_10) == 50.57
-    assert loaded.prices.unit_price(ARTICLE_A500C_10) == 51.39
-    assert loaded.prices.unit_price(ARTICLE_A500C_12) == 51.39
+    assert loaded.prices.unit_price(ARTICLE_CEMENT) == 7.75
+    assert loaded.prices.unit_price(ARTICLE_CRUSHED_20) == 2.07
+    assert loaded.prices.unit_price(ARTICLE_CRUSHED_5) == 2.32
+    assert loaded.prices.unit_price(ARTICLE_SAND) == 0.71
+    assert loaded.prices.unit_price(ARTICLE_ADDITIVE) == 61.95
+    assert loaded.prices.unit_price(ARTICLE_WIRE_5) == 78.06
+    assert loaded.prices.unit_price(ARTICLE_AI_10) == pytest.approx(64.29098360655738)
+    assert loaded.prices.unit_price(ARTICLE_A500C_10) == 63.86
+    assert loaded.prices.unit_price(ARTICLE_A500C_12) == 66.87
     assert loaded.overhead == Overhead(general=3186, payroll=3400, forming=40, other=606)
     assert set(loaded.recipes) == set(GRADE_CODES)
     for grade in GRADE_CODES:
@@ -145,7 +145,7 @@ def test_reread_returns_saved_cement_without_reset(tmp_path: Path) -> None:
 
     assert again.prices.unit_price(ARTICLE_CEMENT) == 8.25
     assert third.prices.unit_price(ARTICLE_CEMENT) == 8.25
-    assert again.prices.unit_price(ARTICLE_SAND) == 0.66
+    assert again.prices.unit_price(ARTICLE_SAND) == 0.71
     assert again.recipes["B15"] == _SPEC_RECIPES["B15"]
     assert again.overhead.general == 3186
 
@@ -259,7 +259,7 @@ def test_incomplete_recipe_is_rejected(tmp_path: Path) -> None:
             db_path,
         )
 
-    assert load_pile_cost_inputs(db_path).recipes["B25"].cement_kg_m3 == 370
+    assert load_pile_cost_inputs(db_path).recipes["B25"].cement_kg_m3 == 350
 
 
 def test_schema_check_rejects_non_positive_price_and_negative_recipe(tmp_path: Path) -> None:
@@ -281,3 +281,16 @@ def test_schema_check_rejects_non_positive_price_and_negative_recipe(tmp_path: P
             )
     finally:
         conn.close()
+
+
+def test_defaults_cover_all_norm_articles(tmp_path: Path) -> None:
+    import json
+
+    norm_path = Path(__file__).resolve().parents[1] / "core" / "pile_cost_norm.json"
+    norm_rows = json.loads(norm_path.read_text(encoding="utf-8"))["rows"]
+    norm_articles = {str(line["article"]) for row in norm_rows for line in row["lines"]}
+
+    loaded = load_pile_cost_inputs(_db(tmp_path))
+
+    missing = norm_articles - set(loaded.prices.prices)
+    assert not missing, f"В стартовых дефолтах отсутствуют статьи нормы: {sorted(missing)}"

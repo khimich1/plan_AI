@@ -21,7 +21,7 @@ from core.exceptions import PriceNotFoundError, UnpricedPlatesError
 from core.pile_price_db import import_pile_prices_from_xlsx
 
 _S30 = "С30.20-3"
-_S30_B15_BUYER = 3513.2818728
+_S30_B15_BUYER = 3788.1229823999997
 _OLD_S30_B15 = 1111.11
 _NORM_PATH = Path(__file__).resolve().parents[1] / "core" / "pile_cost_norm.json"
 
