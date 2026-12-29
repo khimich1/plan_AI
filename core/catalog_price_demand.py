@@ -15,6 +15,7 @@ from core.price_validation import validate_unit_price
 from core.step_price_db import normalize_step_mark
 
 STATE_OPEN = "open"
+STATE_PRICING = "pricing"
 STATE_PRICED = "priced"
 STATE_REFUSED = "refused"
 
@@ -72,7 +73,7 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
 
 
 def connect(db_path: str) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=30.0)
     conn.row_factory = sqlite3.Row
     ensure_schema(conn)
     return conn
@@ -145,6 +146,60 @@ def detach_kp(
             )
             continue
         _update_ids(conn, row.product_kind, row.cell_key, ids)
+
+
+def claim_open_cell(
+    conn: sqlite3.Connection,
+    product_kind: str,
+    cell_key: str,
+) -> tuple[DemandCell | None, str | None]:
+    """Атомарно переводит ячейку open -> pricing в короткой BEGIN IMMEDIATE транзакции.
+
+    Возвращает (cell, None) победителю или (None, existing_state) при отсутствии/конфликте.
+    """
+    prev_isolation = conn.isolation_level
+    if conn.in_transaction:
+        conn.commit()
+    conn.isolation_level = None
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            cur = conn.execute(
+                """
+                UPDATE catalog_price_demand
+                SET state = ?
+                WHERE product_kind = ? AND cell_key = ? AND state = ?
+                """,
+                (STATE_PRICING, product_kind, cell_key, STATE_OPEN),
+            )
+            if cur.rowcount == 1:
+                claimed = _get(conn, product_kind, cell_key)
+                conn.execute("COMMIT")
+                return claimed, None
+            existing = _get(conn, product_kind, cell_key)
+            conn.execute("COMMIT")
+            return None, (existing.state if existing is not None else None)
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+    finally:
+        conn.isolation_level = prev_isolation
+
+
+def release_claimed_cell(
+    conn: sqlite3.Connection,
+    product_kind: str,
+    cell_key: str,
+) -> None:
+    """Возвращает ячейку из pricing в open при ошибке до записи цены."""
+    conn.execute(
+        """
+        UPDATE catalog_price_demand
+        SET state = ?
+        WHERE product_kind = ? AND cell_key = ? AND state = ?
+        """,
+        (STATE_OPEN, product_kind, cell_key, STATE_PRICING),
+    )
 
 
 def mark_priced(

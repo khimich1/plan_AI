@@ -12,6 +12,10 @@ from app.services.guid_queue_sync import sync_guid_queue_with_kp
 from core.price_validation import PriceValidationError, validate_unit_price
 from core.catalog_price_demand import (
     STATE_OPEN,
+    STATE_PRICED,
+    STATE_PRICING,
+    claim_open_cell,
+    release_claimed_cell,
     DemandCell,
     cell_for_item,
     connect,
@@ -100,28 +104,45 @@ def apply_catalog_price(
         raise CatalogPriceDemandError(str(exc), status_code=422) from exc
     conn = connect(pb_db_path)
     try:
-        cell = get_cell(conn, product_kind, cell_key)
+        cell, existing_state = claim_open_cell(conn, product_kind, cell_key)
     finally:
         conn.close()
-    if cell is None or cell.state != STATE_OPEN:
+    if cell is None:
+        if existing_state in (STATE_PRICING, STATE_PRICED):
+            raise CatalogPriceDemandError(
+                "Цена по этой позиции уже обрабатывается или записана",
+                status_code=409,
+            )
         raise CatalogPriceDemandError("Задача не найдена", status_code=404)
-    write_kind_price(pb_db_path, product_kind, cell.parts(), float(price))
-    for kp_id in cell.kp_ids:
-        _reprice_waiting_kp(
-            kp_id,
-            product_kind=product_kind,
-            cell_key=cell_key,
-            catalog_price=float(price),
-            pb_db_path=pb_db_path,
-            plita_db_path=plita_db_path,
-        )
-    conn = connect(pb_db_path)
+    wrote_price = False
     try:
-        mark_priced(conn, product_kind, cell_key, float(price))
-        conn.commit()
-        updated = get_cell(conn, product_kind, cell_key)
-    finally:
-        conn.close()
+        write_kind_price(pb_db_path, product_kind, cell.parts(), float(price))
+        wrote_price = True
+        for kp_id in cell.kp_ids:
+            _reprice_waiting_kp(
+                kp_id,
+                product_kind=product_kind,
+                cell_key=cell_key,
+                catalog_price=float(price),
+                pb_db_path=pb_db_path,
+                plita_db_path=plita_db_path,
+            )
+        conn = connect(pb_db_path)
+        try:
+            mark_priced(conn, product_kind, cell_key, float(price))
+            conn.commit()
+            updated = get_cell(conn, product_kind, cell_key)
+        finally:
+            conn.close()
+    except BaseException:
+        if not wrote_price:
+            rel_conn = connect(pb_db_path)
+            try:
+                release_claimed_cell(rel_conn, product_kind, cell_key)
+                rel_conn.commit()
+            finally:
+                rel_conn.close()
+        raise
     if updated is None:
         raise CatalogPriceDemandError("Задача не найдена", status_code=404)
     return updated

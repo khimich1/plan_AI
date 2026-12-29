@@ -1211,3 +1211,151 @@ def test_apply_catalog_price_direct_rejects_inf_nan_and_huge(
 
     with pytest.raises(ValueError):
         write_kind_price(save_env["pb"], kind, {"mark": "С60.30-6", "concrete_grade": "B15"}, bad_price)
+
+
+def test_concurrent_apply_catalog_price_serializes_without_divergence(
+    save_env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+    from app.services.catalog_price_demand_service import CatalogPriceDemandError, apply_catalog_price
+    from core.catalog_price_demand import cell_for_item, connect, get_cell
+
+    monkeypatch.setattr(
+        "app.services.kp_guid_notify.notify_kp_guid_missing",
+        lambda **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        "app.services.catalog_price_demand_service.sync_guid_queue_with_kp",
+        lambda *_args, **_kwargs: None,
+    )
+    workflow, draft_id = _workflow_and_draft([_unpriced_pile()])
+    saved = workflow.save_draft(draft_id, mode="archive")
+    kp_id = int(saved["saved_offer"]["kp_id"])
+    pile = cell_for_item(_unpriced_pile())
+    assert pile is not None
+    kind, key, _label = pile
+
+    barrier = threading.Barrier(2)
+    results: list[tuple[str, object]] = []
+    lock = threading.Lock()
+
+    def worker(price: float) -> None:
+        barrier.wait()
+        try:
+            res = apply_catalog_price(
+                product_kind=kind,
+                cell_key=key,
+                price=price,
+                pb_db_path=save_env["pb"],
+                plita_db_path=save_env["plita"],
+            )
+            with lock:
+                results.append(("ok", (price, res)))
+        except CatalogPriceDemandError as exc:
+            with lock:
+                results.append(("err", (price, exc.status_code, str(exc))))
+        except Exception as exc:  # pragma: no cover - diagnostic for race failure
+            with lock:
+                results.append(("boom", (price, type(exc).__name__, str(exc))))
+
+    t1 = threading.Thread(target=worker, args=(5000.0,))
+    t2 = threading.Thread(target=worker, args=(7000.0,))
+    t1.start()
+    t2.start()
+    t1.join(timeout=15)
+    t2.join(timeout=15)
+
+    ok_items = [item for tag, item in results if tag == "ok"]
+    err_items = [item for tag, item in results if tag == "err"]
+    boom_items = [item for tag, item in results if tag == "boom"]
+    assert not boom_items, f"Unexpected exceptions: {boom_items}"
+    assert len(ok_items) == 1, f"Expected 1 winner, got results={results}"
+    assert len(err_items) == 1, f"Expected 1 conflict, got results={results}"
+    winner_price = ok_items[0][0]
+    assert err_items[0][1] == 409, f"Loser should get 409, got {err_items[0]}"
+
+    conn = connect(save_env["pb"])
+    try:
+        cell = get_cell(conn, kind, key)
+        assert cell is not None
+        assert cell.state == "priced"
+        assert cell.price == pytest.approx(winner_price)
+        pile_row = conn.execute(
+            "SELECT price FROM pile_prices WHERE mark = ? AND concrete_grade = ?",
+            (cell.parts()["mark"], cell.parts()["concrete_grade"]),
+        ).fetchone()
+        assert pile_row is not None
+        assert pile_row[0] == pytest.approx(winner_price)
+    finally:
+        conn.close()
+
+    with sqlite3.connect(save_env["plita"]) as pconn:
+        kp_price = pconn.execute(
+            "SELECT unit_price FROM kp_piles WHERE kp_id = ?", (kp_id,)
+        ).fetchone()
+        kp_status = pconn.execute(
+            "SELECT status FROM kp_meta WHERE kp_id = ?", (kp_id,)
+        ).fetchone()
+        assert kp_price is not None and kp_price[0] == pytest.approx(winner_price)
+        assert kp_status is not None and kp_status[0] == "в архиве"
+
+
+def test_apply_catalog_price_releases_claim_on_write_failure(
+    save_env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services import catalog_price_demand_service as svc
+    from core.catalog_price_demand import cell_for_item, connect, get_cell
+
+    monkeypatch.setattr(
+        "app.services.kp_guid_notify.notify_kp_guid_missing",
+        lambda **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        "app.services.catalog_price_demand_service.sync_guid_queue_with_kp",
+        lambda *_args, **_kwargs: None,
+    )
+    workflow, draft_id = _workflow_and_draft([_unpriced_pile()])
+    workflow.save_draft(draft_id, mode="archive")
+    pile = cell_for_item(_unpriced_pile())
+    assert pile is not None
+    kind, key, _label = pile
+
+    real_write = svc.write_kind_price
+    called = {"fail": True}
+
+    def flaky_write(*args, **kwargs):
+        if called["fail"]:
+            called["fail"] = False
+            raise RuntimeError("simulated disk error")
+        return real_write(*args, **kwargs)
+
+    monkeypatch.setattr(svc, "write_kind_price", flaky_write)
+
+    with pytest.raises(RuntimeError, match="simulated disk error"):
+        svc.apply_catalog_price(
+            product_kind=kind,
+            cell_key=key,
+            price=5500.0,
+            pb_db_path=save_env["pb"],
+            plita_db_path=save_env["plita"],
+        )
+
+    conn = connect(save_env["pb"])
+    try:
+        cell = get_cell(conn, kind, key)
+        assert cell is not None
+        assert cell.state == "open"
+    finally:
+        conn.close()
+
+    res = svc.apply_catalog_price(
+        product_kind=kind,
+        cell_key=key,
+        price=5500.0,
+        pb_db_path=save_env["pb"],
+        plita_db_path=save_env["plita"],
+    )
+    assert res.state == "priced"
+    assert res.price == pytest.approx(5500.0)
