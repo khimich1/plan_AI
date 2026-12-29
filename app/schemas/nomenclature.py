@@ -98,7 +98,7 @@ class CatalogPriceDemandRefuseRequest(BaseModel):
 
 class PriceQueueResolveRequest(BaseModel):
     guid: str
-    price: float = Field(..., gt=0, le=UNIT_PRICE_MAX, allow_inf_nan=False)
+    price: float = Field(..., le=UNIT_PRICE_MAX, allow_inf_nan=False)
 
 
 class PriceQueueResolveResponse(BaseModel):
