@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import logging
+import math
 from typing import NoReturn
 
 from fastapi import HTTPException, Request, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -220,6 +222,18 @@ def _short_validation_input(raw: object) -> str:
     return repr(text)
 
 
+def _sanitize_non_finite(value: object) -> object:
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {k: _sanitize_non_finite(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_sanitize_non_finite(item) for item in value]
+    if isinstance(value, tuple):
+        return [_sanitize_non_finite(item) for item in value]
+    return value
+
+
 async def handle_request_validation(request: Request, exc: RequestValidationError) -> JSONResponse:
     _log.warning(
         "request validation %s %s: %s",
@@ -227,7 +241,10 @@ async def handle_request_validation(request: Request, exc: RequestValidationErro
         request.url.path,
         format_validation_errors(exc),
     )
-    return await request_validation_exception_handler(request, exc)
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={"detail": _sanitize_non_finite(jsonable_encoder(exc.errors()))},
+    )
 
 
 def raise_unpriced_plates_error(exc: BaseException, *, where: str) -> NoReturn:

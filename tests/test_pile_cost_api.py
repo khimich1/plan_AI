@@ -609,3 +609,23 @@ def test_plates_and_fbs_preview_still_200(
     assert fbs_response.status_code == 200, fbs_response.text
     assert fbs_response.json()["product_kind"] == "fbs"
     assert _pile_rows(desk_env) is None
+
+
+@pytest.mark.parametrize("raw_price", ["NaN", "Infinity", "-Infinity", "10000000.01"])
+def test_pile_cost_put_rejects_inf_nan_and_over_max(
+    client: CsrfAwareTestClient,
+    desk_env: Path,
+    raw_price: str,
+) -> None:
+    state = client.get(PILE, cookies=_economist())
+    assert state.status_code == 200
+    payload = _inputs_payload(state.json())
+    raw_json = json.dumps(payload).replace('"price": 7.75', f'"price": {raw_price}', 1)
+    assert raw_price in raw_json
+    resp = client.put(
+        PILE,
+        content=raw_json.encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        cookies=_economist(),
+    )
+    assert resp.status_code == 422, f"raw_price={raw_price}: {resp.status_code} {resp.text}"

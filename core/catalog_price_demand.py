@@ -11,6 +11,7 @@ from core.composite_pile_text_normalizer import canonicalize_composite_pile_mark
 from core.fbs_price_db import normalize_fbs_mark_for_lookup
 from core.march_price_db import normalize_march_mark
 from core.price_db import length_m_to_price_length_dm
+from core.price_validation import validate_unit_price
 from core.step_price_db import normalize_step_mark
 
 STATE_OPEN = "open"
@@ -196,8 +197,7 @@ def list_open(conn: sqlite3.Connection) -> list[DemandCell]:
 
 def write_kind_price(db_path: str, product_kind: str, parts: dict, price: float) -> None:
     """Записать число в таблицу прайса вида. Импорт файла завода не трогаем."""
-    if price <= 0:
-        raise ValueError("Цена должна быть больше нуля")
+    price = validate_unit_price(price)
     if product_kind == KIND_PLATE:
         _write_plate_price(db_path, parts, price)
         return

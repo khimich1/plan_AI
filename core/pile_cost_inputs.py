@@ -29,6 +29,7 @@ from core.pile_cost import (
 )
 from core.pile_price_db import GRADE_CODES
 from core.price_db import DEFAULT_DB, _connect
+from core.price_validation import validate_unit_price
 
 # Стартовые цены сырья и всех 24 статей металла из эталонного 06_svai_celnye.xlsx
 # (лист «Цены», руб/кг) и рецепты бетона (лист «Расход30х30», кг/м³).
@@ -231,9 +232,7 @@ def _validate_overhead(overhead: Overhead) -> Overhead:
 
 def _positive(label: str, value: object) -> float:
     number = _finite(label, value)
-    if number <= 0:
-        raise ValueError(f"{label} должна быть больше нуля")
-    return number
+    return validate_unit_price(number, label=label)
 
 
 def _non_negative(label: str, value: object) -> float:

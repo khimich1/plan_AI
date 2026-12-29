@@ -8,30 +8,32 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from core.price_validation import UNIT_PRICE_MAX
+
 
 class PileCostArticlePrice(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     article: str
-    price: float
+    price: float = Field(..., le=UNIT_PRICE_MAX, allow_inf_nan=False)
 
 
 class PileCostRecipeInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     concrete_grade: str
-    cement_kg_m3: float
-    sand_kg_m3: float
-    crushed_kg_m3: float
+    cement_kg_m3: float = Field(..., allow_inf_nan=False)
+    sand_kg_m3: float = Field(..., allow_inf_nan=False)
+    crushed_kg_m3: float = Field(..., allow_inf_nan=False)
 
 
 class PileCostOverheadInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    general: float
-    payroll: float
-    forming: float
-    other: float
+    general: float = Field(..., allow_inf_nan=False)
+    payroll: float = Field(..., allow_inf_nan=False)
+    forming: float = Field(..., allow_inf_nan=False)
+    other: float = Field(..., allow_inf_nan=False)
 
 
 class PileCostInputsBody(BaseModel):

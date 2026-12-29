@@ -1130,3 +1130,84 @@ def test_reprice_keeps_plate_identity_fields_and_prices_only_matching_line(
     assert rows["ln_plate"][1:] == ("nom-13", "13", "М500")
     assert rows["ln_other"][0] == pytest.approx(0.0)
     assert rows["ln_other"][1:] == ("nom-60", "60", "М400")
+
+
+@pytest.mark.parametrize(
+    "raw_price",
+    ["0", "-150", "NaN", "Infinity", "-Infinity", "1e308", "10000000.01", '"abc"'],
+)
+def test_catalog_price_demand_rejects_invalid_prices(
+    save_env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    raw_price: str,
+) -> None:
+    from app.main import create_app
+    from core.catalog_price_demand import cell_for_item, connect, get_cell, open_cell
+    from tests.helpers.auth_fixtures import patch_auth_users
+    from tests.helpers.csrf import CsrfAwareTestClient
+    from tests.helpers.production_api_fixtures import session_cookie
+
+    pile = cell_for_item(_unpriced_pile())
+    assert pile is not None
+    kind, key, label = pile
+    conn = connect(save_env["pb"])
+    try:
+        assert open_cell(conn, product_kind=kind, cell_key=key, label=label, kp_id=4)
+        conn.commit()
+    finally:
+        conn.close()
+    patch_auth_users(
+        monkeypatch,
+        [{"id": 2, "username": "econ", "role": "economist", "is_active": 1, "session_version": 0}],
+    )
+    client = CsrfAwareTestClient(create_app())
+    import json as _json
+    raw_body = (
+        f'{{"product_kind": {_json.dumps(kind)}, "cell_key": {_json.dumps(key)}, "price": {raw_price}}}'
+    ).encode("utf-8")
+    resp = client.post(
+        "/api/v1/nomenclature/catalog-price-demand/price",
+        content=raw_body,
+        headers={"Content-Type": "application/json"},
+        cookies=session_cookie(2, "economist", "econ"),
+    )
+    assert resp.status_code == 422, f"raw_price={raw_price}: {resp.status_code} {resp.text}"
+    conn = connect(save_env["pb"])
+    try:
+        cell = get_cell(conn, kind, key)
+        assert cell is not None
+        assert cell.state == "open"
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("bad_price", [float("inf"), float("-inf"), float("nan"), 10_000_000.01])
+def test_apply_catalog_price_direct_rejects_inf_nan_and_huge(
+    save_env: dict[str, str],
+    bad_price: float,
+) -> None:
+    from app.services.catalog_price_demand_service import CatalogPriceDemandError, apply_catalog_price
+    from core.catalog_price_demand import cell_for_item, connect, open_cell, write_kind_price
+
+    pile = cell_for_item(_unpriced_pile())
+    assert pile is not None
+    kind, key, label = pile
+    conn = connect(save_env["pb"])
+    try:
+        open_cell(conn, product_kind=kind, cell_key=key, label=label, kp_id=4)
+        conn.commit()
+    finally:
+        conn.close()
+
+    with pytest.raises(CatalogPriceDemandError) as exc_info:
+        apply_catalog_price(
+            product_kind=kind,
+            cell_key=key,
+            price=bad_price,
+            pb_db_path=save_env["pb"],
+            plita_db_path=save_env["plita"],
+        )
+    assert exc_info.value.status_code == 422
+
+    with pytest.raises(ValueError):
+        write_kind_price(save_env["pb"], kind, {"mark": "С60.30-6", "concrete_grade": "B15"}, bad_price)

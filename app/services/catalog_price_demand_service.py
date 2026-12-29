@@ -9,6 +9,7 @@ from typing import Any
 from app.repositories.kp_repository import KpRepository
 from app.services.draft_store import DraftStore
 from app.services.guid_queue_sync import sync_guid_queue_with_kp
+from core.price_validation import PriceValidationError, validate_unit_price
 from core.catalog_price_demand import (
     STATE_OPEN,
     DemandCell,
@@ -93,8 +94,10 @@ def apply_catalog_price(
     pb_db_path: str,
     plita_db_path: str,
 ) -> DemandCell:
-    if price <= 0:
-        raise CatalogPriceDemandError("Цена должна быть больше нуля")
+    try:
+        price = validate_unit_price(price)
+    except PriceValidationError as exc:
+        raise CatalogPriceDemandError(str(exc), status_code=422) from exc
     conn = connect(pb_db_path)
     try:
         cell = get_cell(conn, product_kind, cell_key)

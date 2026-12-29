@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+from core.price_validation import UNIT_PRICE_MAX
+
 IMPORT_1C_LIST_LIMIT = 50
 
 
@@ -86,7 +88,7 @@ class CatalogPriceDemandListResponse(BaseModel):
 class CatalogPriceDemandPriceRequest(BaseModel):
     product_kind: str
     cell_key: str
-    price: float
+    price: float = Field(..., gt=0, le=UNIT_PRICE_MAX, allow_inf_nan=False)
 
 
 class CatalogPriceDemandRefuseRequest(BaseModel):
@@ -96,7 +98,7 @@ class CatalogPriceDemandRefuseRequest(BaseModel):
 
 class PriceQueueResolveRequest(BaseModel):
     guid: str
-    price: float
+    price: float = Field(..., gt=0, le=UNIT_PRICE_MAX, allow_inf_nan=False)
 
 
 class PriceQueueResolveResponse(BaseModel):
