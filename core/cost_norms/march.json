@@ -1,0 +1,1375 @@
+{
+  "schema_version": 1,
+  "group_kind": "march",
+  "source_file": "02_lm_marches.xlsx",
+  "source_sha256": "6915a6663935a871024d97a39a0dcde45524dd5a0f852018d95f19e3e4b8239e",
+  "grades": [
+    "B15",
+    "B20",
+    "B22_5",
+    "B25",
+    "B30"
+  ],
+  "rows": [
+    {
+      "mark": "1ЛМ 27-11-14-4",
+      "display_mark": "Лестничные марши 1ЛМ 27-11-14-4",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.59,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.04,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.24,
+          "unit": "kg"
+        },
+        {
+          "article": "strip_40x5",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.22,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 14146.279757883001,
+      "anomalies": []
+    },
+    {
+      "mark": "1ЛМ 27-12-14-4",
+      "display_mark": "Лестничные марши 1ЛМ 27-12-14-4",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.61,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.04,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_8",
+          "qty": 1.24,
+          "unit": "kg"
+        },
+        {
+          "article": "strip_40x5",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.22,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 14587.810751493,
+      "anomalies": []
+    },
+    {
+      "mark": "1ЛМ 30-11-15-4",
+      "display_mark": "Лестничные марши 1ЛМ 30-11-15-4",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.59,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.16,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "strip_40x5",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.25,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 14162.275704507001,
+      "anomalies": []
+    },
+    {
+      "mark": "1ЛМ 30-11-15-4 закладные справа",
+      "display_mark": "Лестничные марши 1ЛМ 30-11-15-4 закладные справа",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.59,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 2.16,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "strip_40x5",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.25,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 14154.298014507,
+      "anomalies": []
+    },
+    {
+      "mark": "1ЛМ 30-12-15-4",
+      "display_mark": "Лестничные марши 1ЛМ 30-12-15-4  ",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.7,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.16,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "strip_40x5",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.28,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 16582.288899749998,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛМ 2,8",
+      "display_mark": "Лестничные марши ЛМ 2,8",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.68,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.16,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.28,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 15975.440685204001,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛМ 2,9",
+      "display_mark": "Лестничные марши ЛМ 2,9",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.68,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.16,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.28,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 15975.440685204001,
+      "anomalies": []
+    },
+    {
+      "mark": "1ЛМ 27-11-14-4",
+      "display_mark": "Лестничные марши 1ЛМ 27-11-14-4",
+      "occurrence": 1,
+      "concrete_grade": "B20",
+      "section_cm": null,
+      "volume_m3": 0.59,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.04,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.24,
+          "unit": "kg"
+        },
+        {
+          "article": "strip_40x5",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.22,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 14297.6598241008,
+      "anomalies": []
+    },
+    {
+      "mark": "1ЛМ 27-12-14-4",
+      "display_mark": "Лестничные марши 1ЛМ 27-12-14-4",
+      "occurrence": 1,
+      "concrete_grade": "B20",
+      "section_cm": null,
+      "volume_m3": 0.61,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.04,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_8",
+          "qty": 1.24,
+          "unit": "kg"
+        },
+        {
+          "article": "strip_40x5",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.22,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 14744.322345379198,
+      "anomalies": []
+    },
+    {
+      "mark": "1ЛМ 30-11-15-4",
+      "display_mark": "Лестничные марши 1ЛМ 30-11-15-4",
+      "occurrence": 1,
+      "concrete_grade": "B20",
+      "section_cm": null,
+      "volume_m3": 0.59,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.16,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "strip_40x5",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.25,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 14313.655770724801,
+      "anomalies": []
+    },
+    {
+      "mark": "1ЛМ 30-11-15-4 закладные справа",
+      "display_mark": "Лестничные марши 1ЛМ 30-11-15-4 закладные справа",
+      "occurrence": 1,
+      "concrete_grade": "B20",
+      "section_cm": null,
+      "volume_m3": 0.59,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 2.16,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "strip_40x5",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.25,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 14305.6780807248,
+      "anomalies": []
+    },
+    {
+      "mark": "1ЛМ 30-12-15-4",
+      "display_mark": "Лестничные марши 1ЛМ 30-12-15-4  ",
+      "occurrence": 1,
+      "concrete_grade": "B20",
+      "section_cm": null,
+      "volume_m3": 0.7,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.16,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "strip_40x5",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.28,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 16761.892368144003,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛМ 2,8",
+      "display_mark": "Лестничные марши ЛМ 2,8",
+      "occurrence": 1,
+      "concrete_grade": "B20",
+      "section_cm": null,
+      "volume_m3": 0.68,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.16,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.28,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 16149.9126259296,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛМ 2,9",
+      "display_mark": "Лестничные марши ЛМ 2,9",
+      "occurrence": 1,
+      "concrete_grade": "B20",
+      "section_cm": null,
+      "volume_m3": 0.68,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.16,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.28,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 16149.9126259296,
+      "anomalies": []
+    },
+    {
+      "mark": "1ЛМ 27-11-14-4",
+      "display_mark": "Лестничные марши 1ЛМ 27-11-14-4",
+      "occurrence": 1,
+      "concrete_grade": "B22_5",
+      "section_cm": null,
+      "volume_m3": 0.59,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.04,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.24,
+          "unit": "kg"
+        },
+        {
+          "article": "strip_40x5",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.22,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 14414.79016679415,
+      "anomalies": []
+    },
+    {
+      "mark": "1ЛМ 27-12-14-4",
+      "display_mark": "Лестничные марши 1ЛМ 27-12-14-4",
+      "occurrence": 1,
+      "concrete_grade": "B22_5",
+      "section_cm": null,
+      "volume_m3": 0.61,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.04,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_8",
+          "qty": 1.24,
+          "unit": "kg"
+        },
+        {
+          "article": "strip_40x5",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.22,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 14865.42320816385,
+      "anomalies": []
+    },
+    {
+      "mark": "1ЛМ 30-11-15-4",
+      "display_mark": "Лестничные марши 1ЛМ 30-11-15-4",
+      "occurrence": 1,
+      "concrete_grade": "B22_5",
+      "section_cm": null,
+      "volume_m3": 0.59,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.16,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "strip_40x5",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.25,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 14430.78611341815,
+      "anomalies": []
+    },
+    {
+      "mark": "1ЛМ 30-11-15-4 закладные справа",
+      "display_mark": "Лестничные марши 1ЛМ 30-11-15-4 закладные справа",
+      "occurrence": 1,
+      "concrete_grade": "B22_5",
+      "section_cm": null,
+      "volume_m3": 0.59,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 2.16,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "strip_40x5",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.25,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 14422.808423418148,
+      "anomalies": []
+    },
+    {
+      "mark": "1ЛМ 30-12-15-4",
+      "display_mark": "Лестничные марши 1ЛМ 30-12-15-4  ",
+      "occurrence": 1,
+      "concrete_grade": "B22_5",
+      "section_cm": null,
+      "volume_m3": 0.7,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.16,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "strip_40x5",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.28,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 16900.8605713395,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛМ 2,8",
+      "display_mark": "Лестничные марши ЛМ 2,8",
+      "occurrence": 1,
+      "concrete_grade": "B22_5",
+      "section_cm": null,
+      "volume_m3": 0.68,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.16,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.28,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 16284.910309033801,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛМ 2,9",
+      "display_mark": "Лестничные марши ЛМ 2,9",
+      "occurrence": 1,
+      "concrete_grade": "B22_5",
+      "section_cm": null,
+      "volume_m3": 0.68,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.16,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.28,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 16284.910309033801,
+      "anomalies": []
+    },
+    {
+      "mark": "1ЛМ 27-11-14-4",
+      "display_mark": "Лестничные марши 1ЛМ 27-11-14-4",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 0.59,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.04,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.24,
+          "unit": "kg"
+        },
+        {
+          "article": "strip_40x5",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.22,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 14531.920509487503,
+      "anomalies": []
+    },
+    {
+      "mark": "1ЛМ 27-12-14-4",
+      "display_mark": "Лестничные марши 1ЛМ 27-12-14-4",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 0.61,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.04,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_8",
+          "qty": 1.24,
+          "unit": "kg"
+        },
+        {
+          "article": "strip_40x5",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.22,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 14986.5240709485,
+      "anomalies": []
+    },
+    {
+      "mark": "1ЛМ 30-11-15-4",
+      "display_mark": "Лестничные марши 1ЛМ 30-11-15-4",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 0.59,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.16,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "strip_40x5",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.25,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 14547.916456111501,
+      "anomalies": []
+    },
+    {
+      "mark": "1ЛМ 30-11-15-4 закладные справа",
+      "display_mark": "Лестничные марши 1ЛМ 30-11-15-4 закладные справа",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 0.59,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 2.16,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "strip_40x5",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.25,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 14539.938766111503,
+      "anomalies": []
+    },
+    {
+      "mark": "1ЛМ 30-12-15-4",
+      "display_mark": "Лестничные марши 1ЛМ 30-12-15-4  ",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 0.7,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.16,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "strip_40x5",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.28,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 17039.828774535,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛМ 2,8",
+      "display_mark": "Лестничные марши ЛМ 2,8",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 0.68,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.16,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.28,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 16419.907992138,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛМ 2,9",
+      "display_mark": "Лестничные марши ЛМ 2,9",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 0.68,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.16,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.28,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 16419.907992138,
+      "anomalies": []
+    },
+    {
+      "mark": "1ЛМ 27-11-14-4",
+      "display_mark": "Лестничные марши 1ЛМ 27-11-14-4",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 0.59,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.04,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.24,
+          "unit": "kg"
+        },
+        {
+          "article": "strip_40x5",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.22,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 14773.371780934202,
+      "anomalies": []
+    },
+    {
+      "mark": "1ЛМ 27-12-14-4",
+      "display_mark": "Лестничные марши 1ЛМ 27-12-14-4",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 0.61,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.04,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_8",
+          "qty": 1.24,
+          "unit": "kg"
+        },
+        {
+          "article": "strip_40x5",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.22,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 15236.1601312578,
+      "anomalies": []
+    },
+    {
+      "mark": "1ЛМ 30-11-15-4",
+      "display_mark": "Лестничные марши 1ЛМ 30-11-15-4",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 0.59,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.16,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "strip_40x5",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.25,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 14789.367727558203,
+      "anomalies": []
+    },
+    {
+      "mark": "1ЛМ 30-11-15-4 закладные справа",
+      "display_mark": "Лестничные марши 1ЛМ 30-11-15-4 закладные справа",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 0.59,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 2.16,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "strip_40x5",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.25,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 14781.390037558202,
+      "anomalies": []
+    },
+    {
+      "mark": "1ЛМ 30-12-15-4",
+      "display_mark": "Лестничные марши 1ЛМ 30-12-15-4  ",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 0.7,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.16,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "strip_40x5",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.28,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 17326.296384726,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛМ 2,8",
+      "display_mark": "Лестничные марши ЛМ 2,8",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 0.68,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.16,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.28,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 16698.1908134664,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛМ 2,9",
+      "display_mark": "Лестничные марши ЛМ 2,9",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 0.68,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 4.6,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_12",
+          "qty": 2.16,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 1.2,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.28,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 16698.1908134664,
+      "anomalies": []
+    }
+  ],
+  "warnings": [
+    {
+      "code": "label_mismatch",
+      "detail": "Колонка прайса подписана «30 на граните», формула блока B30 берёт crushed_20 (Цены!$C$5 = 2.07)"
+    },
+    {
+      "code": "price_conflict",
+      "detail": "Смазка в 02_lm_marches.xlsx стоит 130 руб/кг против 131.67 в каталоге и книгах 01/03/04/05"
+    }
+  ]
+}

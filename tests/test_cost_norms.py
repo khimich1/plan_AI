@@ -94,3 +94,71 @@ def test_snapshot_loader_rejects_unknown_article() -> None:
     bad_unit["rows"][0]["lines"] = [{"article": "clamp", "qty": 40.0, "unit": "kg"}]
     with pytest.raises(ValueError, match="единиц"):
         parse_cost_norm_snapshot(bad_unit)
+
+
+def test_fbs_snapshot_counts_and_golden() -> None:
+    snap = load_cost_norm_snapshot("fbs")
+    assert snap.source_file == "01_fbs.xlsx"
+    assert snap.grades == ("B7_5", "B20", "B22_5", "B25")
+    assert len(snap.rows) == 56
+    assert len({r.mark for r in snap.rows}) == 14
+    assert any(w.code == "overhead_only_first_grade" for w in snap.warnings)
+
+    golden = next(r for r in snap.rows if r.mark == "ФБС 9.3.6-Т" and r.concrete_grade == "B7_5")
+    assert golden.volume_m3 == pytest.approx(0.146)
+    by_art = {ln.article: ln for ln in golden.lines}
+    assert by_art["lumber"].qty == pytest.approx(0.02)
+    assert by_art["lumber"].unit == "m3"
+    assert golden.excel_price == pytest.approx(1683.33, abs=0.01)
+
+
+def test_march_snapshot_counts() -> None:
+    snap = load_cost_norm_snapshot("march")
+    assert snap.source_file == "02_lm_marches.xlsx"
+    assert snap.grades == ("B15", "B20", "B22_5", "B25", "B30")
+    assert len(snap.rows) == 35
+    assert len({r.mark for r in snap.rows}) == 7
+    assert any(w.code == "label_mismatch" for w in snap.warnings)
+
+    golden = next(r for r in snap.rows if r.mark == "1ЛМ 27-11-14-4" and r.concrete_grade == "B15")
+    assert golden.volume_m3 == pytest.approx(0.59)
+    assert any(ln.article == "strip_40x5" for ln in golden.lines)
+    assert golden.excel_price == pytest.approx(14146.28, abs=0.01)
+
+
+def test_step_snapshot_counts() -> None:
+    snap = load_cost_norm_snapshot("step")
+    assert snap.source_file == "03_ls_steps.xlsx"
+    assert snap.grades == ("B15",)
+    assert len(snap.rows) == 42
+    assert len({r.mark for r in snap.rows}) == 42
+
+    golden = next(r for r in snap.rows if r.mark == "ЛС11")
+    assert golden.volume_m3 == pytest.approx(0.046)
+    assert golden.excel_price == pytest.approx(1424.55, abs=0.01)
+
+
+def test_bridge_snapshot_counts() -> None:
+    snap = load_cost_norm_snapshot("bridge_pile")
+    assert snap.source_file == "04_svai_t_series.xlsx"
+    assert snap.grades == ("B25", "B30")
+    assert len(snap.rows) == 64
+    assert sum(1 for r in snap.rows if r.concrete_grade == "B25") == 33
+    assert sum(1 for r in snap.rows if r.concrete_grade == "B30") == 31
+
+    golden = next(r for r in snap.rows if r.display_mark == "C8-35T1")
+    assert golden.concrete_grade == "B25"
+    assert golden.volume_m3 == pytest.approx(1.0)
+    assert golden.excel_price == pytest.approx(35293.12, abs=0.01)
+
+    mixed_rows = [r for r in snap.rows if "mixed_script" in r.anomalies]
+    assert len(mixed_rows) >= 25
+
+
+def test_all_snapshot_articles_exist_in_catalog_with_same_unit() -> None:
+    for kind in ("pile", "fbs", "march", "step", "bridge_pile"):
+        snap = load_cost_norm_snapshot(kind)
+        for row in snap.rows:
+            for ln in row.lines:
+                assert ln.article in ARTICLES_BY_CODE
+                assert ln.unit == ARTICLES_BY_CODE[ln.article].unit

@@ -1,0 +1,1420 @@
+{
+  "schema_version": 1,
+  "group_kind": "fbs",
+  "source_file": "01_fbs.xlsx",
+  "source_sha256": "5781c4629c48c80ceb5402f94bbb40209c0bdc224c7ade172462151b54a72cf8",
+  "grades": [
+    "B7_5",
+    "B20",
+    "B22_5",
+    "B25"
+  ],
+  "rows": [
+    {
+      "mark": "ФБС 9.3.6-Т",
+      "display_mark": "ФБС 9.3.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B7_5",
+      "section_cm": null,
+      "volume_m3": 0.146,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 0.766,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1683.33336864,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 9.4.6-Т",
+      "display_mark": "ФБС 9.4.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B7_5",
+      "section_cm": null,
+      "volume_m3": 0.195,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 0.766,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2094.9192739125,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 9.5.6-Т",
+      "display_mark": "ФБС 9.5.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B7_5",
+      "section_cm": null,
+      "volume_m3": 0.244,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 0.766,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2506.505179185,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 9.6.6-Т",
+      "display_mark": "ФБС 9.6.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B7_5",
+      "section_cm": null,
+      "volume_m3": 0.293,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_10",
+          "qty": 1.46,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2995.2511235325,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 12.4.6-Т",
+      "display_mark": "ФБС 12.4.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B7_5",
+      "section_cm": null,
+      "volume_m3": 0.265,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_10",
+          "qty": 1.46,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2760.0591776625006,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 12.5.6-Т",
+      "display_mark": "ФБС 12.5.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B7_5",
+      "section_cm": null,
+      "volume_m3": 0.331,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_10",
+          "qty": 1.46,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 3314.4401929275,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 12.6.6-Т",
+      "display_mark": "ФБС 12.6.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B7_5",
+      "section_cm": null,
+      "volume_m3": 0.398,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_10",
+          "qty": 1.46,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 3877.220920545,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 12.4.3-Т",
+      "display_mark": "ФБС 12.4.3-Т",
+      "occurrence": 1,
+      "concrete_grade": "B7_5",
+      "section_cm": null,
+      "volume_m3": 0.127,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 0.742,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1521.0704752425002,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 12.5.3-Т",
+      "display_mark": "ФБС 12.5.3-Т",
+      "occurrence": 1,
+      "concrete_grade": "B7_5",
+      "section_cm": null,
+      "volume_m3": 0.159,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 0.742,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1789.8612705225003,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 12.6.3-Т",
+      "display_mark": "ФБС 12.6.3-Т",
+      "occurrence": 1,
+      "concrete_grade": "B7_5",
+      "section_cm": null,
+      "volume_m3": 0.191,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 0.742,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2058.6520658025,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 24.3.6-Т",
+      "display_mark": "ФБС 24.3.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B7_5",
+      "section_cm": null,
+      "volume_m3": 0.406,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_10",
+          "qty": 1.46,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 3944.4186193650007,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 24.4.6-Т",
+      "display_mark": "ФБС 24.4.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B7_5",
+      "section_cm": null,
+      "volume_m3": 0.543,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_10",
+          "qty": 1.46,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 5095.179211657502,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 24.5.6-Т",
+      "display_mark": "ФБС 24.5.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B7_5",
+      "section_cm": null,
+      "volume_m3": 0.679,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_12",
+          "qty": 2.362,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 6346.614760447501,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 24.6.6-Т",
+      "display_mark": "ФБС 24.6.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B7_5",
+      "section_cm": null,
+      "volume_m3": 0.815,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_12",
+          "qty": 2.362,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 7488.975640387501,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 9.3.6-Т",
+      "display_mark": "ФБС 9.3.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B20",
+      "section_cm": null,
+      "volume_m3": 0.146,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 0.766,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1753.536850695,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 9.4.6-Т",
+      "display_mark": "ФБС 9.4.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B20",
+      "section_cm": null,
+      "volume_m3": 0.195,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 0.766,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2188.684198575,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 9.5.6-Т",
+      "display_mark": "ФБС 9.5.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B20",
+      "section_cm": null,
+      "volume_m3": 0.244,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 0.766,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2623.831546455,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 9.6.6-Т",
+      "display_mark": "ФБС 9.6.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B20",
+      "section_cm": null,
+      "volume_m3": 0.293,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_10",
+          "qty": 1.46,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 3136.13893341,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 12.4.6-Т",
+      "display_mark": "ФБС 12.4.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B20",
+      "section_cm": null,
+      "volume_m3": 0.265,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_10",
+          "qty": 1.46,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2887.4833060500005,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 12.5.6-Т",
+      "display_mark": "ФБС 12.5.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B20",
+      "section_cm": null,
+      "volume_m3": 0.331,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_10",
+          "qty": 1.46,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 3473.60014197,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 12.6.6-Т",
+      "display_mark": "ФБС 12.6.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B20",
+      "section_cm": null,
+      "volume_m3": 0.398,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_10",
+          "qty": 1.46,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 4068.5975360100006,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 12.4.3-Т",
+      "display_mark": "ФБС 12.4.3-Т",
+      "occurrence": 1,
+      "concrete_grade": "B20",
+      "section_cm": null,
+      "volume_m3": 0.127,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 0.742,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1582.137887715,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 12.5.3-Т",
+      "display_mark": "ФБС 12.5.3-Т",
+      "occurrence": 1,
+      "concrete_grade": "B20",
+      "section_cm": null,
+      "volume_m3": 0.159,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 0.742,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1866.315747555,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 12.6.3-Т",
+      "display_mark": "ФБС 12.6.3-Т",
+      "occurrence": 1,
+      "concrete_grade": "B20",
+      "section_cm": null,
+      "volume_m3": 0.191,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 0.742,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2150.4936073950007,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 24.3.6-Т",
+      "display_mark": "ФБС 24.3.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B20",
+      "section_cm": null,
+      "volume_m3": 0.406,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_10",
+          "qty": 1.46,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 4139.6420009700005,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 24.4.6-Т",
+      "display_mark": "ФБС 24.4.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B20",
+      "section_cm": null,
+      "volume_m3": 0.543,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_10",
+          "qty": 1.46,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 5356.278463410001,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 24.5.6-Т",
+      "display_mark": "ФБС 24.5.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B20",
+      "section_cm": null,
+      "volume_m3": 0.679,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_12",
+          "qty": 2.362,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 6673.109036580001,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 24.6.6-Т",
+      "display_mark": "ФБС 24.6.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B20",
+      "section_cm": null,
+      "volume_m3": 0.815,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_12",
+          "qty": 2.362,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 7880.8649409,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 9.3.6-Т",
+      "display_mark": "ФБС 9.3.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B22_5",
+      "section_cm": null,
+      "volume_m3": 0.146,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 0.766,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1781.0955993599998,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 9.4.6-Т",
+      "display_mark": "ФБС 9.4.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B22_5",
+      "section_cm": null,
+      "volume_m3": 0.195,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 0.766,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2225.4921163125005,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 9.5.6-Т",
+      "display_mark": "ФБС 9.5.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B22_5",
+      "section_cm": null,
+      "volume_m3": 0.244,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 0.766,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2669.8886332650004,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 9.6.6-Т",
+      "display_mark": "ФБС 9.6.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B22_5",
+      "section_cm": null,
+      "volume_m3": 0.293,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_10",
+          "qty": 1.46,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 3191.4451892924994,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 12.4.6-Т",
+      "display_mark": "ФБС 12.4.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B22_5",
+      "section_cm": null,
+      "volume_m3": 0.265,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_10",
+          "qty": 1.46,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2937.5043224625,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 12.5.6-Т",
+      "display_mark": "ФБС 12.5.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B22_5",
+      "section_cm": null,
+      "volume_m3": 0.331,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_10",
+          "qty": 1.46,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 3536.0792228475,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 12.6.6-Т",
+      "display_mark": "ФБС 12.6.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B22_5",
+      "section_cm": null,
+      "volume_m3": 0.398,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_10",
+          "qty": 1.46,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 4143.723439905001,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 12.4.3-Т",
+      "display_mark": "ФБС 12.4.3-Т",
+      "occurrence": 1,
+      "concrete_grade": "B22_5",
+      "section_cm": null,
+      "volume_m3": 0.127,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 0.742,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1606.1102238825,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 12.5.3-Т",
+      "display_mark": "ФБС 12.5.3-Т",
+      "occurrence": 1,
+      "concrete_grade": "B22_5",
+      "section_cm": null,
+      "volume_m3": 0.159,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 0.742,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1896.3283574025002,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 12.6.3-Т",
+      "display_mark": "ФБС 12.6.3-Т",
+      "occurrence": 1,
+      "concrete_grade": "B22_5",
+      "section_cm": null,
+      "volume_m3": 0.191,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 0.742,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2186.5464909225,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 24.3.6-Т",
+      "display_mark": "ФБС 24.3.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B22_5",
+      "section_cm": null,
+      "volume_m3": 0.406,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_10",
+          "qty": 1.46,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 4216.277973285,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 24.4.6-Т",
+      "display_mark": "ФБС 24.4.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B22_5",
+      "section_cm": null,
+      "volume_m3": 0.543,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_10",
+          "qty": 1.46,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 5458.7743574175,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 24.5.6-Т",
+      "display_mark": "ФБС 24.5.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B22_5",
+      "section_cm": null,
+      "volume_m3": 0.679,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_12",
+          "qty": 2.362,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 6801.2760937275,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 24.6.6-Т",
+      "display_mark": "ФБС 24.6.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B22_5",
+      "section_cm": null,
+      "volume_m3": 0.815,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_12",
+          "qty": 2.362,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 8034.703161187501,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 9.3.6-Т",
+      "display_mark": "ФБС 9.3.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 0.146,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 0.766,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1808.6543480250002,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 9.4.6-Т",
+      "display_mark": "ФБС 9.4.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 0.195,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 0.766,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2262.3000340500007,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 9.5.6-Т",
+      "display_mark": "ФБС 9.5.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 0.244,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 0.766,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2715.9457200750003,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 9.6.6-Т",
+      "display_mark": "ФБС 9.6.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 0.293,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_10",
+          "qty": 1.46,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 3246.751445175,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 12.4.6-Т",
+      "display_mark": "ФБС 12.4.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 0.265,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_10",
+          "qty": 1.46,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2987.525338875,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 12.5.6-Т",
+      "display_mark": "ФБС 12.5.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 0.331,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_10",
+          "qty": 1.46,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 3598.5583037250008,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 12.6.6-Т",
+      "display_mark": "ФБС 12.6.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 0.398,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_10",
+          "qty": 1.46,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 4218.8493438000005,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 12.4.3-Т",
+      "display_mark": "ФБС 12.4.3-Т",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 0.127,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 0.742,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1630.0825600500002,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 12.5.3-Т",
+      "display_mark": "ФБС 12.5.3-Т",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 0.159,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 0.742,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1926.3409672500004,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 12.6.3-Т",
+      "display_mark": "ФБС 12.6.3-Т",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 0.191,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 0.742,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2222.59937445,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 24.3.6-Т",
+      "display_mark": "ФБС 24.3.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 0.406,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_10",
+          "qty": 1.46,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 4292.913945600001,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 24.4.6-Т",
+      "display_mark": "ФБС 24.4.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 0.543,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_10",
+          "qty": 1.46,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 5561.270251425002,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 24.5.6-Т",
+      "display_mark": "ФБС 24.5.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 0.679,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_12",
+          "qty": 2.362,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 6929.443150875,
+      "anomalies": []
+    },
+    {
+      "mark": "ФБС 24.6.6-Т",
+      "display_mark": "ФБС 24.6.6-Т",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 0.815,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_12",
+          "qty": 2.362,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 8188.541381475001,
+      "anomalies": []
+    }
+  ],
+  "warnings": [
+    {
+      "code": "overhead_only_first_grade",
+      "detail": "В 01_fbs.xlsx накладные (+O5) прибавляются только в колонке B7.5; сейчас накладные = 0"
+    }
+  ]
+}

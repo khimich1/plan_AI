@@ -1,0 +1,3971 @@
+{
+  "schema_version": 1,
+  "group_kind": "bridge_pile",
+  "source_file": "04_svai_t_series.xlsx",
+  "source_sha256": "9dee02d6fcd486b66564d2f94b27aa2c711d65fdfbad0d1d67e31ebac4d6a92a",
+  "grades": [
+    "B25",
+    "B30"
+  ],
+  "rows": [
+    {
+      "mark": "С8-35Т1",
+      "display_mark": "C8-35T1",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.0,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 35.581,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_14",
+          "qty": 3.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 83.64,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.173,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 35.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 35293.1168043648,
+      "anomalies": []
+    },
+    {
+      "mark": "С9-35Т1",
+      "display_mark": "C9-35T1",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.12,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 36.628,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_14",
+          "qty": 3.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 93.84,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 38.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 39106.85361609601,
+      "anomalies": []
+    },
+    {
+      "mark": "С10-35Т1",
+      "display_mark": "C10-35T1",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.24,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 39.139,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_16",
+          "qty": 4.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 104.04,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.22,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 44.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 43178.690385144,
+      "anomalies": []
+    },
+    {
+      "mark": "С8-35Т2",
+      "display_mark": "C8-35T2",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.0,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 34.325,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_14",
+          "qty": 3.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 125.256,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.173,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 35.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 40015.9399477248,
+      "anomalies": []
+    },
+    {
+      "mark": "С9-35Т2",
+      "display_mark": "C9-35T2",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.12,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 36.837,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_14",
+          "qty": 3.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 140.76,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 38.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 44524.03446237599,
+      "anomalies": []
+    },
+    {
+      "mark": "С10-35Т2",
+      "display_mark": "C10-35T2",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.24,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 39.558,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_16",
+          "qty": 4.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 156.672,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.22,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 44.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 49207.06325678399,
+      "anomalies": []
+    },
+    {
+      "mark": "С11-35Т2",
+      "display_mark": "C11-35T2",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.37,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 42.069,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_16",
+          "qty": 4.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 172.176,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.24,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 47.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 53933.01393924001,
+      "anomalies": []
+    },
+    {
+      "mark": "С8-35Т3",
+      "display_mark": "C8-35T3",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.0,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 45.0,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_14",
+          "qty": 3.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_28",
+          "qty": 157.08,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.173,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 35.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 44196.82034064481,
+      "anomalies": []
+    },
+    {
+      "mark": "С9-35Т3",
+      "display_mark": "C9-35T3",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.12,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 49.604,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_14",
+          "qty": 3.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_28",
+          "qty": 176.664,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 38.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 49317.657602975996,
+      "anomalies": []
+    },
+    {
+      "mark": "С10-35Т3",
+      "display_mark": "C10-35T3",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.24,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 54.209,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_16",
+          "qty": 4.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_28",
+          "qty": 196.656,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.22,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 44.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 54592.654401144,
+      "anomalies": []
+    },
+    {
+      "mark": "С11-35Т3",
+      "display_mark": "C11-35T3",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.37,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 58.813,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_16",
+          "qty": 4.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_28",
+          "qty": 216.24,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.24,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 47.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 59931.447691320005,
+      "anomalies": []
+    },
+    {
+      "mark": "С12-35Т3",
+      "display_mark": "C12-35T3",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.49,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 63.418,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_16",
+          "qty": 4.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_28",
+          "qty": 235.824,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.26,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 53.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 65068.92397684799,
+      "anomalies": []
+    },
+    {
+      "mark": "С8-35Т4; С8-35В4",
+      "display_mark": "C8-35T4; C8-35В4",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.0,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 45.0,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_14",
+          "qty": 3.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_32",
+          "qty": 205.224,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.173,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 35.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 49171.54371216479,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С9-35Т4; С9-35В4",
+      "display_mark": "C9-35T4; C9-35В4",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.12,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 49.604,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_14",
+          "qty": 3.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_32",
+          "qty": 230.928,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 38.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 54924.76106409599,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С10-35Т4; С10-35В4",
+      "display_mark": "C10-35T4; C10-35В4",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.24,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 54.209,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_16",
+          "qty": 4.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_32",
+          "qty": 256.632,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.22,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 44.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 60789.979279224,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С11-35Т4; С11-35В4",
+      "display_mark": "C11-35T4; C11-35В4",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.37,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 58.813,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_16",
+          "qty": 4.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_32",
+          "qty": 282.336,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.24,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 47.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 66761.152659,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С12-35Т4;С12-35В4",
+      "display_mark": "C12-35T4;C12-35В4",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.49,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 9.209,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_8",
+          "qty": 63.418,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_16",
+          "qty": 4.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_32",
+          "qty": 308.04,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.26,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 53.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 73450.620142488,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С13-35Т4;С13-35В4",
+      "display_mark": "C13-35T4;C13-35В4",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 1.61,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 9.209,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_8",
+          "qty": 68.023,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_18",
+          "qty": 5.2,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_32",
+          "qty": 333.744,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.28,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 56.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 79858.893717936,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С8-35Т5;С8-35В5",
+      "display_mark": "C8-35T5;C8-35В5  ",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.0,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 34.325,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_14",
+          "qty": 3.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 234.6,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.173,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 35.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 51314.46421524481,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С9-35Т5;С9-35В5",
+      "display_mark": "C9-35T5;C9-35В5  ",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.12,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 36.837,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_14",
+          "qty": 3.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 266.016,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 38.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 57466.746962856,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С10-35Т5;С10-35В5",
+      "display_mark": "C10-35T5;C10-35В5",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.24,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 39.558,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_16",
+          "qty": 4.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 297.432,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.22,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 44.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 63751.805317584,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С11-35Т5;С11-35В5",
+      "display_mark": "C11-35T5;C11-35В5",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.37,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 42.069,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_16",
+          "qty": 4.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 328.848,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.24,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 47.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 70121.94423300002,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С12-35Т5;С12-35В5",
+      "display_mark": "C12-35T5;C12-35В5",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.49,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 44.581,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_16",
+          "qty": 4.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 360.264,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.26,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 53.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 76290.769999368,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С13-35Т5;С13-35В5",
+      "display_mark": "C13-35T5;C13-35В5",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 1.61,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 47.093,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_18",
+          "qty": 5.2,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 391.68,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.28,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 56.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 83098.012966056,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С14-35Т5;С14-35В5",
+      "display_mark": "C14-35T5;C14-35В5",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 1.73,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 49.813,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_18",
+          "qty": 5.2,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 423.096,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.3,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 62.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 89327.99985818399,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С8-35Т6;С8-35В6",
+      "display_mark": "C8-35T6;C8-35В6  ",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.0,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 45.0,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_14",
+          "qty": 3.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_28",
+          "qty": 204.576,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.173,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 35.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 49104.5858203248,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С9-35Т6;С9-35В6",
+      "display_mark": "C9-35T6;C9-35В6  ",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.12,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 49.604,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_14",
+          "qty": 3.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_28",
+          "qty": 333.744,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 38.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 65548.74656937602,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С10-35Т6;С10-35В6",
+      "display_mark": "C10-35T6;C10-35В6",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.24,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 54.209,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_16",
+          "qty": 4.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_28",
+          "qty": 373.32,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.22,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 44.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 72847.359654264,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С11-35Т6;С11-35В6",
+      "display_mark": "C11-35T6;C11-35В6",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.37,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 58.813,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_16",
+          "qty": 4.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_28",
+          "qty": 412.896,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.24,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 47.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 80251.92790380002,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С12-35Т6;С12-35В6",
+      "display_mark": "C12-35T6;C12-35В6",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.49,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 63.418,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_16",
+          "qty": 4.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_28",
+          "qty": 452.064,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.26,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 53.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 87413.020476048,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С13-35Т6;С13-35В6",
+      "display_mark": "C13-35T6;C13-35В6",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 1.61,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 68.023,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_18",
+          "qty": 5.2,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_28",
+          "qty": 491.232,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.28,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 56.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 95212.53024861602,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С14-35Т6;С14-35В6",
+      "display_mark": "C14-35T6;C14-35В6",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 1.73,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 72.627,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_18",
+          "qty": 5.2,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_28",
+          "qty": 530.808,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.3,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 62.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 102456.07572650397,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С15-35Т6;С15-35В6",
+      "display_mark": "C15-35T6;C15-35В6",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 1.86,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_8",
+          "qty": 77.232,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_18",
+          "qty": 5.2,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_28",
+          "qty": 570.384,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.32,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 65.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 109904.49607104,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С8-35Т7;С8-35В7",
+      "display_mark": "C8-35T7;C8-35В7  ",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.0,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 34.325,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_14",
+          "qty": 3.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 352.104,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.173,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 35.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 63456.16193556481,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С9-35Т7;С9-35В7",
+      "display_mark": "С9-35T7;С9-35В7  ",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.12,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 36.837,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_14",
+          "qty": 3.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 399.024,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.2,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 38.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 71210.474243496,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С10-35Т7;С10-35В7",
+      "display_mark": "C10-35T7;C10-35B7",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.24,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 9.209,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_16",
+          "qty": 4.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 446.352,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.22,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 44.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 76109.06847722399,
+      "anomalies": []
+    },
+    {
+      "mark": "С11-35Т7;С11-35В7",
+      "display_mark": "C11-35T7;C11-35B7",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.37,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 9.209,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_16",
+          "qty": 4.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 493.272,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.24,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 47.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 83830.48839252,
+      "anomalies": []
+    },
+    {
+      "mark": "С12-35Т7;С12-35В7",
+      "display_mark": "C12-35T7;C12-35B7",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 1.49,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 34.325,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_18",
+          "qty": 5.2,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 540.6,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.26,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 53.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 94015.172944008,
+      "anomalies": []
+    },
+    {
+      "mark": "С13-35Т7;С13-35В7",
+      "display_mark": "C13-35T7;C13-35B7",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 1.61,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 36.837,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_18",
+          "qty": 5.2,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 587.52,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.28,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 56.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 102310.01126301601,
+      "anomalies": []
+    },
+    {
+      "mark": "С14-35Т7;С14-35В7",
+      "display_mark": "C14-35T7;C14-35B7",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 1.73,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 39.558,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_18",
+          "qty": 5.2,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 634.848,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.3,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 62.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 110184.286248144,
+      "anomalies": []
+    },
+    {
+      "mark": "С15-35Т7;С15-35В7",
+      "display_mark": "C15-35T7;C15-35B7",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 1.86,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 42.069,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_18",
+          "qty": 5.2,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 681.768,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.32,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 65.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 118200.21081443998,
+      "anomalies": []
+    },
+    {
+      "mark": "С16-35Т7;С16-35В7",
+      "display_mark": "C16-35T7;C16-35B7",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 1.98,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 44.581,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_20",
+          "qty": 7.4,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.304,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 729.096,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.34,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 68.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 126245.491739208,
+      "anomalies": []
+    },
+    {
+      "mark": "С13-40Т3",
+      "display_mark": "C13-40T3",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 2.12,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 46.845,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_8",
+          "qty": 79.949,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_20",
+          "qty": 7.4,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 6.12,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_28",
+          "qty": 255.408,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.32,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 56.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 88327.297520928,
+      "anomalies": []
+    },
+    {
+      "mark": "С13-40Т4;С13-40В4",
+      "display_mark": "С13-40T4;С13-40B4",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 2.12,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 49.552,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_8",
+          "qty": 79.949,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_20",
+          "qty": 7.4,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 6.12,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_32",
+          "qty": 333.744,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.32,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 56.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 96692.083796088,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С14-40Т4;С14-40В4",
+      "display_mark": "С14-40T4;С14-40B4",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 2.28,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 10.826,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_8",
+          "qty": 85.154,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_20",
+          "qty": 7.4,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 6.12,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_32",
+          "qty": 359.856,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.34,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 62.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 99625.704725088,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С13-40Т5;С13-40В5",
+      "display_mark": "C13-40T5;C13-40B5",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 2.12,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 10.826,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_20",
+          "qty": 7.4,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 6.12,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 392.088,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.32,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 56.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 91178.13510100798,
+      "anomalies": []
+    },
+    {
+      "mark": "С14-40Т5;С14-40В5",
+      "display_mark": "C14-40T5;C14-40B5",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 2.28,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 10.826,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_20",
+          "qty": 7.4,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 6.12,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 423.504,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.34,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 62.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 98027.29557316798,
+      "anomalies": []
+    },
+    {
+      "mark": "С15-40Т5;С15-40В5",
+      "display_mark": "C15-40T5;C15-40B5",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 2.44,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 10.826,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_20",
+          "qty": 7.4,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 6.12,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 454.512,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.37,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 65.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 104818.34421446401,
+      "anomalies": []
+    },
+    {
+      "mark": "С13-40Т6;С13-40В6",
+      "display_mark": "C13-40T6;C13-40B6",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 2.12,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 10.826,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_8",
+          "qty": 79.949,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_20",
+          "qty": 7.4,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 6.12,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_28",
+          "qty": 491.232,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.32,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 56.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 109098.15152608798,
+      "anomalies": []
+    },
+    {
+      "mark": "С14-40Т6;С14-40В6",
+      "display_mark": "C14-40T6;C14-40B6",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 2.28,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 10.826,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_8",
+          "qty": 85.154,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_20",
+          "qty": 7.4,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 6.12,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_28",
+          "qty": 530.808,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.34,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 62.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 117290.188561248,
+      "anomalies": []
+    },
+    {
+      "mark": "С15-40Т6;С15-40В6",
+      "display_mark": "С15-40T6;С15-40B6",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 2.44,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 10.826,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_8",
+          "qty": 90.567,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_20",
+          "qty": 7.4,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 6.12,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_28",
+          "qty": 570.384,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.37,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 65.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 125486.24136170401,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С16-40Т6;С16-40В6",
+      "display_mark": "C16-40T6;C16-40B6",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 2.6,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 10.826,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_8",
+          "qty": 95.98,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_22",
+          "qty": 9.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 6.12,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_28",
+          "qty": 609.552,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.39,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 68.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 133790.748231744,
+      "anomalies": []
+    },
+    {
+      "mark": "С13-40Т7;С13-40В7",
+      "display_mark": "С13-40T7;C13-40B7",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 2.12,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 55.381,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_20",
+          "qty": 7.4,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 6.12,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 587.928,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.32,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 56.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 115863.562050408,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С14-40Т7;С14-40В7",
+      "display_mark": "C14-40T7;C14-40B7",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 2.28,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 58.504,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_20",
+          "qty": 7.4,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 6.12,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 635.256,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.34,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 62.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 124668.773660448,
+      "anomalies": []
+    },
+    {
+      "mark": "С15-40Т7;С15-40В7",
+      "display_mark": "C15-40T7;C15-40B7",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 2.44,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 61.419,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_20",
+          "qty": 7.4,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 6.12,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 681.768,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.37,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 65.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 133352.943878664,
+      "anomalies": []
+    },
+    {
+      "mark": "С16-40Т7;С16-40В7",
+      "display_mark": "C16-40T7;C16-40B7",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 2.6,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 64.542,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_22",
+          "qty": 9.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 6.12,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 729.096,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.39,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 68.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 142292.815072704,
+      "anomalies": []
+    },
+    {
+      "mark": "С17-40Т7;С17-40В7",
+      "display_mark": "C17-40T7;C17-40B7",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 2.76,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 67.457,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_22",
+          "qty": 9.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 6.12,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 776.016,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.42,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 74.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 151037.06332356,
+      "anomalies": []
+    },
+    {
+      "mark": "С13-40Т6;С13-40В6",
+      "display_mark": "С13-40T6;С13-40B6",
+      "occurrence": 2,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 2.12,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 10.826,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_8",
+          "qty": 79.949,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_20",
+          "qty": 7.4,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 6.12,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_28",
+          "qty": 736.848,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.32,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 56.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 134477.67245536798,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С14-40Т8;С14-40В8",
+      "display_mark": "C14-40T8;C14-40B8",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 2.28,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 10.826,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_8",
+          "qty": 85.154,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_20",
+          "qty": 7.4,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 6.12,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_28",
+          "qty": 796.416,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.34,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 62.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 144735.48444988803,
+      "anomalies": []
+    },
+    {
+      "mark": "С15-40Т8;С15-40В8",
+      "display_mark": "C15-40T8;C15-40B8",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 2.44,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 10.826,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_8",
+          "qty": 90.567,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_20",
+          "qty": 7.4,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 6.12,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_28",
+          "qty": 855.576,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.37,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 65.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 154955.153537064,
+      "anomalies": []
+    },
+    {
+      "mark": "С16-40Т8;С16-40В8",
+      "display_mark": "C16-40T8;C16-40B8",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 2.6,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 10.826,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_8",
+          "qty": 95.98,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_22",
+          "qty": 9.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 6.12,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_28",
+          "qty": 914.328,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.39,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 68.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 165283.27669382398,
+      "anomalies": []
+    },
+    {
+      "mark": "С17-40Т8;С17-40В8",
+      "display_mark": "C17-40T8;C17-40B8",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 2.76,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 10.826,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_8",
+          "qty": 100.769,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_22",
+          "qty": 9.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 6.12,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_28",
+          "qty": 973.896,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.42,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 74.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 175503.11704307998,
+      "anomalies": []
+    },
+    {
+      "mark": "С18-40Т8;С18-40В8",
+      "display_mark": "С18-40T8;С18-40B8",
+      "occurrence": 1,
+      "concrete_grade": "B30",
+      "section_cm": null,
+      "volume_m3": 2.92,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 10.726,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_8",
+          "qty": 106.807,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_22",
+          "qty": 9.0,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 6.12,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_28",
+          "qty": 1033.056,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.44,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 77.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 185770.83669948005,
+      "anomalies": [
+        "mixed_script"
+      ]
+    },
+    {
+      "mark": "С7-35Т5",
+      "display_mark": " С7-35Т5",
+      "occurrence": 1,
+      "concrete_grade": "B25",
+      "section_cm": null,
+      "volume_m3": 0.88,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "ai_6",
+          "qty": 13.68,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_10",
+          "qty": 0.16,
+          "unit": "kg"
+        },
+        {
+          "article": "ai_14",
+          "qty": 2.924,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_20",
+          "qty": 5.228,
+          "unit": "kg"
+        },
+        {
+          "article": "aiii_25",
+          "qty": 199.43,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.184,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 35.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 1.0,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 42973.8085828224,
+      "anomalies": []
+    }
+  ],
+  "warnings": []
+}

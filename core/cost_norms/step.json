@@ -1,0 +1,1887 @@
+{
+  "schema_version": 1,
+  "group_kind": "step",
+  "source_file": "03_ls_steps.xlsx",
+  "source_sha256": "eabac80a3f79d22c8051eb756a341d3a996552171b6e3058f450a59a9ff7ed23",
+  "grades": [
+    "B15"
+  ],
+  "rows": [
+    {
+      "mark": "ЛС11",
+      "display_mark": "Лестничные ступени ЛС11",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.046,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 0.765,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1424.5480119779997,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС11-1",
+      "display_mark": "Лестничные ступени ЛС11-1",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.046,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 0.765,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_8",
+          "qty": 0.238,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1529.8495272059997,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС11-1лев",
+      "display_mark": "Лестничные ступени ЛС11-1лев",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.046,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 0.765,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_8",
+          "qty": 0.238,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1529.8495272059997,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС11-2",
+      "display_mark": "Лестничные ступени ЛС11-2",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.046,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 0.765,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 0.468,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1553.79784014,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС11-2лев",
+      "display_mark": "Лестничные ступени ЛС11-2лев",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.046,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 0.765,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 0.468,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1553.79784014,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС11-Б",
+      "display_mark": "Лестничные ступени ЛС11-Б",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.046,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1298.4583237079999,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС11-Б-1",
+      "display_mark": "Лестничные ступени ЛС11-Б-1",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.046,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "a500c_8",
+          "qty": 0.238,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1430.4046389359999,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС11-Б-1лев",
+      "display_mark": "Лестничные ступени ЛС11-Б-1лев",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.046,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "a500c_8",
+          "qty": 0.238,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1430.4046389359999,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС12",
+      "display_mark": "Лестничные ступени ЛС12",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.053,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 0.834,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1573.288045056,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС12-1",
+      "display_mark": "Лестничные ступени ЛС12-1",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.053,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 0.834,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_8",
+          "qty": 0.238,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1678.589560284,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС12-1лев",
+      "display_mark": "Лестничные ступени ЛС12-1лев",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.053,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 0.834,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_8",
+          "qty": 0.238,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1678.589560284,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС12-2",
+      "display_mark": "Лестничные ступени ЛС12-2",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.053,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 0.834,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 0.468,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1702.537873218,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС12-2лев",
+      "display_mark": "Лестничные ступени ЛС12-2лев",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.053,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 0.834,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 0.468,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1702.537873218,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС12-Б",
+      "display_mark": "Лестничные ступени ЛС12-Б",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.053,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1438.2288178439999,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС12-Б-1",
+      "display_mark": "Лестничные ступени ЛС12-Б-1",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.053,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "a500c_8",
+          "qty": 0.238,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1570.175133072,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС12-Б-1лев",
+      "display_mark": "Лестничные ступени ЛС12-Б-1лев",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.053,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "a500c_8",
+          "qty": 0.238,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1570.175133072,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС14",
+      "display_mark": "Лестничные ступени ЛС14",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.06,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 0.951,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1728.2677573980004,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС14-1",
+      "display_mark": "Лестничные ступени ЛС14-1",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.06,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 0.951,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_8",
+          "qty": 0.238,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1833.569272626,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС14-1лев",
+      "display_mark": "Лестничные ступени ЛС14-1лев",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.06,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 0.951,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_8",
+          "qty": 0.238,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1833.569272626,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС14-2",
+      "display_mark": "Лестничные ступени ЛС14-2",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.06,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 0.951,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 0.468,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1857.5175855600003,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС14-2лев",
+      "display_mark": "Лестничные ступени ЛС14-2лев",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.06,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 0.951,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 0.468,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1857.5175855600003,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС14-Б",
+      "display_mark": "Лестничные ступени  ЛС14-Б",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.06,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1577.99931198,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС14-Б-1",
+      "display_mark": "Лестничные ступени ЛС14-Б-1",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.06,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "a500c_8",
+          "qty": 0.238,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1709.9456272080001,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС14-Б-1лев",
+      "display_mark": "Лестничные ступени ЛС14-Б-1лев",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.06,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "a500c_8",
+          "qty": 0.238,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1709.9456272080001,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС15",
+      "display_mark": "Лестничные ступени ЛС15",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.067,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 1.068,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1883.2474697400003,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС15-1",
+      "display_mark": "Лестничные ступени ЛС15-1",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.067,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 1.068,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_8",
+          "qty": 0.238,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1988.5489849680005,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС15-1лев",
+      "display_mark": "Лестничные ступени ЛС15-1лев",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.067,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 1.068,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_8",
+          "qty": 0.238,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1988.5489849680005,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС15-2",
+      "display_mark": "Лестничные ступени ЛС15-2",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.067,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 1.068,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 0.468,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2012.4972979020001,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС15-2лев",
+      "display_mark": "Лестничные ступени ЛС15-2лев",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.067,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 1.068,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 0.468,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2012.4972979020001,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС15-Б",
+      "display_mark": "Лестничные ступени ЛС15-Б",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.067,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1717.7698061160004,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС15-Б-1",
+      "display_mark": "Лестничные ступени ЛС15-Б-1",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.067,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "a500c_8",
+          "qty": 0.238,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1849.7161213440002,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС15-Б-1лев",
+      "display_mark": "Лестничные ступени ЛС15-Б-1лев",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.067,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "a500c_8",
+          "qty": 0.238,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 1849.7161213440002,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС18",
+      "display_mark": "Лестничные ступени ЛС18",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.078,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 1.233,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2124.335715138,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС18-1",
+      "display_mark": "Лестничные ступени ЛС18-1",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.078,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 1.233,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_8",
+          "qty": 0.238,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2229.637230366,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС18-1лев",
+      "display_mark": "Лестничные ступени ЛС18-1лев",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.078,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 1.233,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_8",
+          "qty": 0.238,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2229.637230366,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС18-2",
+      "display_mark": "Лестничные ступени ЛС18-2",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.078,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 1.233,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 0.468,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2253.5855433,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС18-2лев",
+      "display_mark": "Лестничные ступени ЛС18-2лев",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.078,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 1.233,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 0.468,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2253.5855433,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС22",
+      "display_mark": "Лестничные ступени ЛС22",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.098,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 1.536,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2563.067959452,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС22-1",
+      "display_mark": "Лестничные ступени ЛС22-1",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.098,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 1.536,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_8",
+          "qty": 0.238,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2668.3694746800006,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС22-1лев",
+      "display_mark": "Лестничные ступени ЛС22-1лев",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.098,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 1.536,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_8",
+          "qty": 0.238,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2668.3694746800006,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС22-2",
+      "display_mark": "Лестничные ступени ЛС22-2",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.098,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 1.536,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 0.468,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2692.317787614001,
+      "anomalies": []
+    },
+    {
+      "mark": "ЛС22-2лев",
+      "display_mark": "Лестничные ступени ЛС22-2лев",
+      "occurrence": 1,
+      "concrete_grade": "B15",
+      "section_cm": null,
+      "volume_m3": 0.098,
+      "excel_overhead_volume_m3": null,
+      "lines": [
+        {
+          "article": "wire_5",
+          "qty": 1.536,
+          "unit": "kg"
+        },
+        {
+          "article": "a500c_10",
+          "qty": 0.468,
+          "unit": "kg"
+        },
+        {
+          "article": "sheet_10",
+          "qty": 0.562,
+          "unit": "kg"
+        },
+        {
+          "article": "lubricant",
+          "qty": 0.1,
+          "unit": "kg"
+        },
+        {
+          "article": "clamp",
+          "qty": 4.0,
+          "unit": "pcs"
+        },
+        {
+          "article": "lumber",
+          "qty": 0.02,
+          "unit": "m3"
+        },
+        {
+          "article": "electrodes",
+          "qty": 0.05,
+          "unit": "kg"
+        }
+      ],
+      "additive_kg": null,
+      "surcharge_applies": true,
+      "excel_price": 2692.317787614001,
+      "anomalies": []
+    }
+  ],
+  "warnings": [
+    {
+      "code": "unused_block_errors",
+      "detail": "Латентные #REF! в неактивных ветках IF на Расход!F8:H49 (126 формул), кэшированные значения валидны"
+    }
+  ]
+}
