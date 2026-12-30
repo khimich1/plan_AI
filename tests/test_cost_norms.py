@@ -156,9 +156,74 @@ def test_bridge_snapshot_counts() -> None:
 
 
 def test_all_snapshot_articles_exist_in_catalog_with_same_unit() -> None:
-    for kind in ("pile", "fbs", "march", "step", "bridge_pile"):
+    for kind in ("pile", "fbs", "march", "step", "bridge_pile", "composite_pile"):
         snap = load_cost_norm_snapshot(kind)
         for row in snap.rows:
             for ln in row.lines:
                 assert ln.article in ARTICLES_BY_CODE
                 assert ln.unit == ARTICLES_BY_CODE[ln.article].unit
+
+
+def test_composite_snapshot_counts() -> None:
+    snap = load_cost_norm_snapshot("composite_pile")
+    assert snap.source_file == "05_svai_sostavnye_vs.xlsx"
+    assert snap.grades == ("B15", "B20", "B22_5", "B25", "B30")
+    assert len(snap.rows) == 510
+    assert len({r.mark for r in snap.rows}) == 101
+    assert any(w.code == "label_mismatch" for w in snap.warnings)
+
+    total_all = sum(
+        len(load_cost_norm_snapshot(k).rows)
+        for k in ("fbs", "march", "step", "bridge_pile", "composite_pile", "pile")
+    )
+    assert total_all == 2292
+
+
+def test_composite_40x40_uses_volume_from_rashod_40() -> None:
+    snap = load_cost_norm_snapshot("composite_pile")
+    rows_40 = [r for r in snap.rows if r.section_cm == 40]
+    rows_other = [r for r in snap.rows if r.section_cm in (30, 35)]
+
+    assert len(rows_40) == 36 * 5
+    for r in rows_40:
+        assert "volume_mismatch" in r.anomalies
+        assert r.excel_overhead_volume_m3 is not None
+        assert r.excel_overhead_volume_m3 < r.volume_m3
+
+    for r in rows_other:
+        assert "volume_mismatch" not in r.anomalies
+        assert r.excel_overhead_volume_m3 is None
+
+    s60 = next(r for r in rows_40 if r.mark == "С 60.40-ВС.2" and r.concrete_grade == "B15")
+    assert s60.volume_m3 == pytest.approx(0.94)
+    assert s60.excel_overhead_volume_m3 == pytest.approx(0.72)
+
+
+def test_composite_duplicate_nsv4_keeps_both_variants() -> None:
+    snap = load_cost_norm_snapshot("composite_pile")
+    dups_b15 = [
+        r for r in snap.rows if r.mark == "С 120.40-НСв.4" and r.concrete_grade == "B15"
+    ]
+    assert len(dups_b15) == 2
+    assert [r.occurrence for r in dups_b15] == [1, 2]
+    assert all("duplicate_mark" in r.anomalies for r in dups_b15)
+
+    lines1 = {ln.article: ln.qty for ln in dups_b15[0].lines}
+    lines2 = {ln.article: ln.qty for ln in dups_b15[1].lines}
+    assert lines1 != lines2
+    # Первая строка: 77.132 кг (16 мм), вторая: 120.54 кг (20 мм)
+    assert any(abs(q - 77.132) < 0.01 for q in lines1.values())
+    assert any(abs(q - 120.54) < 0.01 for q in lines2.values())
+
+
+def test_composite_golden_50_30_vs_1() -> None:
+    snap = load_cost_norm_snapshot("composite_pile")
+    row = next(r for r in snap.rows if r.mark == "С 50.30-ВС.1" and r.concrete_grade == "B15")
+    assert row.section_cm == 30
+    assert row.volume_m3 == pytest.approx(0.44)
+    by_art = {ln.article: ln for ln in row.lines}
+    assert by_art["clamp"].qty == pytest.approx(40.0)
+    assert by_art["clamp"].unit == "pcs"
+    assert by_art["lumber"].qty == pytest.approx(0.02)
+    assert by_art["lumber"].unit == "m3"
+    assert row.excel_price == pytest.approx(12743.54, abs=0.01)

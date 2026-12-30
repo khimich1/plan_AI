@@ -352,6 +352,136 @@ def _extract_simple_book(
         wb_v.close()
 
 
+
+def _extract_composite_pile(excel_path: Path) -> dict[str, Any]:
+    wb_f = load_workbook(excel_path, data_only=False)
+    wb_v = load_workbook(excel_path, data_only=True)
+    try:
+        price_row_map, _ = _build_price_row_map(wb_v)
+        price_sheet = _read_price_sheet(wb_v)
+        grades = ["B15", "B20", "B22_5", "B25", "B30"]
+        sections = (
+            (30, "Стоимость30х30", "Себест 30х30", 22),
+            (35, "Стоимость35х35", "Себест 35х35", 22),
+            (40, "Стоимость 40х40", "Себест 40х40", 28),
+        )
+
+        rows_out: list[dict[str, Any]] = []
+        seen_count: dict[tuple[str, str], int] = defaultdict(int)
+
+        for section_cm, stoim_sheet, sebest_sheet, max_col in sections:
+            ws_v = wb_v[stoim_sheet]
+            ws_f = wb_f[stoim_sheet]
+            ws_seb = wb_v[sebest_sheet]
+
+            # Читаем объёмы, используемые для накладных на листе «Себест*» (колонка P = 16)
+            sebest_vols: list[float] = []
+            for sr in range(5, ws_seb.max_row + 1):
+                sm = ws_seb.cell(sr, 2).value
+                sv = ws_seb.cell(sr, 16).value
+                if isinstance(sm, str) and sm.strip() and isinstance(sv, (int, float)) and float(sv) > 0:
+                    sebest_vols.append(float(sv))
+
+            # Собираем строки по блокам классов, чтобы позиционно сопоставить с Себест*
+            pos_by_grade: dict[str, int] = defaultdict(int)
+
+            for r in range(1, ws_v.max_row + 1):
+                raw_mark = ws_v.cell(r, 3).value
+                raw_vol = ws_v.cell(r, 4).value
+                raw_grade = ws_v.cell(r, 5).value
+                if not isinstance(raw_mark, str) or not raw_mark.strip():
+                    continue
+                if not isinstance(raw_vol, (int, float)) or float(raw_vol) <= 0:
+                    continue
+                if not isinstance(raw_grade, (int, float)):
+                    continue
+                has_price_formula = any(
+                    isinstance(ws_f.cell(r, c).value, str) and "Цены!" in str(ws_f.cell(r, c).value)
+                    for c in range(1, max_col + 1)
+                )
+                if not has_price_formula:
+                    continue
+
+                grade = _GRADE_BY_NUM.get(float(raw_grade))
+                if grade is None or grade not in grades:
+                    continue
+
+                idx = pos_by_grade[grade]
+                pos_by_grade[grade] += 1
+
+                vol = round(float(raw_vol), 6)
+                ov_vol_raw = sebest_vols[idx] if idx < len(sebest_vols) else vol
+                ov_vol: float | None = None
+                anomalies: list[str] = []
+                if abs(vol - ov_vol_raw) / vol > 0.02:
+                    ov_vol = round(ov_vol_raw, 6)
+                    anomalies.append("volume_mismatch")
+
+                norm_mark, had_mixed = normalize_mark(raw_mark)
+                if had_mixed:
+                    anomalies.append("mixed_script")
+
+                seen_count[(norm_mark, grade)] += 1
+                occ = seen_count[(norm_mark, grade)]
+
+                lines, add_override = _extract_row_lines(
+                    wb_f, wb_v, stoim_sheet, r, max_col, price_row_map, "composite_pile", grade, vol
+                )
+
+                excel_price = price_sheet.get((raw_mark, grade))
+                rows_out.append(
+                    {
+                        "mark": norm_mark,
+                        "display_mark": raw_mark,
+                        "occurrence": occ,
+                        "concrete_grade": grade,
+                        "section_cm": section_cm,
+                        "volume_m3": vol,
+                        "excel_overhead_volume_m3": ov_vol,
+                        "lines": lines,
+                        "additive_kg": add_override,
+                        "surcharge_applies": True,
+                        "excel_price": excel_price,
+                        "anomalies": anomalies,
+                    }
+                )
+
+        # Помечаем все вхождения дубликатов марок (occurrence 1 и 2)
+        dup_keys = {k for k, cnt in seen_count.items() if cnt > 1}
+        for row in rows_out:
+            if (row["mark"], row["concrete_grade"]) in dup_keys:
+                if "duplicate_mark" not in row["anomalies"]:
+                    row["anomalies"].append("duplicate_mark")
+
+        snap = {
+            "schema_version": 1,
+            "group_kind": "composite_pile",
+            "source_file": excel_path.name,
+            "source_sha256": _file_sha256(excel_path),
+            "grades": grades,
+            "rows": rows_out,
+            "warnings": [
+                {
+                    "code": "label_mismatch",
+                    "detail": "Колонка прайса подписана «30 на граните», формула блока B30 берёт crushed_20 (Цены!$C$5 = 2.07)",
+                },
+                {
+                    "code": "volume_mismatch",
+                    "detail": "Себест 40х40!P5:P40 (все 36 строк) берут объём из 'Расход 35х35' вместо 'Расход 40х40'",
+                },
+                {
+                    "code": "duplicate_mark",
+                    "detail": "С 120.40-НСв.4 встречается дважды с разным армированием (АIII 16 = 77.132 кг против АIII 20 = 120.54 кг); Прайс через MATCH берёт первую строку",
+                },
+            ],
+        }
+        parse_cost_norm_snapshot(snap)
+        return snap
+    finally:
+        wb_f.close()
+        wb_v.close()
+
+
 def extract_group(group_kind: str, excel_dir: Path) -> dict[str, Any]:
     excel_path = excel_dir / GROUP_SOURCE_FILES[group_kind]
     if group_kind == "fbs":
@@ -421,6 +551,8 @@ def extract_group(group_kind: str, excel_dir: Path) -> dict[str, Any]:
             grades=["B25", "B30"],
             warnings=[],
         )
+    if group_kind == "composite_pile":
+        return _extract_composite_pile(excel_path)
     raise ValueError(f"Группа {group_kind} пока не поддерживается экстрактором")
 
 
@@ -435,7 +567,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--groups",
         nargs="+",
-        default=["fbs", "march", "step", "bridge_pile"],
+        default=["fbs", "march", "step", "bridge_pile", "composite_pile"],
         choices=list(COST_GROUPS),
     )
     args = parser.parse_args(argv)
