@@ -135,13 +135,27 @@ def ensure_pile_cost_inputs_schema(db_path: str = DEFAULT_DB) -> None:
 
 
 def load_pile_cost_inputs(db_path: str = DEFAULT_DB) -> PileCostInputs:
-    """Читает ручки. Пустые таблицы один раз заполняет числами 06.10.2026."""
+    """Читает ручки. Пустые таблицы один раз заполняет дефолтами; legacy-БД дозаполняет."""
+    from core.cost_inputs import (
+        META_KEY_PILE_LEGACY_BACKFILL,
+        backfill_legacy_pile_articles_in_tx,
+    )
+
     ensure_pile_cost_inputs_schema(db_path)
     conn = _connect(db_path)
     try:
         conn.execute("BEGIN IMMEDIATE")
         if _is_empty(conn):
             _write(conn, _defaults())
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS cost_schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO cost_schema_meta (key, value) VALUES (?, '1')",
+                (META_KEY_PILE_LEGACY_BACKFILL,),
+            )
+        else:
+            backfill_legacy_pile_articles_in_tx(conn)
         loaded = _read(conn)
         conn.commit()
         return loaded
