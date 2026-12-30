@@ -241,3 +241,101 @@ def test_bridge_recipes_use_granite_for_b25_and_b30(tmp_path: Path) -> None:
     assert march_b30 == "crushed_20"
     assert comp_b30 == "crushed_20"
     assert pile_b30 == "crushed_5"
+
+
+def test_save_pile_cost_inputs_mirrors_to_cost_tables(tmp_path: Path) -> None:
+    from core.pile_cost import Overhead, PriceBook, Recipe
+    from core.pile_cost_inputs import PileCostInputs, save_pile_cost_inputs
+
+    db_path = _db(tmp_path)
+    loaded = load_pile_cost_inputs(db_path)
+
+    new_prices = dict(loaded.prices.prices)
+    new_prices[ARTICLE_CEMENT] = 8.95
+    new_prices["wire_4_8"] = 82.10
+    new_recipes = dict(loaded.recipes)
+    new_recipes["B15"] = Recipe(cement_kg_m3=310, sand_kg_m3=980, crushed_kg_m3=955)
+    new_overhead = Overhead(general=3300, payroll=3600, forming=45, other=620)
+
+    save_pile_cost_inputs(
+        PileCostInputs(
+            prices=PriceBook(new_prices),
+            recipes=new_recipes,
+            overhead=new_overhead,
+        ),
+        db_path,
+    )
+
+    conn = sqlite3.connect(db_path)
+    try:
+        cement = conn.execute(
+            "SELECT price FROM cost_article_price WHERE article = 'cement'"
+        ).fetchone()[0]
+        wire = conn.execute(
+            "SELECT price FROM cost_article_price WHERE article = 'wire_4_8'"
+        ).fetchone()[0]
+        rec = conn.execute(
+            "SELECT cement_kg_m3, sand_kg_m3, crushed_kg_m3, crushed_article FROM cost_recipe WHERE group_kind = 'pile' AND concrete_grade = 'B15'"
+        ).fetchone()
+        ov = conn.execute(
+            "SELECT general_rub_m3, payroll_rub_m3, forming_rub_m3, other_rub_m3 FROM cost_group_params WHERE group_kind = 'pile'"
+        ).fetchone()
+    finally:
+        conn.close()
+
+    assert cement == pytest.approx(8.95)
+    assert wire == pytest.approx(82.10)
+    assert rec == (310.0, 980.0, 955.0, "crushed_20")
+    assert ov == (3300.0, 3600.0, 45.0, 620.0)
+
+
+def test_mirror_does_not_touch_other_groups(tmp_path: Path) -> None:
+    from core.pile_cost import Overhead, PriceBook, Recipe
+    from core.pile_cost_inputs import PileCostInputs, save_pile_cost_inputs
+
+    db_path = _db(tmp_path)
+    seed_and_migrate_cost_inputs(db_path)
+
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("UPDATE cost_article_price SET price = 140.0 WHERE article = 'lubricant'")
+        conn.execute("UPDATE cost_article_price SET price = 5.5 WHERE article = 'clamp'")
+        conn.execute(
+            "UPDATE cost_recipe SET cement_kg_m3 = 285 WHERE group_kind = 'fbs' AND concrete_grade = 'B7_5'"
+        )
+        conn.execute(
+            "UPDATE cost_group_params SET payroll_rub_m3 = 3777 WHERE group_kind = 'march'"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    loaded = load_pile_cost_inputs(db_path)
+    new_prices = dict(loaded.prices.prices)
+    new_prices[ARTICLE_CEMENT] = 9.0
+    save_pile_cost_inputs(
+        PileCostInputs(
+            prices=PriceBook(new_prices),
+            recipes=dict(loaded.recipes),
+            overhead=Overhead(general=4000, payroll=3500, forming=40, other=606),
+        ),
+        db_path,
+    )
+
+    conn = sqlite3.connect(db_path)
+    try:
+        lub = conn.execute("SELECT price FROM cost_article_price WHERE article = 'lubricant'").fetchone()[0]
+        clamp = conn.execute("SELECT price FROM cost_article_price WHERE article = 'clamp'").fetchone()[0]
+        fbs_c = conn.execute(
+            "SELECT cement_kg_m3 FROM cost_recipe WHERE group_kind = 'fbs' AND concrete_grade = 'B7_5'"
+        ).fetchone()[0]
+        march_pay = conn.execute(
+            "SELECT payroll_rub_m3 FROM cost_group_params WHERE group_kind = 'march'"
+        ).fetchone()[0]
+    finally:
+        conn.close()
+
+    assert lub == pytest.approx(140.0)
+    assert clamp == pytest.approx(5.5)
+    assert fbs_c == pytest.approx(285.0)
+    assert march_pay == pytest.approx(3777.0)

@@ -368,3 +368,60 @@ def seed_and_migrate_cost_inputs(db_path: str = DEFAULT_DB) -> None:
         raise
     finally:
         conn.close()
+
+
+def mirror_pile_inputs_to_cost(conn: sqlite3.Connection, inputs: object) -> None:
+    """Одностороннее зеркало save_pile_cost_inputs -> cost_* в той же транзакции."""
+    from core.cost_catalog import ARTICLES_BY_CODE
+
+    _seed_and_migrate_in_tx(conn)
+    now = _now_iso()
+
+    # Цены 29+ статей из каталога (дополнительные пользовательские коды не трогают каталог)
+    prices = inputs.prices.prices  # type: ignore[attr-defined]
+    conn.executemany(
+        f"UPDATE {COST_ARTICLE_PRICE_TABLE} SET price = ?, updated_at = ? WHERE article = ?",
+        [
+            (float(price), now, code)
+            for code, price in prices.items()
+            if code in ARTICLES_BY_CODE
+        ],
+    )
+
+    # Рецепты группы pile
+    recipes = inputs.recipes  # type: ignore[attr-defined]
+    conn.executemany(
+        f"""
+        UPDATE {COST_RECIPE_TABLE}
+        SET cement_kg_m3 = ?, sand_kg_m3 = ?, crushed_kg_m3 = ?, updated_at = ?
+        WHERE group_kind = 'pile' AND concrete_grade = ?
+        """,
+        [
+            (
+                float(rec.cement_kg_m3),
+                float(rec.sand_kg_m3),
+                float(rec.crushed_kg_m3),
+                now,
+                grade,
+            )
+            for grade, rec in recipes.items()
+        ],
+    )
+
+    # Накладные группы pile
+    overhead = inputs.overhead  # type: ignore[attr-defined]
+    conn.execute(
+        f"""
+        UPDATE {COST_GROUP_PARAMS_TABLE}
+        SET general_rub_m3 = ?, payroll_rub_m3 = ?, forming_rub_m3 = ?, other_rub_m3 = ?,
+            updated_at = ?
+        WHERE group_kind = 'pile'
+        """,
+        (
+            float(overhead.general),
+            float(overhead.payroll),
+            float(overhead.forming),
+            float(overhead.other),
+            now,
+        ),
+    )

@@ -168,12 +168,15 @@ def load_pile_cost_inputs(db_path: str = DEFAULT_DB) -> PileCostInputs:
 
 def save_pile_cost_inputs(inputs: PileCostInputs, db_path: str = DEFAULT_DB) -> None:
     """Заменяет ручки целиком. Цена ≤ 0 и рецепт < 0 отклоняются до записи."""
+    from core.cost_inputs import mirror_pile_inputs_to_cost
+
     stored = _validated(inputs)
     ensure_pile_cost_inputs_schema(db_path)
     conn = _connect(db_path)
     try:
         conn.execute("BEGIN IMMEDIATE")
         _write(conn, stored)
+        mirror_pile_inputs_to_cost(conn, stored)
         conn.commit()
     except Exception:
         conn.rollback()
